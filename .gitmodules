@@ -1,0 +1,6 @@
+[submodule "deps/starboard-ctr"]
+	path = deps/starboard-ctr
+	url = https://github.com/starboard-nx/starboard-ctr.git
+[submodule "deps/starboard-recomp"]
+	path = deps/starboard-recomp
+	url = https://github.com/starboard-nx/starboard-recomp.git

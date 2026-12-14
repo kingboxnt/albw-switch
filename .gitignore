@@ -1,0 +1,12 @@
+/build/
+/build-*/
+/out/
+/work/
+/release-assets/
+*.cci
+*.3ds
+*.cia
+*.cxi
+*.nro
+*.so
+.DS_Store

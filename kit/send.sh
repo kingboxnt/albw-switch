@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+CTR_KIT="$ROOT/deps/starboard-ctr/kit"
+export STARBOARD_TITLE_NAME="A Link Between Worlds"
+export STARBOARD_TITLE_SLUG="albw"
+export STARBOARD_SD_DIR="switch/albw"
+export STARBOARD_NRO_NAME="albw.nro"
+exec bash "$CTR_KIT/send.sh" "$@"
