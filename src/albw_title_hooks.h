@@ -16,6 +16,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenPictureInPicture = true;
     p.BottomScreenCenteredOverlay = true;
     p.BottomScreenAutoHideAfterBoot = true;
+    p.BottomScreenOverlayMinBootDraws = 10U;
     p.ZlZrAsShoulders = false;
     p.OverlayZlTab = {80U, 224U, "Gear"};
     p.OverlayZrTab = {240U, 224U, "Items"};
