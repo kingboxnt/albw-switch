@@ -1,0 +1,324 @@
+name: Build Dump-Free Switch Release Bundles
+
+# Manual workflow_dispatch only (never runs on push, pull_request, or schedule).
+#   1. Builds the dump-free Switch runtime NRO (SM3DL_DIRECT_AOT_PLUGIN=ON +
+#      SM3DL_ENABLE_SWITCH_UPDATER=ON), audits ELF for 0 title symbols / 0 FEAT_GCS /
+#      0 leaked host paths, and emits albw-switch-release.json.
+#   2. Builds standalone albw-switch-setup binaries from deps/starboard-recomp
+#      with STARBOARD_GAME_CONFIG=kit/starboard-game.json across Windows x64, macOS arm64,
+#      macOS x64, and Linux x64 (static musl).
+#   3. Packages per-OS release ZIPs containing albw-switch-setup + albw.nro +
+#      LICENSES/ + SOURCE_OFFER.md (GPL-3.0 compliant, no game code or assets).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semantic version for the release (e.g. 0.1.0)"
+        required: true
+        type: string
+      release_tag:
+        description: "GitHub release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+      notes:
+        description: "Short human-readable summary shown in the release manifest"
+        required: false
+        default: ""
+        type: string
+      create_release:
+        description: "Create or update a GitHub Release with all assets"
+        required: false
+        default: true
+        type: boolean
+      draft:
+        description: "Publish the release as a draft for review first"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-switch-nro:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build kit container image
+        run: |
+          docker build -f deps/starboard-ctr/kit/Containerfile -t starboard-kit:2 deps/starboard-ctr/kit
+
+      - name: Build dump-free Switch NRO offline
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/albw-switch-release.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/switch-nro-out/build" "$RUNNER_TEMP/switch-nro-out/home"
+          docker run --rm --network none \
+            --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$RUNNER_TEMP/switch-nro-out:/out" \
+            -e HOME=/out/home \
+            -e APP_VERSION="$APP_VERSION" \
+            -e MANIFEST_URL="$MANIFEST_URL" \
+            -e JOBS="$(nproc)" \
+            -e SOURCE_DATE_EPOCH="$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
+            starboard-kit:2 \
+            bash -c '
+              set -euo pipefail
+              export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
+              export PATH="$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
+              DEPS=${SM3DL_DEPS_DIR:-/opt/sm3dl-deps}
+              W=/out/.work
+              mkdir -p "$W/deps"
+              UAM_SOURCE_DIR="${DEPS}/uam" bash /repo/deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$W/uam-src"
+              bash /repo/deps/starboard-ctr/tools/sm3dl/uam/build-uam-inside.sh "$W/uam-src" "$W/uam-build" "$W/uam"
+              cp -r "$DEPS/imgui" "$W/deps/imgui"
+              git -C "$W/deps/imgui" init -q
+              git -C "$W/deps/imgui" apply /repo/deps/starboard-ctr/runtime/three_ds_recomp/cmake/dependencies/patches/imgui-fixes-and-config.patch
+              rm -rf "$W/deps/imgui/.git"
+              PREFIX_MAP="-ffile-prefix-map=/repo=src -ffile-prefix-map=$DEPS=deps -ffile-prefix-map=/out=build"
+              CFLAGS="$PREFIX_MAP" CXXFLAGS="$PREFIX_MAP" cmake -S /repo -B /out/build -G Ninja \
+                -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DSM3DL_ENABLE_VULKAN_RENDERER=OFF \
+                -DSM3DL_WHOLE_AOT_PRODUCT_MODE=ON \
+                -DSM3DL_DIRECT_AOT_PLUGIN=ON \
+                -DSM3DL_WHOLE_AOT_BLOCK_ENTRY_HOOKS=OFF \
+                -DSM3DL_WHOLE_AOT_LEAN_STATS=ON \
+                -DSM3DL_WHOLE_AOT_PROFILE_MODE=none \
+                -DSM3DL_WHOLE_AOT_THINLTO=OFF \
+                -DSM3DL_UAM_DIR="$W/uam" \
+                -DSM3DL_SWITCH_HEAP_MB=0 \
+                -DSM3DL_ENABLE_SWITCH_UPDATER=ON \
+                -DSM3DL_SWITCH_NRO_VERSION="$APP_VERSION" \
+                -DSM3DL_SWITCH_UPDATE_MANIFEST_URL="$MANIFEST_URL" \
+                -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+                -DFETCHCONTENT_SOURCE_DIR_IMGUI="$W/deps/imgui" \
+                -DFETCHCONTENT_SOURCE_DIR_THREADPOOL="$DEPS/threadpool" \
+                -DFETCHCONTENT_SOURCE_DIR_PRISM="$DEPS/prism" \
+                -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$DEPS/monocypher" \
+                -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="$DEPS/nlohmann_json" \
+                -DFETCHCONTENT_SOURCE_DIR_TINYXML2="$DEPS/tinyxml2" \
+                -DFETCHCONTENT_SOURCE_DIR_LIBZIP="$DEPS/libzip" \
+                -DFETCHCONTENT_SOURCE_DIR_SPDLOG="$DEPS/spdlog" \
+                -DFETCHCONTENT_SOURCE_DIR_ZSTD="$DEPS/zstd" \
+                -DSM3DL_STB_IMAGE_HEADER="$DEPS/stb/stb_image.h"
+              cmake --build /out/build --target sm3dl_native_game_nro -j "$JOBS"
+              NRO_BUILT=$(find /out/build -maxdepth 2 -name sm3dl_native_game.nro | head -n 1)
+              ELF_BUILT=$(find /out/build -maxdepth 2 -name sm3dl_native_game.elf | head -n 1)
+              cp "$NRO_BUILT" /out/albw.nro
+              cp "$ELF_BUILT" /out/albw.elf
+            '
+
+      - name: Audit ELF and generate albw-switch-release.json
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          NRO="$RUNNER_TEMP/switch-nro-out/albw.nro"
+          ELF="$RUNNER_TEMP/switch-nro-out/albw.elf"
+          OUT_JSON="$RUNNER_TEMP/switch-nro-out/albw-switch-release.json"
+          NRO_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/albw.nro"
+          STARBOARD_GAME_CONFIG="$GITHUB_WORKSPACE/kit/starboard-game.json" \
+            cargo build --release --manifest-path deps/starboard-recomp/Cargo.toml --bin starboard-kit-tools
+          KT=deps/starboard-recomp/target/release/starboard-kit-tools
+          "$KT" pack-switch-release-manifest \
+            --nro "$NRO" \
+            --check-elf "$ELF" \
+            --out "$OUT_JSON" \
+            --version "$APP_VERSION" \
+            --tag "$RELEASE_TAG" \
+            --commit "${GITHUB_SHA:0:12}" \
+            --nro-url "$NRO_URL" \
+            --notes "$RELEASE_NOTES" \
+            --write-sha256
+          "$KT" pack-switch-release-manifest --nro "$NRO" --verify "$OUT_JSON"
+          for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/out/build/" "/out/.work/" "/out/home/" "/opt/sm3dl-deps"; do
+            [ -n "$needle" ] || continue
+            if grep -F -a -q -- "$needle" "$NRO" "$ELF"; then
+              echo "ERROR: leaked build path '$needle' found in albw.nro or albw.elf" >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload NRO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: albw-switch-nro-${{ inputs.release_tag }}
+          path: |
+            ${{ runner.temp }}/switch-nro-out/albw.nro
+            ${{ runner.temp }}/switch-nro-out/albw.nro.sha256
+            ${{ runner.temp }}/switch-nro-out/albw-switch-release.json
+
+  build-setup-binaries:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            slug: windows-x64
+            target: ""
+            ext: .exe
+          - os: macos-latest
+            slug: macos-arm64
+            target: aarch64-apple-darwin
+            ext: ""
+          - os: macos-latest
+            slug: macos-x64
+            target: x86_64-apple-darwin
+            ext: ""
+          - os: ubuntu-latest
+            slug: linux-x64
+            target: x86_64-unknown-linux-musl
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Rust target when cross-compiling
+        if: ${{ matrix.target != '' }}
+        shell: bash
+        run: |
+          rustup target add "${{ matrix.target }}"
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          fi
+
+      - name: Build zero-dependency albw-switch-setup (${{ matrix.slug }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          export STARBOARD_GAME_CONFIG="$GITHUB_WORKSPACE/kit/starboard-game.json"
+          export STARBOARD_DEFAULT_SHADER_GLSL="$GITHUB_WORKSPACE/deps/starboard-ctr/runtime/three_ds_recomp/src/fast/shaders/opengl/default.shader.glsl"
+          HOME_NATIVE="$HOME"
+          if [ "${{ matrix.slug }}" = "windows-x64" ] && command -v cygpath >/dev/null 2>&1; then
+            HOME_NATIVE="$(cygpath -w "$HOME")"
+          fi
+          export RUSTFLAGS="--remap-path-prefix=${HOME}/.rustup=/rustup --remap-path-prefix=${HOME_NATIVE}/.rustup=/rustup --remap-path-prefix=${GITHUB_WORKSPACE}=/src"
+          if [ "${{ matrix.slug }}" = "windows-x64" ]; then
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
+          TARGET_ARGS=()
+          OUT_SUB="release"
+          if [ -n "${{ matrix.target }}" ]; then
+            TARGET_ARGS=(--target "${{ matrix.target }}")
+            OUT_SUB="${{ matrix.target }}/release"
+          fi
+          cargo build --release "${TARGET_ARGS[@]}" \
+            --manifest-path deps/starboard-recomp/Cargo.toml \
+            --bin sm3dl-switch-setup
+          BIN="deps/starboard-recomp/target/${OUT_SUB}/sm3dl-switch-setup${{ matrix.ext }}"
+          if [ "${{ matrix.slug }}" != "windows-x64" ] && command -v strip >/dev/null 2>&1; then
+            strip "$BIN" || true
+          fi
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            codesign --force --sign - "$BIN"
+            codesign --verify --strict "$BIN"
+          fi
+          if [ "${{ matrix.slug }}" != "macos-x64" ]; then
+            "$BIN" --help < /dev/null > /dev/null 2>&1 || { echo "ERROR: $BIN does not run" >&2; exit 1; }
+          fi
+          if grep -F -a -q -- "$HOME" "$BIN"; then
+            echo "ERROR: leaked \$HOME path found in $BIN" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$BIN" "dist/albw-switch-setup-${{ matrix.slug }}${{ matrix.ext }}"
+
+      - name: Upload setup binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: albw-switch-setup-${{ matrix.slug }}
+          path: dist/albw-switch-setup-${{ matrix.slug }}${{ matrix.ext }}
+
+  publish-release:
+    needs: [build-switch-nro, build-setup-binaries]
+    if: ${{ inputs.create_release }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Package GPL-compliant per-OS release bundles and attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          APP_VERSION: ${{ inputs.version }}
+          IS_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          NRO_DIR="release-artifacts/albw-switch-nro-${RELEASE_TAG}"
+          NRO="$NRO_DIR/albw.nro"
+          JSON="$NRO_DIR/albw-switch-release.json"
+          ASSETS=("$NRO" "$JSON")
+          for slug in windows-x64 macos-arm64 macos-x64 linux-x64; do
+            ext=""
+            [ "$slug" = "windows-x64" ] && ext=".exe"
+            stage="release-artifacts/stage-$slug"
+            mkdir -p "$stage/LICENSES"
+            cp "$NRO" "$stage/albw.nro"
+            cp "release-artifacts/albw-switch-setup-$slug/albw-switch-setup-$slug$ext" "$stage/albw-switch-setup$ext"
+            chmod +x "$stage/albw-switch-setup$ext" || true
+            cp -a LICENSES/* "$stage/LICENSES/"
+            mkdir -p "$stage/LICENSES/starboard-ctr/third_party" "$stage/LICENSES/starboard-recomp"
+            cp -a deps/starboard-ctr/LICENSES/. "$stage/LICENSES/starboard-ctr/"
+            cp deps/starboard-ctr/runtime/three_ds_recomp/LICENSE \
+              "$stage/LICENSES/starboard-ctr/third_party/libultraship-LICENSE.txt"
+            cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_audio/LICENSE.txt \
+              "$stage/LICENSES/starboard-ctr/third_party/azahar-LICENSE.txt"
+            cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_pica/NIHSTRO_LICENSE.txt \
+              "$stage/LICENSES/starboard-ctr/third_party/nihstro-LICENSE.txt"
+            cp -a deps/starboard-recomp/LICENSES/. "$stage/LICENSES/starboard-recomp/"
+            cp SOURCE_OFFER.md "$stage/SOURCE_OFFER.md"
+            cat > "$stage/QUICKSTART.txt" <<'EOF'
+          STARBOARD - The Legend of Zelda: A Link Between Worlds (Nintendo Switch)
+          ------------------------------------------------------------------------
+          1. Extract this archive to a folder.
+          2. Put your decrypted 3DS dump (.3ds, .cci, .cia, or .cxi) in that
+             folder and run albw-switch-setup (or drag your dump onto it).
+          3. Copy the generated sd/switch folder to the root of your Switch
+             SD card and merge it with your existing switch folder.
+          4. Launch from the Homebrew Menu using title override (hold R while
+             starting any installed Switch game). Do not use Album/applet mode.
+          5. Controls: Minus toggles the bottom screen, ZL opens Gear, ZR opens
+             Items, Right Stick + A taps/drags docked, hold L3 + R3 for Settings.
+
+          First run may warn that albw-switch-setup is unsigned:
+          - Windows: click "More info", then "Run anyway".
+          - macOS: open System Settings > Privacy & Security > "Open Anyway".
+
+          No game files, assets, or keys are included. Licensed under GPL-3.0.
+          EOF
+            zip_out="release-artifacts/albw-switch-${APP_VERSION}-${slug}.zip"
+            (cd "$stage" && zip -q -r "../$(basename "$zip_out")" .)
+            ASSETS+=("$zip_out")
+          done
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+          else
+            DRAFT_FLAG=""
+            if [ "$IS_DRAFT" = "true" ]; then
+              DRAFT_FLAG="--draft"
+            fi
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              $DRAFT_FLAG \
+              --target "$GITHUB_SHA" \
+              --title "albw-switch ${RELEASE_TAG}" \
+              --notes "Switch runtime (\`albw.nro\`), setup bundles for Windows, macOS, and Linux, and updater manifest (\`albw-switch-release.json\`) built from commit \`${GITHUB_SHA}\`. Contains no game files, assets, or keys. Licensed under GPL-3.0-or-later."
+          fi

@@ -8,9 +8,17 @@ namespace StarboardTitle {
 inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> titleId) {
     auto p = Sm3dlNativeGame::GenericTitleProfile(titleId);
     p.Name = "albw";
-    // Start Day-1 bring-up in picture-in-picture so the full lower screen is visible.
+    // True 16:9 widescreen top screen + toggleable centered bottom-screen overlay
+    // (auto-open on File Select, auto-hidden entering gameplay; Minus toggles Map/Overlay,
+    // ZL opens Gear, ZR opens Items, Right-Stick + A taps/drags when docked).
     p.SingleScreen = false;
+    p.WidescreenUpperScreen = true;
     p.BottomScreenPictureInPicture = true;
+    p.BottomScreenCenteredOverlay = true;
+    p.BottomScreenAutoHideAfterBoot = true;
+    p.ZlZrAsShoulders = false;
+    p.OverlayZlTab = {80U, 224U, "Gear"};
+    p.OverlayZrTab = {240U, 224U, "Items"};
     p.ReserveItemShortcut = {};
     p.MapCharacterShortcut = {};
     p.MapWorldTabShortcut = false;
@@ -36,15 +44,35 @@ inline void RegisterTitleHooks() noexcept {
     h.Identity.DefaultUpdaterManifestUrl =
         "https://github.com/starboard-nx/albw-switch/releases/latest/download/albw-switch-release.json";
     h.Identity.PcSetupToolName = "albw-switch-setup";
-    h.Identity.GameFontArchive = "";
-    h.Identity.GameFontArchiveFallbacks = {};
-    h.Identity.TitleFontName = "";
-    h.Identity.TextFontName = "";
+    h.Identity.GameFontArchive = "EU/RegionBoot.szs";
+    h.Identity.GameFontArchiveFallbacks = {"US/RegionBoot.szs", "JP/RegionBoot.szs", {}};
+    h.Identity.TitleFontName = "@largest-font";
+    h.Identity.TextFontName = "@largest-font";
     h.Identity.SmallFontName = "";
+    // Hyrule emerald, parchment, and Triforce gold theme matching ALBW's UI.
+    h.MenuTheme.Dim = StarboardCtr::PackRgba32(6, 14, 10, 130);
+    h.MenuTheme.Shadow = StarboardCtr::PackRgba32(8, 20, 12, 135);
+    h.MenuTheme.Rim = StarboardCtr::PackRgba32(218, 184, 86, 255);
+    h.MenuTheme.Panel = StarboardCtr::PackRgba32(22, 54, 34, 246);
+    h.MenuTheme.PanelLight = StarboardCtr::PackRgba32(30, 74, 46, 250);
+    h.MenuTheme.Button = StarboardCtr::PackRgba32(38, 86, 54, 245);
+    h.MenuTheme.ButtonSelected = StarboardCtr::PackRgba32(232, 242, 210, 255);
+    h.MenuTheme.SelectRim = StarboardCtr::PackRgba32(236, 196, 76, 255);
+    h.MenuTheme.TitleText = StarboardCtr::PackRgba32(248, 224, 126, 255);
+    h.MenuTheme.Text = StarboardCtr::PackRgba32(242, 244, 228, 255);
+    h.MenuTheme.SelectedText = StarboardCtr::PackRgba32(22, 52, 28, 255);
+    h.MenuTheme.NoteText = StarboardCtr::PackRgba32(226, 234, 206, 255);
+    h.MenuTheme.AccentOn = StarboardCtr::PackRgba32(52, 178, 76, 255);
+    h.MenuTheme.AccentOff = StarboardCtr::PackRgba32(114, 128, 118, 255);
+    h.MenuTheme.AccentOther = StarboardCtr::PackRgba32(44, 128, 218, 255);
+    h.MenuTheme.UseMarioFontIcons = false;
+    h.MenuTheme.BoldGameBodyFont = false;
+    h.MenuTheme.TitleDropShadow = true;
     h.SelectProfile = &SelectProfile;
     h.InstallGraphicsDefaults = +[] {};
     h.EnableRightEyeSkip = false;
     h.EnableWidescreenFrustum = false;
+    h.Native60Hz = true;
     h.UseNw4cViewMatrixUniforms = false;
     StarboardCtr::SetTitleHooks(h);
 }
