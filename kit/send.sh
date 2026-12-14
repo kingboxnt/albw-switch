@@ -2,6 +2,13 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 CTR_KIT="$ROOT/deps/starboard-ctr/kit"
+
+if [ ! -f "$CTR_KIT/send.sh" ]; then
+  echo "error: deps/starboard-ctr is not initialized; run:" >&2
+  echo "  git submodule update --init --recursive" >&2
+  exit 2
+fi
+
 export STARBOARD_TITLE_NAME="A Link Between Worlds"
 export STARBOARD_TITLE_SLUG="albw"
 export STARBOARD_SD_DIR="switch/albw"
