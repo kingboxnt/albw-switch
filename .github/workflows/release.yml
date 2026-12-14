@@ -109,7 +109,6 @@ jobs:
               rm -rf "$W/deps/imgui/.git"
               export CCACHE_DIR=/out/ccache
               export CCACHE_MAXSIZE=2G
-              export CCACHE_BASEDIR=/repo
               export CCACHE_NOHASHDIR=1
               CCACHE_ARGS=()
               if command -v ccache >/dev/null 2>&1; then
