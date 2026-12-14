@@ -18,8 +18,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenAutoHideAfterBoot = true;
     p.BottomScreenOverlayMinBootDraws = 10U;
     p.ZlZrAsShoulders = false;
-    p.OverlayZlTab = {80U, 224U, "Gear"};
-    p.OverlayZrTab = {240U, 224U, "Items"};
+    p.OverlayZlTab = {80U, 224U, "Gear", 160U, 224U, true};
+    p.OverlayZrTab = {240U, 224U, "Items", 160U, 224U, true};
     p.ReserveItemShortcut = {};
     p.MapCharacterShortcut = {};
     p.MapWorldTabShortcut = false;

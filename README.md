@@ -52,8 +52,8 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | Input | Action |
 | --- | --- |
 | **Minus (`-`)** | Toggle bottom-screen overlay (Hyrule Map / Items / Gear) |
-| **ZL** | Quick-open or close **Gear** tab |
-| **ZR** | Quick-open or close **Items** tab |
+| **ZL** | Open or close **Gear** tab (or press **B** to return straight to gameplay) |
+| **ZR** | Open or close **Items** tab (navigate with Stick / D-pad, assign with **X** / **Y**, press **B** to close) |
 | **Right Stick + A / R3** | Virtual touch cursor and drag-and-drop when overlay is open (docked) |
 | **Touchscreen** | Direct 1:1 touch input on the overlay or corner minimap (handheld) |
 | **Hold L3 + R3** | Open the Starboard Settings menu |
