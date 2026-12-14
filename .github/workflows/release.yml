@@ -48,16 +48,40 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Build kit container image
-        run: |
-          docker build -f deps/starboard-ctr/kit/Containerfile -t starboard-kit:2 deps/starboard-ctr/kit
+        uses: docker/build-push-action@v6
+        with:
+          context: deps/starboard-ctr/kit
+          file: deps/starboard-ctr/kit/Containerfile
+          load: true
+          tags: starboard-kit:2
+          cache-from: type=gha,scope=starboard-kit
+          cache-to: type=gha,mode=max,scope=starboard-kit
+
+      - name: Cache prebuilt Switch UAM
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/switch-nro-out/uam
+          key: switch-uam-${{ hashFiles('deps/starboard-ctr/kit/Containerfile', 'deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh', 'deps/starboard-ctr/tools/sm3dl/uam/uam-switch-library.patch') }}
+
+      - name: Cache Switch C/C++ ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/switch-nro-out/ccache
+          key: switch-ccache-${{ hashFiles('deps/starboard-ctr/kit/Containerfile') }}-${{ github.run_id }}
+          restore-keys: |
+            switch-ccache-${{ hashFiles('deps/starboard-ctr/kit/Containerfile') }}-
+            switch-ccache-
 
       - name: Build dump-free Switch NRO offline
         env:
           APP_VERSION: ${{ inputs.version }}
           MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/albw-switch-release.json
         run: |
-          mkdir -p "$RUNNER_TEMP/switch-nro-out/build" "$RUNNER_TEMP/switch-nro-out/home"
+          mkdir -p "$RUNNER_TEMP/switch-nro-out/build" "$RUNNER_TEMP/switch-nro-out/home" "$RUNNER_TEMP/switch-nro-out/uam" "$RUNNER_TEMP/switch-nro-out/ccache"
           docker run --rm --network none \
             --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE:/repo:ro" \
@@ -74,15 +98,26 @@ jobs:
               export PATH="$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
               DEPS=${SM3DL_DEPS_DIR:-/opt/sm3dl-deps}
               W=/out/.work
-              mkdir -p "$W/deps"
-              UAM_SOURCE_DIR="${DEPS}/uam" bash /repo/deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$W/uam-src"
-              bash /repo/deps/starboard-ctr/tools/sm3dl/uam/build-uam-inside.sh "$W/uam-src" "$W/uam-build" "$W/uam"
+              mkdir -p "$W/deps" /out/uam /out/ccache
+              if [ ! -s /out/uam/lib/libuam.a ]; then
+                UAM_SOURCE_DIR="${DEPS}/uam" bash /repo/deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$W/uam-src"
+                bash /repo/deps/starboard-ctr/tools/sm3dl/uam/build-uam-inside.sh "$W/uam-src" "$W/uam-build" /out/uam
+              fi
               cp -r "$DEPS/imgui" "$W/deps/imgui"
               git -C "$W/deps/imgui" init -q
               git -C "$W/deps/imgui" apply /repo/deps/starboard-ctr/runtime/three_ds_recomp/cmake/dependencies/patches/imgui-fixes-and-config.patch
               rm -rf "$W/deps/imgui/.git"
+              export CCACHE_DIR=/out/ccache
+              export CCACHE_MAXSIZE=2G
+              export CCACHE_BASEDIR=/repo
+              export CCACHE_NOHASHDIR=1
+              CCACHE_ARGS=()
+              if command -v ccache >/dev/null 2>&1; then
+                CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+              fi
               PREFIX_MAP="-ffile-prefix-map=/repo=src -ffile-prefix-map=$DEPS=deps -ffile-prefix-map=/out=build"
               CFLAGS="$PREFIX_MAP" CXXFLAGS="$PREFIX_MAP" cmake -S /repo -B /out/build -G Ninja \
+                "${CCACHE_ARGS[@]}" \
                 -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DSM3DL_ENABLE_VULKAN_RENDERER=OFF \
@@ -92,7 +127,7 @@ jobs:
                 -DSM3DL_WHOLE_AOT_LEAN_STATS=ON \
                 -DSM3DL_WHOLE_AOT_PROFILE_MODE=none \
                 -DSM3DL_WHOLE_AOT_THINLTO=OFF \
-                -DSM3DL_UAM_DIR="$W/uam" \
+                -DSM3DL_UAM_DIR=/out/uam \
                 -DSM3DL_SWITCH_HEAP_MB=0 \
                 -DSM3DL_ENABLE_SWITCH_UPDATER=ON \
                 -DSM3DL_SWITCH_NRO_VERSION="$APP_VERSION" \
@@ -109,11 +144,20 @@ jobs:
                 -DFETCHCONTENT_SOURCE_DIR_ZSTD="$DEPS/zstd" \
                 -DSM3DL_STB_IMAGE_HEADER="$DEPS/stb/stb_image.h"
               cmake --build /out/build --target sm3dl_native_game_nro -j "$JOBS"
+              if command -v ccache >/dev/null 2>&1; then
+                ccache -s || true
+              fi
               NRO_BUILT=$(find /out/build -maxdepth 2 -name sm3dl_native_game.nro | head -n 1)
               ELF_BUILT=$(find /out/build -maxdepth 2 -name sm3dl_native_game.elf | head -n 1)
               cp "$NRO_BUILT" /out/albw.nro
               cp "$ELF_BUILT" /out/albw.elf
             '
+
+      - name: Cache Rust dependencies (kit tools)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: deps/starboard-recomp
+          key: kit-tools
 
       - name: Audit ELF and generate albw-switch-release.json
         env:
@@ -140,7 +184,7 @@ jobs:
             --notes "$RELEASE_NOTES" \
             --write-sha256
           "$KT" pack-switch-release-manifest --nro "$NRO" --verify "$OUT_JSON"
-          for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/out/build/" "/out/.work/" "/out/home/" "/opt/sm3dl-deps"; do
+          for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/out/build/" "/out/.work/" "/out/home/" "/out/uam/" "/out/ccache/" "/opt/sm3dl-deps"; do
             [ -n "$needle" ] || continue
             if grep -F -a -q -- "$needle" "$NRO" "$ELF"; then
               echo "ERROR: leaked build path '$needle' found in albw.nro or albw.elf" >&2
@@ -192,6 +236,12 @@ jobs:
           if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
           fi
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: deps/starboard-recomp
+          key: ${{ matrix.slug }}
 
       - name: Build zero-dependency albw-switch-setup (${{ matrix.slug }})
         shell: bash
