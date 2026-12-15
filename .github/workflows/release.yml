@@ -7,8 +7,10 @@ name: Build Dump-Free Switch Release Bundles
 #   2. Builds standalone albw-switch-setup binaries from deps/starboard-recomp
 #      with STARBOARD_GAME_CONFIG=kit/starboard-game.json across Windows x64, macOS arm64,
 #      macOS x64, and Linux x64 (static musl).
-#   3. Packages per-OS release ZIPs containing albw-switch-setup + albw.nro +
-#      LICENSES/ + SOURCE_OFFER.md (GPL-3.0 compliant, no game code or assets).
+#   3. Builds companion starboard-shader-pack host binaries from deps/starboard-ctr
+#      across all four targets so PC setup precompiles Switch shaders in seconds.
+#   4. Packages per-OS release ZIPs containing albw-switch-setup + tools/starboard-shader-pack +
+#      albw.nro + LICENSES/ + SOURCE_OFFER.md (GPL-3.0 compliant, no game code or assets).
 on:
   workflow_dispatch:
     inputs:
@@ -183,6 +185,8 @@ jobs:
             --notes "$RELEASE_NOTES" \
             --write-sha256
           "$KT" pack-switch-release-manifest --nro "$NRO" --verify "$OUT_JSON"
+          # The container's own folders under /out, not a bare "/out/": the console shader compiler in the
+          # NRO has the GLSL message "duplicate in/out/inout qualifier", which a bare "/out/" matches.
           for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/out/build/" "/out/.work/" "/out/home/" "/out/uam/" "/out/ccache/" "/opt/sm3dl-deps"; do
             [ -n "$needle" ] || continue
             if grep -F -a -q -- "$needle" "$NRO" "$ELF"; then
@@ -313,8 +317,218 @@ jobs:
           name: albw-switch-setup-macos-x64
           path: dist/albw-switch-setup-macos-x64
 
+  build-shader-pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            slug: windows-x64
+            ext: .exe
+          - os: macos-latest
+            slug: macos
+            ext: ""
+          - os: ubuntu-latest
+            slug: linux-x64
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache prebuilt host UAM (${{ matrix.slug }})
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/host-uam-${{ matrix.slug }}
+          key: host-uam-v2-${{ matrix.slug }}-${{ hashFiles('deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh', 'deps/starboard-ctr/tools/sm3dl/uam/uam-switch-library.patch', 'deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh') }}
+
+      - name: Set up MSYS2 UCRT64 toolchain (Windows)
+        if: ${{ matrix.slug == 'windows-x64' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-python-mako
+            mingw-w64-ucrt-x86_64-python-setuptools
+            git
+            bison
+            flex
+
+      - name: Build starboard-shader-pack (Windows x64)
+        if: ${{ matrix.slug == 'windows-x64' }}
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          UAM_OUT="$(cygpath -u "$RUNNER_TEMP")/host-uam-windows-x64"
+          WORK="$(cygpath -u "$RUNNER_TEMP")/sp-work"
+          rm -rf "$WORK"
+          mkdir -p "$WORK" "$UAM_OUT" dist
+          if [ ! -s "$UAM_OUT/lib/libuam.a" ]; then
+            bash deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$WORK/uam-src"
+            bash deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh "$WORK/uam-src" "$WORK/uam-build" "$UAM_OUT"
+          fi
+          cmake -S deps/starboard-ctr/tools/sm3dl/shader_pack_cli -B "$WORK/cli" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSM3DL_HOST_UAM_DIR="$UAM_OUT"
+          cmake --build "$WORK/cli" -j "$(nproc)"
+          BIN="$WORK/cli/starboard-shader-pack.exe"
+          strip "$BIN"
+          cp "$BIN" "dist/starboard-shader-pack-windows-x64.exe"
+          for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(cygpath -u "$GITHUB_WORKSPACE")" "$(cygpath -u "$RUNNER_TEMP")"; do
+            [ -n "$needle" ] || continue
+            if grep -F -a -q -- "$needle" "dist/starboard-shader-pack-windows-x64.exe"; then
+              echo "ERROR: leaked build path '$needle' found in starboard-shader-pack-windows-x64.exe" >&2
+              exit 1
+            fi
+          done
+
+      - name: Verify zero-DLL Windows starboard-shader-pack
+        if: ${{ matrix.slug == 'windows-x64' }}
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'msys64|mingw|ucrt' }) -join ';'
+          $out = & .\dist\starboard-shader-pack-windows-x64.exe --info
+          if ($LASTEXITCODE -ne 0) { throw "starboard-shader-pack.exe exited with $LASTEXITCODE" }
+          $out
+          if (-not (($out -join "`n") -match 'uam_identity=')) {
+            throw "missing uam_identity in --info output"
+          }
+
+      - name: Build starboard-shader-pack (macOS arm64 and x64)
+        if: ${{ matrix.slug == 'macos' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          UAM_BASE="$RUNNER_TEMP/host-uam-macos"
+          WORK="$RUNNER_TEMP/sp-work"
+          rm -rf "$WORK"
+          mkdir -p "$WORK" "$UAM_BASE" dist
+          if [ ! -s "$UAM_BASE/arm64/lib/libuam.a" ] || [ ! -s "$UAM_BASE/x64/lib/libuam.a" ]; then
+            brew install bison
+            python3 -m venv "$WORK/venv"
+            "$WORK/venv/bin/pip" install -q meson ninja mako
+            export PATH="$WORK/venv/bin:/opt/homebrew/opt/bison/bin:$PATH"
+            bash deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$WORK/uam-src"
+            if [ ! -s "$UAM_BASE/arm64/lib/libuam.a" ]; then
+              bash deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh "$WORK/uam-src" "$WORK/uam-arm64" "$UAM_BASE/arm64" --arch arm64
+            fi
+            if [ ! -s "$UAM_BASE/x64/lib/libuam.a" ]; then
+              bash deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh "$WORK/uam-src" "$WORK/uam-x64" "$UAM_BASE/x64" --arch x86_64
+            fi
+          fi
+          if ! command -v ninja >/dev/null 2>&1; then
+            brew install ninja
+          fi
+          for pair in "macos-arm64:arm64:arm64" "macos-x64:x86_64:x64"; do
+            IFS=: read -r slug arch uam_sub <<< "$pair"
+            cmake -S deps/starboard-ctr/tools/sm3dl/shader_pack_cli -B "$WORK/cli-$slug" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES="$arch" \
+              -DSM3DL_HOST_UAM_DIR="$UAM_BASE/$uam_sub"
+            cmake --build "$WORK/cli-$slug" -j "$(sysctl -n hw.ncpu)"
+            BIN="$WORK/cli-$slug/starboard-shader-pack"
+            strip "$BIN"
+            codesign --force --sign - "$BIN"
+            codesign --verify --strict "$BIN"
+            if otool -L "$BIN" | grep -E '/opt/homebrew|/usr/local' >/dev/null; then
+              echo "ERROR: non-system dylib dependency in $BIN" >&2
+              otool -L "$BIN" >&2
+              exit 1
+            fi
+            if [ "$slug" = "macos-arm64" ]; then
+              "$BIN" --info | tee /dev/stderr | grep -q 'uam_identity='
+            fi
+            for needle in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+              [ -n "$needle" ] || continue
+              if grep -F -a -q -- "$needle" "$BIN"; then
+                echo "ERROR: leaked build path '$needle' found in $BIN" >&2
+                exit 1
+              fi
+            done
+            cp "$BIN" "dist/starboard-shader-pack-$slug"
+          done
+
+      - name: Build starboard-shader-pack (Linux x64, glibc 2.36)
+        if: ${{ matrix.slug == 'linux-x64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          UAM_OUT="$RUNNER_TEMP/host-uam-linux-x64"
+          mkdir -p "$UAM_OUT" dist
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$UAM_OUT:/uam" \
+            -v "$GITHUB_WORKSPACE/dist:/dist" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bookworm \
+            bash -c '
+              set -euo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              PKGS=(g++ cmake ninja-build ca-certificates)
+              if [ ! -s /uam/lib/libuam.a ]; then
+                PKGS+=(meson bison flex python3-mako git)
+              fi
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends "${PKGS[@]}"
+              if [ ! -s /uam/lib/libuam.a ]; then
+                bash /repo/deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh /tmp/uam-src
+                bash /repo/deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh /tmp/uam-src /tmp/uam-build /uam
+              fi
+              cmake -S /repo/deps/starboard-ctr/tools/sm3dl/shader_pack_cli -B /tmp/cli -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DSM3DL_HOST_UAM_DIR=/uam
+              cmake --build /tmp/cli -j "$(nproc)"
+              strip /tmp/cli/starboard-shader-pack
+              cp /tmp/cli/starboard-shader-pack /dist/starboard-shader-pack-linux-x64
+              chown -R "$HOST_UID:$HOST_GID" /uam /dist/starboard-shader-pack-linux-x64
+            '
+          BIN="dist/starboard-shader-pack-linux-x64"
+          chmod +x "$BIN"
+          "$BIN" --info | tee /dev/stderr | grep -q 'uam_identity='
+          if ldd "$BIN" | grep -E 'libstdc\+\+|libgcc_s' >/dev/null; then
+            echo "ERROR: dynamic libstdc++/libgcc_s dependency in $BIN" >&2
+            ldd "$BIN" >&2
+            exit 1
+          fi
+          for needle in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/tmp/cli" "/tmp/uam-"; do
+            [ -n "$needle" ] || continue
+            if grep -F -a -q -- "$needle" "$BIN"; then
+              echo "ERROR: leaked build path '$needle' found in $BIN" >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload shader-pack artifact
+        if: ${{ matrix.slug != 'macos' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: starboard-shader-pack-${{ matrix.slug }}
+          path: dist/starboard-shader-pack-${{ matrix.slug }}${{ matrix.ext }}
+
+      - name: Upload macOS arm64 shader-pack artifact
+        if: ${{ matrix.slug == 'macos' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: starboard-shader-pack-macos-arm64
+          path: dist/starboard-shader-pack-macos-arm64
+
+      - name: Upload macOS x64 shader-pack artifact
+        if: ${{ matrix.slug == 'macos' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: starboard-shader-pack-macos-x64
+          path: dist/starboard-shader-pack-macos-x64
+
   publish-release:
-    needs: [build-switch-nro, build-setup-binaries]
+    needs: [build-switch-nro, build-setup-binaries, build-shader-pack]
     if: ${{ inputs.create_release }}
     runs-on: ubuntu-latest
     steps:
@@ -323,10 +537,17 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Download build artifacts
+      - name: Download NRO and setup artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+          pattern: albw-switch-*
+
+      - name: Download shader-pack artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          pattern: starboard-shader-pack-*
 
       - name: Package GPL-compliant per-OS release bundles and attach to GitHub Release
         env:
@@ -344,10 +565,12 @@ jobs:
             ext=""
             [ "$slug" = "windows-x64" ] && ext=".exe"
             stage="release-artifacts/stage-$slug"
-            mkdir -p "$stage/LICENSES"
+            mkdir -p "$stage/LICENSES" "$stage/tools"
             cp "$NRO" "$stage/albw.nro"
             cp "release-artifacts/albw-switch-setup-$slug/albw-switch-setup-$slug$ext" "$stage/albw-switch-setup$ext"
             chmod +x "$stage/albw-switch-setup$ext" || true
+            cp "release-artifacts/starboard-shader-pack-$slug/starboard-shader-pack-$slug$ext" "$stage/tools/starboard-shader-pack$ext"
+            chmod +x "$stage/tools/starboard-shader-pack$ext" || true
             cp -a LICENSES/* "$stage/LICENSES/"
             mkdir -p "$stage/LICENSES/starboard-ctr/third_party" "$stage/LICENSES/starboard-recomp"
             cp -a deps/starboard-ctr/LICENSES/. "$stage/LICENSES/starboard-ctr/"
@@ -365,6 +588,7 @@ jobs:
           1. Extract this archive to a folder.
           2. Put your decrypted 3DS dump (.3ds, .cci, .cia, or .cxi) in that
              folder and run albw-switch-setup (or drag your dump onto it).
+             This also precompiles Switch shaders so first launch is instant.
           3. Copy the generated sd/switch folder to the root of your Switch
              SD card and merge it with your existing switch folder.
           4. Launch from the Homebrew Menu using title override (hold R while
@@ -392,6 +616,6 @@ jobs:
             gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
               $DRAFT_FLAG \
               --target "$GITHUB_SHA" \
-              --title "albw-switch ${RELEASE_TAG}" \
+              --title "${RELEASE_TAG}" \
               --notes "Switch runtime (\`albw.nro\`), setup bundles for Windows, macOS, and Linux, and updater manifest (\`albw-switch-release.json\`) built from commit \`${GITHUB_SHA}\`. Contains no game files, assets, or keys. Licensed under GPL-3.0-or-later."
           fi

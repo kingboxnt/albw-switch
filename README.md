@@ -14,11 +14,12 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen |
+| **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen, built-in 2D UI upscaling |
+| **Fast Startup** | PC setup precompiles Switch shaders in seconds for stutter-free launch with Switch `FastLoad` |
 | **Bottom Screen** | Toggleable centered map/item overlay (**Minus**) or persistent corner minimap |
 | **Quick Shortcuts** | **ZL** for Gear, **ZR** for Items, **Right Stick + A** to tap or drag docked, full handheld touch |
-| **In-Game Menu** | Hold **L3 + R3** for FPS counter, bottom-screen mode, audio, and update settings |
-| **HD Textures** | Drop any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` |
+| **In-Game Menu** | Hold **L3 + R3** for FPS counter, UI upscaling, bottom-screen mode, audio, and update settings |
+| **HD Textures** | Drop any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` (built-in UI upscaler steps aside per texture) |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -33,7 +34,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
    - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/albw-switch/releases) and extract it to a folder.
 
 2. **Run `albw-switch-setup`**
-   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `albw-switch-setup` (or drag your dump onto it).
+   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `albw-switch-setup` (or drag your dump onto it). This recompiles the game, precompiles Switch shaders, and embeds the 3DS icon.
 
 3. **Copy to your SD card**
    - Copy the generated `sd/switch` folder to the root of your Switch SD card and merge it with your existing `switch` folder.
@@ -90,7 +91,7 @@ Hold **L3 + R3** in-game and select **Update game** to download and install the 
 
 - **Exits right after launching:** open the Homebrew Menu using title override (hold **R** while starting a game), not the Album.
 - **Setup says the dump is encrypted:** decrypt your dump with [GodMode9](https://github.com/d0k3/GodMode9) following the [3DS dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html).
-- **First launch takes a moment:** shaders are precompiled once from your game files into `shadercache/` so areas play smoothly. You can close anytime and it resumes on the next launch.
+- **First launch compiles shaders on the Switch:** make sure you extracted the `tools/` folder alongside `albw-switch-setup` before running setup so shaders are precompiled on PC into `shadercache/deko3d-fast.pack`.
 - **Black screen or graphics issues:** create `sdmc:/switch/albw/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with `sdmc:/switch/albw/logs/` and `sdmc:/switch/albw/boot-status.txt`.
 
 <details>
