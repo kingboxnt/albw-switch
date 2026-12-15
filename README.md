@@ -14,12 +14,12 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen, built-in 2D UI upscaling |
-| **Fast Startup** | PC setup precompiles Switch shaders in seconds for stutter-free launch with Switch `FastLoad` |
-| **Bottom Screen** | Toggleable centered map/item overlay (**Minus**) or persistent corner minimap |
-| **Quick Shortcuts** | **ZL** for Gear, **ZR** for Items, **Right Stick + A** to tap or drag docked, full handheld touch |
-| **In-Game Menu** | Hold **L3 + R3** for FPS counter, UI upscaling, bottom-screen mode, audio, and update settings |
-| **HD Textures** | Drop any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` (built-in UI upscaler steps aside per texture) |
+| **Display** | 1080p60 docked, 720p60 handheld on stock clocks via [`deko3d`](https://github.com/devkitPro/deko3d), native 16:9 widescreen, built-in 2D UI upscaling |
+| **Fast Startup** | PC setup precompiles Switch shaders across all CPU cores in seconds for stutter-free launch with Switch `FastLoad` |
+| **Single-Screen HUD** | Native floating HUD lifts Rupees and equipped **X / Y / B** item badges to the top-right corner of the 16:9 viewport (toggleable in Settings) |
+| **Quick Modals** | **Minus** toggles the centered Hyrule Map, **ZL** opens Gear, **ZR** opens Items (with direct **ZL <-> ZR** switching and **B** to close), **Right Stick + A** to tap or drag docked, full handheld touch |
+| **In-Game Menu** | Hold **L3 + R3** for FPS counter, UI upscaling, HUD overlay toggle, audio, and one-tap console updates |
+| **HD Textures** | Extract any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` (auto-discovers nested `pack.json` packs, steps aside built-in UI upscaling per texture, and scales oversized textures safely for Switch VRAM) |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -52,12 +52,12 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | Input | Action |
 | --- | --- |
-| **Minus (`-`)** | Toggle bottom-screen overlay (Hyrule Map / Items / Gear) |
-| **ZL** | Open or close **Gear** tab (or press **B** to return straight to gameplay) |
-| **ZR** | Open or close **Items** tab (navigate with Stick / D-pad, assign with **X** / **Y**, press **B** to close) |
-| **Right Stick + A / R3** | Virtual touch cursor and drag-and-drop when overlay is open (docked) |
-| **Touchscreen** | Direct 1:1 touch input on the overlay or corner minimap (handheld) |
-| **Hold L3 + R3** | Open the Starboard Settings menu |
+| **Minus (`-`)** | Toggle centered Hyrule Map modal (press **B** or **Minus** to close) |
+| **ZL** | Open or close **Gear** modal (press **ZR** to switch straight to Items, or **B** to close) |
+| **ZR** | Open or close **Items** modal (navigate with Stick / D-pad, assign with **X** / **Y**, press **ZL** for Gear or **B** to close) |
+| **Right Stick + A / R3** | Virtual touch cursor and drag-and-drop when a modal is open (docked) |
+| **Touchscreen** | Direct 1:1 touch input on any open modal (handheld) |
+| **Hold L3 + R3** | Open the Starboard Settings menu (including **HUD overlay: on / off** and **Update game**) |
 
 ## SD card layout
 
@@ -102,7 +102,10 @@ Needs [Podman](https://podman.io) or [Docker](https://www.docker.com), and [Rust
 ```bash
 git clone --recursive https://github.com/starboard-nx/albw-switch.git
 cd albw-switch
+# macOS / Linux:
 kit/build.sh "/path/to/your-game.3ds"
+# Windows:
+kit\build.cmd "C:\path\to\your-game.3ds"
 ```
 
 </details>

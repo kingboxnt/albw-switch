@@ -593,8 +593,10 @@ jobs:
              SD card and merge it with your existing switch folder.
           4. Launch from the Homebrew Menu using title override (hold R while
              starting any installed Switch game). Do not use Album/applet mode.
-          5. Controls: Minus toggles the bottom screen, ZL opens Gear, ZR opens
-             Items, Right Stick + A taps/drags docked, hold L3 + R3 for Settings.
+          5. Controls: Minus toggles the Hyrule Map, ZL opens Gear, ZR opens Items
+             (B returns straight to gameplay), Right Stick + A taps/drags docked,
+             and hold L3 + R3 for Starboard Settings (including HUD overlay and
+             in-console updates).
 
           First run may warn that albw-switch-setup is unsigned:
           - Windows: click "More info", then "Run anyway".
@@ -613,9 +615,40 @@ jobs:
             if [ "$IS_DRAFT" = "true" ]; then
               DRAFT_FLAG="--draft"
             fi
+            REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
+            DL_BASE="${REPO_URL}/releases/download/${RELEASE_TAG}"
+            PREV_TAG="$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)"
+            NOTES_FILE="$(mktemp)"
+            {
+              printf '%s\n' "<!-- Replace with a one-sentence summary of this release. -->"
+              printf '\n'
+              printf '%s\n' "> [!TIP]"
+              printf '%s\n' "> **Already installed?** Hold **L3 + R3** in-game and select **Update game**.<br>"
+              printf '%s\n' "> **First time?** Grab your OS bundle below and follow the [Installation guide](${REPO_URL}#installation)."
+              printf '\n'
+              printf '%s\n' "| Windows (x64) | macOS (Apple Silicon) | macOS (Intel) | Linux (x64) |"
+              printf '%s\n' "| :---: | :---: | :---: | :---: |"
+              printf '%s\n' "| [Download \`.zip\`](${DL_BASE}/albw-switch-${APP_VERSION}-windows-x64.zip) | [Download \`.zip\`](${DL_BASE}/albw-switch-${APP_VERSION}-macos-arm64.zip) | [Download \`.zip\`](${DL_BASE}/albw-switch-${APP_VERSION}-macos-x64.zip) | [Download \`.zip\`](${DL_BASE}/albw-switch-${APP_VERSION}-linux-x64.zip) |"
+              printf '\n'
+              printf '%s\n' "### Added"
+              printf '%s\n' "- <!-- **Feature name:** Description. -->"
+              printf '\n'
+              printf '%s\n' "### Changed"
+              printf '%s\n' "- <!-- **Change name:** Description. -->"
+              printf '\n'
+              printf '%s\n' "### Fixed"
+              printf '%s\n' "- <!-- **Fix name:** Description. -->"
+              printf '\n'
+              if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
+                printf '%s\n\n' "**Full Changelog:** [\`${PREV_TAG}...${RELEASE_TAG}\`](${REPO_URL}/compare/${PREV_TAG}...${RELEASE_TAG})"
+              fi
+              printf '%s\n' "> [!IMPORTANT]"
+              printf '%s\n' "> No game files, assets, firmware, or keys are included. Licensed under [GPL-3.0-or-later](${REPO_URL}/blob/main/LICENSE)."
+            } > "$NOTES_FILE"
             gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
               $DRAFT_FLAG \
               --target "$GITHUB_SHA" \
-              --title "${RELEASE_TAG}" \
-              --notes "Switch runtime (\`albw.nro\`), setup bundles for Windows, macOS, and Linux, and updater manifest (\`albw-switch-release.json\`) built from commit \`${GITHUB_SHA}\`. Contains no game files, assets, or keys. Licensed under GPL-3.0-or-later."
+              --title "albw-switch ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE"
+            rm -f "$NOTES_FILE"
           fi
