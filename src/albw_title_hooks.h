@@ -14,12 +14,29 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.SingleScreen = false;
     p.WidescreenUpperScreen = true;
     p.BottomScreenPictureInPicture = true;
+    p.BottomScreenCornerTopRight = true;
+    p.FpsCounterTopLeft = true;
     p.BottomScreenCenteredOverlay = true;
     p.BottomScreenAutoHideAfterBoot = true;
     p.BottomScreenOverlayMinBootDraws = 10U;
     p.ZlZrAsShoulders = false;
     p.OverlayZlTab = {80U, 224U, "Gear", 160U, 224U, true};
     p.OverlayZrTab = {240U, 224U, "Items", 160U, 224U, true};
+    // Native single-screen HUD extraction: lift Rupees and equipped X/Y/B item
+    // badges off the lower screen into a clean horizontal top-right bar during play.
+    p.LowerHudMinLowerDraws = 8U;
+    // Rupees (N_Rupee_00: [252..320, 0..34]) -> top-right corner of 16:9.
+    p.AddLowerHudRegion({252.0F, 0.0F, 320.0F, 34.0F, 72.0F, 36.0F, 0.0F, 0.0F,
+                         320.0F, 2.0F, 394.0F, 6.0F, 0.95F, 1.0F, false});
+    // B (Sword) slot (P_Bbtn_00: [270..320, 168..215]) -> rightmost button below Rupees.
+    p.AddLowerHudRegion({270.0F, 168.0F, 320.0F, 215.0F, 52.0F, 52.0F, 0.0F, 0.0F,
+                         317.0F, 172.0F, 394.0F, 36.0F, 0.95F, 1.0F, false});
+    // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> left of B.
+    p.AddLowerHudRegion({252.0F, 104.0F, 326.0F, 173.0F, 74.0F, 72.0F, 0.0F, 0.0F,
+                         324.0F, 107.0F, 350.0F, 34.0F, 0.72F, 1.0F, false});
+    // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> left of Y.
+    p.AddLowerHudRegion({252.0F, 36.0F, 326.0F, 107.0F, 74.0F, 72.0F, 0.0F, 0.0F,
+                         324.0F, 42.0F, 300.0F, 34.0F, 0.72F, 1.0F, false});
     p.ReserveItemShortcut = {};
     p.MapCharacterShortcut = {};
     p.MapWorldTabShortcut = false;
