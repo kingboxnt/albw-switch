@@ -25,9 +25,11 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // Native single-screen HUD extraction: lift Rupees and equipped X/Y/B item
     // badges off the lower screen into a clean horizontal top-right bar during play.
     p.LowerHudMinLowerDraws = 8U;
-    // Rupees (N_Rupee_00: [252..320, 0..34]) -> top-right corner of 16:9.
+    // Rupees (N_Rupee_00: [252..320, 0..34]) -> top-right corner of 16:9;
+    // yields automatically while the game slides in its native top-screen
+    // Rupee banner on pickup or purchase.
     p.AddLowerHudRegion({252.0F, 0.0F, 320.0F, 34.0F, 72.0F, 36.0F, 0.0F, 0.0F,
-                         320.0F, 2.0F, 394.0F, 6.0F, 0.95F, 1.0F, false});
+                         320.0F, 2.0F, 394.0F, 6.0F, 0.95F, 1.0F, false, true});
     // B (Sword) slot (P_Bbtn_00: [270..320, 168..215]) -> rightmost button below Rupees.
     p.AddLowerHudRegion({270.0F, 168.0F, 320.0F, 215.0F, 52.0F, 52.0F, 0.0F, 0.0F,
                          317.0F, 172.0F, 394.0F, 37.0F, 1.02F, 1.0F, false});

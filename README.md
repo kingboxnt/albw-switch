@@ -14,12 +14,12 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld on stock clocks via [`deko3d`](https://github.com/devkitPro/deko3d), native 16:9 widescreen, built-in 2D UI upscaling |
+| **Display** | 1080p60 docked, 720p60 handheld on stock clocks via [`deko3d`](https://github.com/devkitPro/deko3d), native 16:9 widescreen, built-in 2D UI upscaling, optional FXAA |
 | **Fast Startup** | PC setup precompiles Switch shaders across all CPU cores in seconds for stutter-free launch with Switch `FastLoad` |
-| **Single-Screen HUD** | Native floating HUD lifts Rupees and equipped **X / Y / B** item badges to the top-right corner of the 16:9 viewport (toggleable in Settings) |
-| **Quick Modals** | **Minus** toggles the centred Hyrule Map, **ZL** opens Gear, **ZR** opens Items (with direct **ZL <-> ZR** switching and **B** to close), **Right Stick + A** to tap or drag docked, full handheld touch |
-| **In-Game Menu** | Hold **L3 + R3** for FPS counter, UI upscaling, HUD overlay toggle, audio, and one-tap console updates |
-| **HD Textures** | Extract any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` (auto-discovers nested `pack.json` packs, steps aside built-in UI upscaling per texture, and scales oversized textures safely for Switch VRAM) |
+| **Controls & Haptics** | Joy-Con and Pro Controller, HD Rumble (67 tuned DSP cues), native Switch keyboard (`swkbd`) for save file names, **Minus** Map, **ZL** Gear, **ZR** Items, **Right Stick + A** docked touch, and full handheld touchscreen |
+| **Single-Screen HUD** | Native floating HUD lifts Rupees and equipped **X / Y / B** item badges to the top-right corner of the 16:9 viewport (yields automatically to native Rupee pickup banners and toggleable in Settings) |
+| **In-Game Menu** | Hold **L3 + R3** for themed **Display**, **Controls**, **Audio**, and **System** settings (HUD overlay, FXAA, HD Rumble, live HD texture toggle, and one-tap console updates) |
+| **HD Textures** | Extract any region-matched [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` (auto-discovers nested `pack.json` packs, steps aside built-in UI upscaling per texture, and toggles live in Settings) |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -92,6 +92,7 @@ Hold **L3 + R3** in-game and select **Update game** to download and install the 
 - **Exits right after launching:** open the Homebrew Menu using title override (hold **R** while starting a game), not the Album.
 - **Setup says the dump is encrypted:** decrypt your dump with [GodMode9](https://github.com/d0k3/GodMode9) following the [3DS dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html).
 - **First launch compiles shaders on the Switch:** make sure you extracted the `tools/` folder alongside `albw-switch-setup` before running setup so shaders are precompiled on PC into `shadercache/deko3d-fast.pack`.
+- **Mismatched inline icons with an HD texture pack:** match the texture pack's region (Europe, North America, or Japan) to your ROM dump's region so font glyph sheets align, or toggle **Display > HD texture packs** off in the **L3 + R3** menu.
 - **Black screen or graphics issues:** create `sdmc:/switch/albw/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with `sdmc:/switch/albw/logs/` and `sdmc:/switch/albw/boot-status.txt`.
 
 <details>
