@@ -1,6 +1,6 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Starboard Organization
+  - name: Starboard Organisation
     url: https://github.com/starboard-nx
     about: Overview of the Starboard architecture (starboard-recomp, starboard-ctr, and game ports)
   - name: Setup & Build Kit Guide

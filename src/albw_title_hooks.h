@@ -8,7 +8,7 @@ namespace StarboardTitle {
 inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> titleId) {
     auto p = Sm3dlNativeGame::GenericTitleProfile(titleId);
     p.Name = "albw";
-    // True 16:9 widescreen top screen + toggleable centered bottom-screen overlay
+    // True 16:9 widescreen top screen + toggleable centred bottom-screen overlay
     // (auto-open on File Select, auto-hidden entering gameplay; Minus toggles Map/Overlay,
     // ZL opens Gear, ZR opens Items, Right-Stick + A taps/drags when docked).
     p.SingleScreen = false;

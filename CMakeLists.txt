@@ -26,7 +26,7 @@ endif()
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/CMakeLists.txt")
     message(FATAL_ERROR
-        "deps/starboard-ctr is missing. Initialize submodules first:\n"
+        "deps/starboard-ctr is missing. Initialise submodules first:\n"
         "  git submodule update --init --recursive")
 endif()
 

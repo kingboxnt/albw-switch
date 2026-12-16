@@ -4,7 +4,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 CTR_KIT="$ROOT/deps/starboard-ctr/kit"
 
 if [ ! -f "$CTR_KIT/build.sh" ]; then
-  echo "error: deps/starboard-ctr is not initialized; run:" >&2
+  echo "error: deps/starboard-ctr is not initialised; run:" >&2
   echo "  git submodule update --init --recursive" >&2
   exit 2
 fi

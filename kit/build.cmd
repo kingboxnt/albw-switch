@@ -5,7 +5,7 @@ rem Delegates to the pinned deps\starboard-ctr\kit\build.ps1 with ALBW's
 rem starboard-game.json and identity variables set, as kit/build.sh does.
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 if not exist "%ROOT%\deps\starboard-ctr\kit\build.ps1" (
-  echo error: deps\starboard-ctr is not initialized; run: 1>&2
+  echo error: deps\starboard-ctr is not initialised; run: 1>&2
   echo   git submodule update --init --recursive 1>&2
   exit /b 2
 )
