@@ -30,13 +30,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
                          320.0F, 2.0F, 394.0F, 6.0F, 0.95F, 1.0F, false});
     // B (Sword) slot (P_Bbtn_00: [270..320, 168..215]) -> rightmost button below Rupees.
     p.AddLowerHudRegion({270.0F, 168.0F, 320.0F, 215.0F, 52.0F, 52.0F, 0.0F, 0.0F,
-                         317.0F, 172.0F, 394.0F, 36.0F, 0.95F, 1.0F, false});
-    // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> left of B.
+                         317.0F, 172.0F, 394.0F, 37.0F, 1.02F, 1.0F, false});
+    // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> left of B, matched circle diameter.
     p.AddLowerHudRegion({252.0F, 104.0F, 326.0F, 173.0F, 74.0F, 72.0F, 0.0F, 0.0F,
-                         324.0F, 107.0F, 350.0F, 34.0F, 0.72F, 1.0F, false});
-    // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> left of Y.
+                         324.0F, 107.0F, 356.0F, 39.0F, 0.60F, 1.0F, false});
+    // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> left of Y, matched circle diameter.
     p.AddLowerHudRegion({252.0F, 36.0F, 326.0F, 107.0F, 74.0F, 72.0F, 0.0F, 0.0F,
-                         324.0F, 42.0F, 300.0F, 34.0F, 0.72F, 1.0F, false});
+                         324.0F, 42.0F, 316.0F, 39.0F, 0.60F, 1.0F, false});
     p.ReserveItemShortcut = {};
     p.MapCharacterShortcut = {};
     p.MapWorldTabShortcut = false;
