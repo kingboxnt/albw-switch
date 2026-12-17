@@ -35,6 +35,7 @@
     "resolution_scale": "3\n",
     "resolution_scale_docked": "4.5\n",
     "shader_fast": "1\n",
+    "skip_right_eye": "1\n",
     "video_capture": ""
   }
 }
