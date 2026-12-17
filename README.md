@@ -17,8 +17,8 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **Display** | 1080p60 docked, 720p60 handheld on stock clocks via [`deko3d`](https://github.com/devkitPro/deko3d), native 16:9 widescreen, built-in 2D UI upscaling, optional FXAA |
 | **Fast Startup** | PC setup precompiles Switch shaders across all CPU cores in seconds for stutter-free launch with Switch `FastLoad` |
 | **Controls & Haptics** | Joy-Con and Pro Controller, HD Rumble (67 tuned DSP cues), native Switch keyboard (`swkbd`) for save file names, **Minus** Map, **ZL** Gear, **ZR** Items, **Right Stick + A** docked touch, and full handheld touchscreen |
-| **Single-Screen HUD** | Native floating HUD lifts Rupees and equipped **X / Y / B** item badges to the top-right corner of the 16:9 viewport (yields automatically to native Rupee pickup banners and toggleable in Settings) |
-| **In-Game Menu** | Hold **L3 + R3** for themed **Display**, **Controls**, **Audio**, and **System** settings (HUD overlay, FXAA, HD Rumble, live HD texture toggle, and one-tap console updates) |
+| **Single-Screen HUD** | Switch-style 16:9 layout places the Energy Gauge and Hearts in the top-left safe area, lifts Rupees and **X / Y / B** item badges to top-right, and offers an optional bottom-right corner minimap that auto-hides during dialogue |
+| **In-Game Menu** | Hold **L3 + R3** for themed **Display**, **Controls**, **Audio**, and **System** settings (HUD overlay, Map display, FXAA, HD Rumble, live HD texture toggle, and one-tap console updates) |
 | **HD Textures** | Extract any region-matched [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/albw/textures/` (auto-discovers nested `pack.json` packs, steps aside built-in UI upscaling per texture, and toggles live in Settings) |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
@@ -57,7 +57,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **ZR** | Open or close **Items** modal (navigate with Stick / D-pad, assign with **X** / **Y**, press **ZL** for Gear or **B** to close) |
 | **Right Stick + A / R3** | Virtual touch cursor and drag-and-drop when a modal is open (docked) |
 | **Touchscreen** | Direct 1:1 touch input on any open modal (handheld) |
-| **Hold L3 + R3** | Open the Starboard Settings menu (including **HUD overlay: on / off** and **Update game**) |
+| **Hold L3 + R3** | Open the Starboard Settings menu (including **HUD overlay**, **Map display**, and **Update game**) |
 
 ## SD card layout
 
