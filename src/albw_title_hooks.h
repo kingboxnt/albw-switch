@@ -114,35 +114,42 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // while keeping the live map and Rupee/item badges visible in corner mode.
     p.CornerMinimap = {2U, 2U, 318U, 215U, 0.27F, true, true};
 
-    // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area.
-    // Energy/stamina gauge ([5.0..36.9, 146.9..238.4], height 59.9..91.5 including
-    // drop shadow and drain masks) -> top-left corner (16, 9). MinDrawHeight = 45
-    // keeps it completely disjoint from heart draws (height <= 34) before the
-    // Energy gauge is unlocked.
+    // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area
+    // (flush to y = 9.0, matching Link's Awakening on Nintendo Switch).
+    // Energy/stamina gauge full frame, drop shadow, and highlights ([5.0..36.9,
+    // 146.9..238.4], height 59.9..91.5) -> top-left corner (16, 9).
     p.AddUpperHudRegion({2.0F, 144.0F, 39.0F, 242.0F, 42.0F, 100.0F, 0.0F, 45.0F,
-                         7.4F, 152.9F, 16.0F, 9.0F, 0.72F, -1.0F, false, true, true, false});
-    // Heart containers (row 1, row 2 above at [202.8..218.8], 3.5px specular glint,
-    // and 29.7px pulsing outer halo) -> beside Energy gauge at (40, 22) when unlocked,
-    // and automatically flush at x = 16.6 before the Energy gauge is unlocked.
-    p.AddUpperHudRegion({2.0F, 196.0F, 198.0F, 246.0F, 196.0F, 42.0F, 0.0F, 0.0F,
-                         38.3F, 218.8F, 40.0F, 22.0F, 0.84F, -1.0F, false, true, true, false});
+                         7.4F, 152.9F, 16.0F, 9.0F, 0.65F, -1.0F, false, true, true, false});
+    // Energy/stamina gauge drained purple liquid quads ([11.4..29.3, 162.9..222.8],
+    // width 16..18, height 0.1..59.9 as stamina depletes) -> same Energy gauge
+    // anchor/scale. Strictly disjoint from pre-bracelet hearts (bottom >= 234)
+    // and heart specular glints (width <= 4).
+    p.AddUpperHudRegion({9.0F, 160.0F, 31.0F, 226.0F, 22.0F, 66.0F, 14.0F, 0.0F,
+                         7.4F, 152.9F, 16.0F, 9.0F, 0.65F, -1.0F, false, true, true, false});
+    // Heart containers row 2 (hearts 11..20, [38.3..182, 202.8..218.8]) -> sits
+    // directly beneath row 1 at (37, 22), matching Link's Awakening Switch.
+    p.AddUpperHudRegion({34.0F, 196.0F, 198.0F, 220.0F, 164.0F, 22.0F, 0.0F, 0.0F,
+                         38.3F, 202.8F, 37.0F, 22.0F, 0.74F, -1.0F, false, true, true, false});
+    // Heart containers row 1 (hearts 1..10, specular glint, and pulsing halo,
+    // [10.4..182, 211.8..241.8]) -> flush to the top safe margin at (37, 9) beside
+    // the Energy gauge, and automatically flush at (16.4, 9) before it unlocks.
+    p.AddUpperHudRegion({2.0F, 210.0F, 198.0F, 246.0F, 196.0F, 38.0F, 0.0F, 0.0F,
+                         38.3F, 218.8F, 37.0F, 9.0F, 0.74F, -1.0F, false, true, true, false});
 
-    // Native single-screen HUD extraction: lift Rupees and equipped X/Y/B item
-    // badges off the lower screen into a Switch-proportioned top-right cluster
-    // flush-right at x = 384 (3.75% safe area).
+    // Native single-screen HUD extraction (Link's Awakening Switch style):
+    // compact [X] and [Y] assignable item circles flush to top-right (384, 9),
+    // with compact Rupees tucked cleanly underneath at (384, 43). Fixed Sword (B)
+    // stays off the overworld HUD and remains visible in the Map/Gear modal.
     p.LowerHudMinLowerDraws = 8U;
-    // Rupees (N_Rupee_00: [252..320, 0..34]) -> top-right safe corner (384, 9).
-    p.AddLowerHudRegion({252.0F, 0.0F, 320.0F, 34.0F, 72.0F, 36.0F, 0.0F, 0.0F,
-                         320.0F, 2.0F, 384.0F, 9.0F, 0.85F, 1.0F, false, true});
-    // B (Sword) slot (P_Bbtn_00: [270..320, 168..215]) -> flush-right below Rupees.
-    p.AddLowerHudRegion({270.0F, 168.0F, 320.0F, 215.0F, 52.0F, 52.0F, 0.0F, 0.0F,
-                         314.4F, 172.0F, 384.0F, 37.0F, 0.92F, 1.0F, false, true});
-    // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> left of B, matched diameter.
+    // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> flush top-right (384, 9).
     p.AddLowerHudRegion({252.0F, 104.0F, 326.0F, 173.0F, 74.0F, 72.0F, 0.0F, 0.0F,
-                         324.0F, 107.0F, 352.0F, 39.0F, 0.54F, 1.0F, false, true});
-    // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> left of Y, matched diameter.
+                         317.5F, 107.0F, 384.0F, 9.0F, 0.48F, 1.0F, false, true});
+    // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> directly left of Y (347, 9).
     p.AddLowerHudRegion({252.0F, 36.0F, 326.0F, 107.0F, 74.0F, 72.0F, 0.0F, 0.0F,
-                         324.0F, 42.0F, 316.0F, 39.0F, 0.54F, 1.0F, false, true});
+                         317.5F, 42.0F, 347.0F, 9.0F, 0.48F, 1.0F, false, true});
+    // Rupees (N_Rupee_00: [252..320, 0..34]) -> compact counter tucked below [X][Y].
+    p.AddLowerHudRegion({252.0F, 0.0F, 320.0F, 34.0F, 72.0F, 36.0F, 0.0F, 0.0F,
+                         320.0F, 2.0F, 384.0F, 40.5F, 0.65F, 1.0F, false, true});
     return p;
 }
 
