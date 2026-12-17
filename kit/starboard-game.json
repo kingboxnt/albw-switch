@@ -27,7 +27,7 @@
   "external_access": [],
   "excluded_literal_ranges": [],
   "default_config": {
-    "deko3d_swapchain_images": "4\n",
+    "deko3d_swapchain_images": "3\n",
     "fps60": "0\n",
     "gpu_raw_copies": "1\n",
     "gx_worker": "1\n",

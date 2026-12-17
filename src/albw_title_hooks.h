@@ -1,5 +1,7 @@
 #pragma once
 
+#include "albw_runtime_hooks.h"
+#include "albw_texture_cosmetics.h"
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
 
@@ -88,14 +90,45 @@ static_assert([]() constexpr {
     return true;
 }(), "kAlbwDspHaptics must be strictly sorted ascending by WaveformHash");
 
+inline constexpr uint32_t kAlbwHidA = 1U << 0U;
+inline constexpr uint32_t kAlbwHidStart = 1U << 3U;
+
+inline constexpr std::array<StarboardCtr::TitleSettingRowSpec, 4> kAlbwSettingsRows{{
+    kAlbwDisplayControlSettingRows[0],
+    kAlbwDisplayControlSettingRows[1],
+    kAlbwCosmeticSettingRows[0],
+    kAlbwCosmeticSettingRows[1],
+}};
+
+inline void OnAlbwSettingChanged(std::string_view key, int valueIndex) noexcept {
+    OnAlbwRuntimeSettingChanged(key, valueIndex);
+    OnAlbwCosmeticSettingChanged(key, valueIndex);
+}
+
+[[nodiscard]] inline StarboardCtr::TitleSettingsProvider MakeAlbwSettingsProvider() noexcept {
+    StarboardCtr::TitleSettingsProvider provider{};
+    provider.Rows = kAlbwSettingsRows;
+    provider.OnSettingChanged = &OnAlbwSettingChanged;
+    return provider;
+}
+
 inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> titleId) {
+    using Sm3dl::Renderer::UiOverlayAnchor;
+    using Sm3dl::Renderer::UiOverlayLayoutSpec;
+    using Sm3dlNativeGame::CtrTitleProfile;
+    using Sm3dlNativeGame::HudDialogReaction;
+    using Sm3dlNativeGame::LowerScreenAutoAction;
+    using Sm3dlNativeGame::UpperHudAction;
+
     auto p = Sm3dlNativeGame::GenericTitleProfile(titleId);
     p.Name = "albw";
     // Link's Awakening (Switch)-inspired 16:9 widescreen layout:
     //  - Top-left safe area (3.75% margin): Energy gauge + Heart containers
-    //  - Top-right safe area (3.75% margin): Rupees + compact X / Y / B badges
-    //  - Bottom-right (optional): cropped corner minimap (auto-hides during dialogue)
-    //  - Centred themed Switch modal: Minus = Map, ZL = Gear, ZR = Items, Start = Menu
+    //  - Top-right safe area (3.75% margin): compact [X] / [Y] slots + Rupees
+    //  - Bottom-right (optional): cropped corner minimap (auto-hides during
+    //    dialogue and blank/empty lower screens)
+    //  - Non-occluding Switch modals: Minus = centered Map, ZL = left-split Gear,
+    //    ZR = right-split Items so upper-screen descriptions remain 100% visible
     p.WidescreenUpperScreen = true;
     p.BottomScreenPictureInPicture = true;
     p.BottomScreenCornerTopRight = false;
@@ -105,51 +138,170 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenOverlayMinBootDraws = 10U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
-    p.OverlayZlTab = {80U, 224U, "Gear", 160U, 224U, true};
-    p.OverlayZrTab = {240U, 224U, "Items", 160U, 224U, true};
+    p.OverlayBaseLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 1.0F};
+    p.OverlayBootLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 1.0F};
+    p.OverlayZlTab = {
+        80U, 224U, "Gear", 160U, 224U, true,
+        UiOverlayLayoutSpec{UiOverlayAnchor::SplitLeft, 0.72F, 0.025F, 0.020F, 1.0F},
+        0U, 212U, 159U, 240U,
+        100U, 212U, 220U, 240U,
+    };
+    p.OverlayZrTab = {
+        240U, 224U, "Items", 160U, 224U, true,
+        UiOverlayLayoutSpec{UiOverlayAnchor::SplitRight, 0.72F, 0.025F, 0.020F, 1.0F},
+        161U, 212U, 320U, 240U,
+        100U, 212U, 220U, 240U,
+    };
     p.OverlayStartOpensModal = false;
     p.OverlayStyledModalChrome = true;
     p.FilterSkipsRightEye = true;
     // Cropped corner minimap excludes the bottom [216..240] Gear/Items tab bar
-    // while keeping the live map and Rupee/item badges visible in corner mode.
-    p.CornerMinimap = {2U, 2U, 318U, 215U, 0.27F, true, true};
+    // and auto-hides cleanly when dialogue is active or the lower screen is blank
+    // (Title, Opening Story, Cucco Rush, loading fades).
+    p.CornerMinimap = {2U, 2U, 318U, 215U, 0.27F, true, true, 8U, true};
 
     // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area
     // (flush to y = 9.0, matching Link's Awakening on Nintendo Switch).
+    // Auto-hides cleanly when a top-of-screen dialogue/shop box appears.
     // Energy/stamina gauge full frame, drop shadow, and highlights ([5.0..36.9,
     // 146.9..238.4], height 59.9..91.5) -> top-left corner (16, 9).
-    p.AddUpperHudRegion({2.0F, 144.0F, 39.0F, 242.0F, 42.0F, 100.0F, 0.0F, 45.0F,
-                         7.4F, 152.9F, 16.0F, 9.0F, 0.65F, -1.0F, false, true, true, false});
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 39.0F; r.SrcBottom = 242.0F;
+        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 100.0F; r.MinDrawHeight = 45.0F;
+        r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
+        r.Scale = 0.65F; r.WideSide = -1.0F;
+        r.SuppressDuringWideOverlay = false;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddUpperHudRegion(r);
+    }
     // Energy/stamina gauge drained purple liquid quads ([11.4..29.3, 162.9..222.8],
-    // width 16..18, height 0.1..59.9 as stamina depletes) -> same Energy gauge
-    // anchor/scale. Strictly disjoint from pre-bracelet hearts (bottom >= 234)
-    // and heart specular glints (width <= 4).
-    p.AddUpperHudRegion({9.0F, 160.0F, 31.0F, 226.0F, 22.0F, 66.0F, 14.0F, 0.0F,
-                         7.4F, 152.9F, 16.0F, 9.0F, 0.65F, -1.0F, false, true, true, false});
+    // width 16..18, height 0.1..59.9 as stamina depletes).
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 9.0F; r.SrcTop = 160.0F; r.SrcRight = 31.0F; r.SrcBottom = 226.0F;
+        r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 66.0F; r.MinDrawWidth = 14.0F;
+        r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
+        r.Scale = 0.65F; r.WideSide = -1.0F;
+        r.SuppressDuringWideOverlay = false;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddUpperHudRegion(r);
+    }
     // Heart containers row 2 (hearts 11..20, [38.3..182, 202.8..218.8]) -> sits
-    // directly beneath row 1 at (37, 22), matching Link's Awakening Switch.
-    p.AddUpperHudRegion({34.0F, 196.0F, 198.0F, 220.0F, 164.0F, 22.0F, 0.0F, 0.0F,
-                         38.3F, 202.8F, 37.0F, 22.0F, 0.74F, -1.0F, false, true, true, false});
+    // directly beneath row 1 at (37, 22).
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 34.0F; r.SrcTop = 196.0F; r.SrcRight = 198.0F; r.SrcBottom = 220.0F;
+        r.MaxDrawWidth = 164.0F; r.MaxDrawHeight = 22.0F;
+        r.AnchorX = 38.3F; r.AnchorY = 202.8F; r.TargetX = 37.0F; r.TargetY = 22.0F;
+        r.Scale = 0.74F; r.WideSide = -1.0F;
+        r.SuppressDuringWideOverlay = false;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddUpperHudRegion(r);
+    }
     // Heart containers row 1 (hearts 1..10, specular glint, and pulsing halo,
-    // [10.4..182, 211.8..241.8]) -> flush to the top safe margin at (37, 9) beside
-    // the Energy gauge, and automatically flush at (16.4, 9) before it unlocks.
-    p.AddUpperHudRegion({2.0F, 210.0F, 198.0F, 246.0F, 196.0F, 38.0F, 0.0F, 0.0F,
-                         38.3F, 218.8F, 37.0F, 9.0F, 0.74F, -1.0F, false, true, true, false});
+    // [10.4..182, 211.8..241.8]) -> flush to top safe margin at (37, 9).
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 2.0F; r.SrcTop = 210.0F; r.SrcRight = 198.0F; r.SrcBottom = 246.0F;
+        r.MaxDrawWidth = 196.0F; r.MaxDrawHeight = 38.0F;
+        r.AnchorX = 38.3F; r.AnchorY = 218.8F; r.TargetX = 37.0F; r.TargetY = 9.0F;
+        r.Scale = 0.74F; r.WideSide = -1.0F;
+        r.SuppressDuringWideOverlay = false;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddUpperHudRegion(r);
+    }
+    // Suppress ALBW's transient top-right rolling Rupee counter while the lifted
+    // lower-screen Rupee counter is composed in the top-right corner (prevents
+    // duplicate Rupee counters and [X]/[Y] flicker on pickup/shopping). Restores
+    // automatically if the user turns HUD overlay off.
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 270.0F; r.SrcTop = -4.0F; r.SrcRight = 404.0F; r.SrcBottom = 38.0F;
+        r.MaxDrawWidth = 136.0F; r.MaxDrawHeight = 42.0F;
+        r.Action = UpperHudAction::Suppress;
+        r.RequiresLowerHudComposed = true;
+        r.SuppressDuringWideOverlay = false;
+        p.AddUpperHudRegion(r);
+    }
 
     // Native single-screen HUD extraction (Link's Awakening Switch style):
     // compact [X] and [Y] assignable item circles flush to top-right (384, 9),
-    // with compact Rupees tucked cleanly underneath at (384, 43). Fixed Sword (B)
-    // stays off the overworld HUD and remains visible in the Map/Gear modal.
+    // with compact Rupees tucked cleanly underneath at (384, 40.5). Fixed Sword
+    // (B) stays off the overworld HUD and remains visible in the Map/Gear modal.
     p.LowerHudMinLowerDraws = 8U;
     // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> flush top-right (384, 9).
-    p.AddLowerHudRegion({252.0F, 104.0F, 326.0F, 173.0F, 74.0F, 72.0F, 0.0F, 0.0F,
-                         317.5F, 107.0F, 384.0F, 9.0F, 0.48F, 1.0F, false, true});
+    {
+        CtrTitleProfile::LowerHudRegion r{};
+        r.SrcLeft = 252.0F; r.SrcTop = 104.0F; r.SrcRight = 326.0F; r.SrcBottom = 173.0F;
+        r.MaxDrawWidth = 74.0F; r.MaxDrawHeight = 72.0F;
+        r.AnchorX = 317.5F; r.AnchorY = 107.0F; r.TargetX = 384.0F; r.TargetY = 9.0F;
+        r.Scale = 0.48F; r.WideSide = 1.0F;
+        r.YieldToUpperUi = true;
+        r.YieldGroup = 1U;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddLowerHudRegion(r);
+    }
     // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> directly left of Y (347, 9).
-    p.AddLowerHudRegion({252.0F, 36.0F, 326.0F, 107.0F, 74.0F, 72.0F, 0.0F, 0.0F,
-                         317.5F, 42.0F, 347.0F, 9.0F, 0.48F, 1.0F, false, true});
-    // Rupees (N_Rupee_00: [252..320, 0..34]) -> compact counter tucked below [X][Y].
-    p.AddLowerHudRegion({252.0F, 0.0F, 320.0F, 34.0F, 72.0F, 36.0F, 0.0F, 0.0F,
-                         320.0F, 2.0F, 384.0F, 40.5F, 0.65F, 1.0F, false, true});
+    {
+        CtrTitleProfile::LowerHudRegion r{};
+        r.SrcLeft = 252.0F; r.SrcTop = 36.0F; r.SrcRight = 326.0F; r.SrcBottom = 107.0F;
+        r.MaxDrawWidth = 74.0F; r.MaxDrawHeight = 72.0F;
+        r.AnchorX = 317.5F; r.AnchorY = 42.0F; r.TargetX = 347.0F; r.TargetY = 9.0F;
+        r.Scale = 0.48F; r.WideSide = 1.0F;
+        r.YieldToUpperUi = true;
+        r.YieldGroup = 1U;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddLowerHudRegion(r);
+    }
+    // Rupees (N_Rupee_00: [252..320, 0..34]) -> compact counter tucked below [X][Y],
+    // nudging cleanly down to bottom-right when a top dialogue/shop box opens.
+    {
+        CtrTitleProfile::LowerHudRegion r{};
+        r.SrcLeft = 252.0F; r.SrcTop = 0.0F; r.SrcRight = 320.0F; r.SrcBottom = 34.0F;
+        r.MaxDrawWidth = 72.0F; r.MaxDrawHeight = 36.0F;
+        r.AnchorX = 320.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 40.5F;
+        r.Scale = 0.65F; r.WideSide = 1.0F;
+        r.YieldToUpperUi = true;
+        r.DialogReaction = HudDialogReaction::NudgeOnTopDialog;
+        r.DialogNudgeY = 168.0F;
+        p.AddLowerHudRegion(r);
+    }
+
+    // Cutscene Skip quick-tap pill: keeps the black lower screen hidden while
+    // surfacing a Switch-style "[+ / A] Skip" pill whenever the skip button appears,
+    // with Start waking it cleanly on blank-lower cutscenes.
+    {
+        CtrTitleProfile::LowerQuickTapRule qt{};
+        qt.ProbeLeft = 76.0F; qt.ProbeTop = 80.0F; qt.ProbeRight = 244.0F; qt.ProbeBottom = 160.0F;
+        qt.MaxDrawWidth = 160.0F; qt.MaxDrawHeight = 72.0F;
+        qt.MinTotalDraws = 2U; qt.MaxTotalDraws = 8U;
+        qt.RequireNoLowerHudMatch = true;
+        qt.TriggerButtonMask = kAlbwHidStart | kAlbwHidA;
+        qt.ConsumeTriggerButtons = true;
+        qt.TapX = 160U; qt.TapY = 120U;
+        qt.HintKeyLabel = "+ / A";
+        qt.HintLabel = "Skip";
+        qt.WakeButtonMask = kAlbwHidStart;
+        qt.WakeTapX = 160U; qt.WakeTapY = 120U;
+        qt.EnterStreak = 2U; qt.ExitStreak = 3U;
+        p.AddLowerQuickTapRule(qt);
+    }
+
+    // Automatic interactive modal for non-gameplay full lower-screen UIs where
+    // the X/Y/Rupee gameplay column is absent (Irene's Warp Map, post-Save/Quit
+    // File Select, Save/Game Over prompts): opens centered with B passthrough and
+    // auto-closes cleanly on exit.
+    {
+        CtrTitleProfile::LowerScreenAutoModeRule modal{};
+        modal.Action = LowerScreenAutoAction::AutoModal;
+        modal.MinTexturedDraws = 10U;
+        modal.RequireNoLowerHudMatch = true;
+        modal.ModalLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 1.0F};
+        modal.EnterStreak = 4U;
+        modal.ExitStreak = 5U;
+        p.AddLowerAutoModeRule(modal);
+    }
     return p;
 }
 
@@ -215,7 +367,11 @@ inline void RegisterTitleHooks() noexcept {
     h.Native60Hz = true;
     h.UseNw4cViewMatrixUniforms = false;
     h.ShowMiiSettings = false;
+    h.Settings = MakeAlbwSettingsProvider();
+    h.Cheats = MakeAlbwCheatsProvider();
     h.DspHaptics = kAlbwDspHaptics;
+    h.TextureHashAliases = kAlbwTextureHashAliases;
+    h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();
     StarboardCtr::SetTitleHooks(h);
 }
 
