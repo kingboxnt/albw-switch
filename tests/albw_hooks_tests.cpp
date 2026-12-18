@@ -1,4 +1,5 @@
 #include "albw_runtime_hooks.h"
+#include "albw_title_hooks.h"
 
 #include <array>
 #include <bit>
@@ -429,20 +430,20 @@ void TestFrustumCullingAllRegions() {
                     "Pre-Cull must branch to original RenderCameraStereo::getCamera");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjRM10Offset),
-                                1.50F / 1.20F),
-                    "Pre-Cull must divide projR_m10 by 1.20");
+                                1.50F / AlbwRuntimeHooks::kFrustumHorizFactor),
+                    "Pre-Cull must divide projR_m10 by kFrustumHorizFactor");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjLM10Offset),
-                                -1.50F / 1.20F),
-                    "Pre-Cull must divide negative projL_m10 by 1.20 preserving sign");
+                                -1.50F / AlbwRuntimeHooks::kFrustumHorizFactor),
+                    "Pre-Cull must divide negative projL_m10 by kFrustumHorizFactor preserving sign");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjLM01Offset),
-                                2.50F / 1.04F),
-                    "Pre-Cull normal zoom must divide projL_m01 by 1.04");
+                                2.50F / AlbwRuntimeHooks::kFrustumVertFactorNormal),
+                    "Pre-Cull normal zoom must divide projL_m01 by kFrustumVertFactorNormal");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamMgr +
                                                AlbwRuntimeHooks::kRenderCamMgrCullFarOffset),
-                                4000.0F * 1.05F),
-                    "Pre-Cull normal zoom must multiply mCullFar by 1.05");
+                                4000.0F * AlbwRuntimeHooks::kFrustumFarFactorNormal),
+                    "Pre-Cull normal zoom must multiply mCullFar by kFrustumFarFactorNormal");
             Require(sim.Mem.GetU32(SyntheticAlbw::kRenderCamMgr + 0x2C04U) == origVramCmdPtr,
                     "Pre-Cull must NEVER modify VRAM PICA cmdbuf pointer at RenderCamMgr+0x2C04");
 
@@ -480,12 +481,12 @@ void TestFrustumCullingAllRegions() {
                     "zoomed-out Pre-Cull succeeds");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjLM01Offset),
-                                2.50F / 1.10F),
-                    "zoomed-out Pre-Cull must divide projL_m01 by 1.10");
+                                2.50F / AlbwRuntimeHooks::kFrustumVertFactorZoomedOut),
+                    "zoomed-out Pre-Cull must divide projL_m01 by kFrustumVertFactorZoomedOut");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamMgr +
                                                AlbwRuntimeHooks::kRenderCamMgrCullFarOffset),
-                                4000.0F * 1.15F),
-                    "zoomed-out Pre-Cull must multiply mCullFar by 1.15");
+                                4000.0F * AlbwRuntimeHooks::kFrustumFarFactorZoomedOut),
+                    "zoomed-out Pre-Cull must multiply mCullFar by kFrustumFarFactorZoomedOut");
             Require(sim.Mem.GetU32(SyntheticAlbw::kRenderCamMgr + 0x2C04U) == origVramCmdPtr,
                     "zoomed-out Pre-Cull must leave RenderCamMgr+0x2C04 untouched");
 
@@ -498,7 +499,7 @@ void TestFrustumCullingAllRegions() {
                     "back-to-back Pre-Cull must record stale cleanup");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjRM10Offset),
-                                1.50F / 1.20F),
+                                1.50F / AlbwRuntimeHooks::kFrustumHorizFactor),
                     "back-to-back Pre-Cull must NOT double-scale projR_m10");
 
             st.r[14] = sim.Build.FrustumPath2PostLr;
@@ -1302,6 +1303,45 @@ void TestProviderBridge() {
     provider.NoteStateRestored();
 }
 
+void TestAlbwTitleProfileUiPolish() {
+    const auto p = SelectProfile(0x00040000000EC400ULL);
+    Require(p.OverlayBaseLayout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                !p.OverlayBaseLayout.HideFooterLegend,
+            "Map modal must stay centered with bottom close legend");
+    Require(p.OverlayZlTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                p.OverlayZlTab.Layout.HideFooterLegend &&
+                p.OverlayZlTab.Layout.HeightFraction <= 0.72F &&
+                p.OverlayZrTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                p.OverlayZrTab.Layout.HideFooterLegend &&
+                p.OverlayZrTab.Layout.HeightFraction <= 0.72F,
+            "Gear and Items modals must stay centered, clear bottom description banner, and hide duplicate footer legend");
+    Require(p.OverlayHideTouchCursorHint,
+            "ALBW modals must hide the R-Stick + A touch hint");
+    Require(p.DialogTransform.Enabled && p.DialogTransform.ApplyToTopDialog &&
+                p.DialogTransform.SrcLeft <= -30.0F && p.DialogTransform.SrcRight >= 430.0F &&
+                p.DialogTransform.SrcBottom >= 260.0F && p.DialogTransform.TopSrcTop <= -30.0F &&
+                ApproxEqual(p.DialogTransform.Scale, 0.80F),
+            "Dialogue transform must cover translucent outer-glow wings at 0.80x");
+    Require(p.UpperHudRegionCount >= 6U,
+            "ALBW profile must declare Energy, Hearts, A-prompt, and Rupee-suppress upper regions");
+    // Heart Row 1 region (index 3) must cover low-health pulsing golden halo [204.4..239.8].
+    const auto& heartRow1 = p.UpperHudRegions[3];
+    Require(heartRow1.SrcTop <= 204.0F && heartRow1.SrcBottom >= 241.0F &&
+                heartRow1.MaxDrawHeight >= 38.0F &&
+                heartRow1.DialogReaction == Sm3dlNativeGame::HudDialogReaction::HideOnAnyDialog,
+            "Heart Row 1 region must capture pulsing low-health golden halo and hide on dialogue");
+    // Subtitle strip must precede AutoModal and place 2- and 3-line captions in bottom band.
+    Require(p.LowerAutoModeRuleCount >= 2U &&
+                p.LowerAutoModeRules[0].Action == Sm3dlNativeGame::LowerScreenAutoAction::SubtitleStrip &&
+                p.LowerAutoModeRules[1].Action == Sm3dlNativeGame::LowerScreenAutoAction::AutoModal,
+            "SubtitleStrip rule must take priority before AutoModal");
+    const auto& sub = p.LowerAutoModeRules[0].SubtitleSpec;
+    const float twoLineBottom = sub.TargetBottomY + (147.5F - sub.SrcBottom) * sub.Scale;
+    const float threeLineBottom = sub.TargetBottomY + (162.0F - sub.SrcBottom) * sub.Scale;
+    Require(!sub.DrawBackdropBar && twoLineBottom >= 215.0F && threeLineBottom <= 238.0F,
+            "Subtitle strip must place 2-line and 3-line captions cleanly near the bottom without darkening glyphs");
+}
+
 } // namespace
 
 int main() {
@@ -1311,6 +1351,7 @@ int main() {
     TestCheatsAndGuards();
     TestHybridHdRumble();
     TestProviderBridge();
+    TestAlbwTitleProfileUiPolish();
 
     if (gFailures == 0) {
         std::printf("albw_hooks_tests: all passed\n");

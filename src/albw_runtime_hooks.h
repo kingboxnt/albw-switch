@@ -78,14 +78,15 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kCameraZoomHookPc = 0xFFFF0120U;
 
     // 16:9 widescreen frustum widening factors:
-    //   horiz: (16/9)/(5/3) = 1.0667 + safety margin -> 1.20x
-    //   vert:  1.04x normal, 1.10x when camera is zoomed out
-    //   far:   1.05x normal, 1.15x when camera is zoomed out
-    static constexpr float kFrustumHorizFactor = 1.20F;
-    static constexpr float kFrustumVertFactorNormal = 1.04F;
-    static constexpr float kFrustumVertFactorZoomedOut = 1.10F;
-    static constexpr float kFrustumFarFactorNormal = 1.05F;
-    static constexpr float kFrustumFarFactorZoomedOut = 1.15F;
+    //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy safety margin -> 1.34x
+    //          (prevents 2-3 px clear-color slivers on left/right 16:9 overworld edges)
+    //   vert:  1.08x normal, 1.14x when camera is zoomed out
+    //   far:   1.12x normal, 1.20x when camera is zoomed out
+    static constexpr float kFrustumHorizFactor = 1.34F;
+    static constexpr float kFrustumVertFactorNormal = 1.08F;
+    static constexpr float kFrustumVertFactorZoomedOut = 1.14F;
+    static constexpr float kFrustumFarFactorNormal = 1.12F;
+    static constexpr float kFrustumFarFactorZoomedOut = 1.20F;
 
     // RenderCameraStereo / RenderCameraMgr frustum field offsets.
     // Note: RenderCamMgr+0x2C04 holds a VRAM PICA command buffer pointer and must never be modified.
