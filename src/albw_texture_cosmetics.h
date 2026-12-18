@@ -559,6 +559,16 @@ public:
         return FindAlbwRecolorTexture(nativeHash, legacyHash) != nullptr;
     }
 
+    // False when both presets are Default so GPU upload paths skip allocating
+    // temporary buffers and regenerating mipmaps while still tagging matched
+    // textures for instant hot-reload when a preset changes later.
+    [[nodiscard]] bool HasActiveTransform() const noexcept {
+        const SlotState tunicState = UnpackSlotState(mTunicSlot.load(std::memory_order_acquire));
+        const SlotState capState = UnpackSlotState(mCapSlot.load(std::memory_order_acquire));
+        return tunicState.Preset != AlbwColorPreset::Default ||
+               capState.Preset != AlbwColorPreset::Default;
+    }
+
     void TransformRgba8(uint64_t nativeHash,
                         uint64_t legacyHash,
                         uint32_t width,
@@ -809,6 +819,9 @@ MakeAlbwTextureColorTransformHooks() noexcept {
     hooks.TransformRgba8 = [](uint64_t nativeHash, uint64_t legacyHash, uint32_t width,
                               uint32_t height, uint8_t* rgba8) noexcept {
         GlobalAlbwTextureCosmetics().TransformRgba8(nativeHash, legacyHash, width, height, rgba8);
+    };
+    hooks.HasActiveTransform = []() noexcept -> bool {
+        return GlobalAlbwTextureCosmetics().HasActiveTransform();
     };
     hooks.NeedsLegacyHash = false;
     return hooks;

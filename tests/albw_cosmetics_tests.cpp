@@ -678,6 +678,16 @@ void TestGlobalHooksWiring() {
     const auto hooks = MakeAlbwTextureColorTransformHooks();
     Require(hooks.Active(), "MakeAlbwTextureColorTransformHooks returns active hooks");
     Require(!hooks.NeedsLegacyHash, "ALBW cosmetics do not require legacy hash");
+    Require(hooks.HasActiveTransform != nullptr, "HasActiveTransform callback is wired");
+    Require(!hooks.HasActiveTransform(), "HasActiveTransform is false when both presets are Default");
+    GlobalAlbwTextureCosmetics().SetTunicPreset(AlbwColorPreset::Red);
+    Require(hooks.HasActiveTransform(), "HasActiveTransform is true when tunic preset is non-Default");
+    GlobalAlbwTextureCosmetics().Reset();
+    Require(!hooks.HasActiveTransform(), "HasActiveTransform returns false after Reset");
+    GlobalAlbwTextureCosmetics().SetCapPreset(AlbwColorPreset::Blue);
+    Require(hooks.HasActiveTransform(), "HasActiveTransform is true when cap preset is non-Default");
+    GlobalAlbwTextureCosmetics().Reset();
+    Require(!hooks.HasActiveTransform(), "HasActiveTransform is false again after cap Reset");
     Require(hooks.MatchesTexture(0x7FA65CC68AD0E538ULL, 0U),
             "global MatchesTexture matches verified hash");
     Require(!hooks.MatchesTexture(0x123456789ABCDEF0ULL, 0U),
