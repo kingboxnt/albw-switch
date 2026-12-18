@@ -481,7 +481,7 @@ inline void RegisterTitleHooks() noexcept {
     h.MenuTheme.BoldGameBodyFont = false;
     h.MenuTheme.TitleDropShadow = true;
     h.SelectProfile = &SelectProfile;
-    h.EnableRightEyeSkip = false;
+    h.EnableRightEyeSkip = true;
     h.EnableWidescreenFrustum = false;
     h.Native60Hz = true;
     h.UseNw4cViewMatrixUniforms = false;
