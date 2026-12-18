@@ -1222,7 +1222,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 4> kAlbwCameraDistan
 inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 2> kAlbwDisplayControlSettingRows{{
     {"camera_distance", "camera_distance", "ALBW_CAMERA_DISTANCE", "Camera distance",
      "Adjust camera zoom distance during gameplay (auto-resets in cutscenes)",
-     kAlbwCameraDistanceOptions, "Display"},
+     kAlbwCameraDistanceOptions, "Camera"},
     {"low_hp_rumble", "low_hp_rumble", "ALBW_LOW_HP_RUMBLE", "Low-health heartbeat",
      "Subtle HD Rumble heartbeat pulse when health is critically low", {}, "Controls"},
 }};

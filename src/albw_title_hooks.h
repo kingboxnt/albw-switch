@@ -142,19 +142,24 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenOverlayMinBootDraws = 10U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
-    p.OverlayBaseLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 0.90F, false};
-    p.OverlayBootLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 0.90F, false};
+    p.OverlayBaseLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 0.90F, false, 0.50F, 0.0F};
+    // File Select modal sits cleanly in the upper 61% so ALBW's bottom Save
+    // File Preview Bar (File N | Weather Vane | Location | Sword/Tunic/Shield |
+    // Rupees, y=67.5..100%) stays 100% unobstructed and full brightness beneath it.
+    p.OverlayBootLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.72F, true, 0.05F, 0.325F};
     p.OverlayZlTab = {
         80U, 224U, "Gear", 160U, 224U, true,
-        UiOverlayLayoutSpec{UiOverlayAnchor::Center, 0.71F, 0.025F, 0.020F, 0.72F, true},
+        UiOverlayLayoutSpec{UiOverlayAnchor::Center, 0.62F, 0.028F, 0.020F, 0.68F, true, 0.50F, 0.0F},
         0U, 212U, 159U, 240U,
         100U, 212U, 220U, 240U,
+        true,
     };
     p.OverlayZrTab = {
         240U, 224U, "Items", 160U, 224U, true,
-        UiOverlayLayoutSpec{UiOverlayAnchor::Center, 0.71F, 0.025F, 0.020F, 0.72F, true},
+        UiOverlayLayoutSpec{UiOverlayAnchor::DockLeft, 0.62F, 0.028F, 0.020F, 0.68F, true, 0.50F, 0.0F},
         161U, 212U, 320U, 240U,
         100U, 212U, 220U, 240U,
+        false,
     };
     p.OverlayStartOpensModal = false;
     p.OverlayStyledModalChrome = true;
@@ -183,6 +188,30 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.DialogTransform.TopSrcBottom = 108.0F;
     p.DialogTransform.TopAnchorY = 6.0F;
     p.DialogTransform.TopTargetY = 10.0F;
+
+    // Extract ALBW's upper-screen Item & Gear Description Card ([34.3..375.6,
+    // 1.2..179.9]) cleanly onto the right half of the 16:9 screen beside the
+    // left-docked Items/Gear panel, keeping both at 100% brightness over the
+    // softly dimmed live 3D world with zero overlap and zero dual-screen shrink.
+    p.ModalPanelTransform.Enabled = true;
+    p.ModalPanelTransform.ActiveTabMask = (1U << 1U) | (1U << 2U); // Gear + Items
+    p.ModalPanelTransform.SrcLeft = 28.0F;
+    p.ModalPanelTransform.SrcTop = -2.0F;
+    p.ModalPanelTransform.SrcRight = 382.0F;
+    p.ModalPanelTransform.SrcBottom = 186.0F;
+    p.ModalPanelTransform.MinProbeWidth = 180.0F;
+    p.ModalPanelTransform.MinProbeHeight = 70.0F;
+    p.ModalPanelTransform.AnchorX = 375.6F;
+    p.ModalPanelTransform.AnchorY = 90.55F;
+    p.ModalPanelTransform.TargetX = 388.0F;
+    p.ModalPanelTransform.TargetY = 120.0F;
+    p.ModalPanelTransform.Scale = 0.57F;
+    p.ModalPanelTransform.WideSide = 1.0F;
+    p.ModalPanelTransform.CutoutX = 0.5238F;
+    p.ModalPanelTransform.CutoutY = 0.2950F;
+    p.ModalPanelTransform.CutoutWidth = 0.4404F;
+    p.ModalPanelTransform.CutoutHeight = 0.3970F;
+    p.ModalPanelTransform.CutoutCornerChamfer = 0.088F;
 
     // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area
     // (flush to y = 9.0, matching Link's Awakening on Nintendo Switch).
@@ -355,8 +384,12 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.MaxDrawHeight = 104.0F;
         sub.SubtitleSpec.TargetCenterX = 200.0F;
         sub.SubtitleSpec.TargetBottomY = 236.0F;
-        sub.SubtitleSpec.Scale = 0.80F;
-        sub.SubtitleSpec.DrawBackdropBar = false;
+        sub.SubtitleSpec.Scale = 0.85F;
+        sub.SubtitleSpec.DrawBackdropBar = true;
+        sub.SubtitleSpec.BackdropAlpha = 0.88F;
+        sub.SubtitleSpec.BackdropHeightFrac = 0.42F;
+        sub.SubtitleSpec.Backdrop2dOnly = false;
+        sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
         sub.EnterStreak = 2U;
         sub.ExitStreak = 45U;
         p.AddLowerAutoModeRule(sub);
@@ -371,9 +404,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         modal.Action = LowerScreenAutoAction::AutoModal;
         modal.MinTexturedDraws = 10U;
         modal.RequireNoLowerHudMatch = true;
-        modal.ModalLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 0.90F};
+        // Same top-aligned File Select / non-gameplay layout so post-Quit File
+        // Select keeps the bottom Save File Preview Bar unobstructed; generous
+        // ExitStreak=24 glides through 15-frame File Select sub-menu fades on B
+        // while fast-exiting in 1 frame the moment gameplay HUD returns.
+        modal.ModalLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.72F, true, 0.05F, 0.325F};
         modal.EnterStreak = 4U;
-        modal.ExitStreak = 5U;
+        modal.ExitStreak = 24U;
         p.AddLowerAutoModeRule(modal);
     }
     return p;

@@ -585,7 +585,7 @@ void TestFrustumCullingAllRegions() {
 void TestCameraZoomAndAutoReset() {
     // Verify setting metadata.
     Require(kAlbwDisplayControlSettingRows[0].Key == "camera_distance" &&
-                kAlbwDisplayControlSettingRows[0].Category == "Display" &&
+                kAlbwDisplayControlSettingRows[0].Category == "Camera" &&
                 kAlbwDisplayControlSettingRows[0].Options.size() == 4U &&
                 kAlbwDisplayControlSettingRows[0].Options[0].Name == "Normal" &&
                 !kAlbwDisplayControlSettingRows[0].Options[0].FileValue.has_value() &&
@@ -595,7 +595,7 @@ void TestCameraZoomAndAutoReset() {
                 kAlbwDisplayControlSettingRows[0].Options[2].FileValue == "far" &&
                 kAlbwDisplayControlSettingRows[0].Options[3].Name == "Very far" &&
                 kAlbwDisplayControlSettingRows[0].Options[3].FileValue == "very_far",
-            "camera_distance setting spec must match expected options and Display category");
+            "camera_distance setting spec must match expected options and Camera category");
 
     for (size_t idx = 0U; idx < 3U; ++idx) {
         SyntheticAlbw sim(idx);
@@ -1308,13 +1308,24 @@ void TestAlbwTitleProfileUiPolish() {
     Require(p.OverlayBaseLayout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
                 !p.OverlayBaseLayout.HideFooterLegend,
             "Map modal must stay centered with bottom close legend");
+    Require(p.OverlayBootLayout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                p.OverlayBootLayout.HeightFraction <= 0.62F &&
+                p.OverlayBootLayout.VerticalBias <= 0.10F &&
+                p.OverlayBootLayout.UnDimBottomFraction >= 0.32F &&
+                p.OverlayBootLayout.HideFooterLegend,
+            "File Select boot modal must sit top-aligned above the unobstructed bottom Save Preview bar");
     Require(p.OverlayZlTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                p.OverlayZlTab.DockLeftWhenUpperPanelActive &&
                 p.OverlayZlTab.Layout.HideFooterLegend &&
-                p.OverlayZlTab.Layout.HeightFraction <= 0.72F &&
-                p.OverlayZrTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                p.OverlayZlTab.Layout.HeightFraction <= 0.65F &&
+                p.OverlayZrTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::DockLeft &&
                 p.OverlayZrTab.Layout.HideFooterLegend &&
-                p.OverlayZrTab.Layout.HeightFraction <= 0.72F,
-            "Gear and Items modals must stay centered, clear bottom description banner, and hide duplicate footer legend");
+                p.OverlayZrTab.Layout.HeightFraction <= 0.65F,
+            "Gear (adaptive DockLeft) and Items (DockLeft) modals must sit beside extracted upper description card");
+    Require(p.ModalPanelTransform.Valid() && p.ModalPanelTransform.HasCutout() &&
+                p.ModalPanelTransform.ActiveTabMask == ((1U << 1U) | (1U << 2U)) &&
+                p.ModalPanelTransform.WideSide > 0.5F,
+            "ModalPanelTransform must extract Gear and Items upper description card cleanly to the right side");
     Require(p.OverlayHideTouchCursorHint,
             "ALBW modals must hide the R-Stick + A touch hint");
     Require(p.DialogTransform.Enabled && p.DialogTransform.ApplyToTopDialog &&
@@ -1338,8 +1349,10 @@ void TestAlbwTitleProfileUiPolish() {
     const auto& sub = p.LowerAutoModeRules[0].SubtitleSpec;
     const float twoLineBottom = sub.TargetBottomY + (147.5F - sub.SrcBottom) * sub.Scale;
     const float threeLineBottom = sub.TargetBottomY + (162.0F - sub.SrcBottom) * sub.Scale;
-    Require(!sub.DrawBackdropBar && twoLineBottom >= 215.0F && threeLineBottom <= 238.0F,
-            "Subtitle strip must place 2-line and 3-line captions cleanly near the bottom without darkening glyphs");
+    Require(sub.DrawBackdropBar && !sub.Backdrop2dOnly && sub.BackdropSkipWhenUpperOverlay &&
+                sub.BackdropAlpha >= 0.80F &&
+                twoLineBottom >= 215.0F && threeLineBottom <= 238.0F,
+            "Subtitle strip must enable upper-overlay-aware behind-text cinema scrim and place 2- and 3-line captions cleanly");
 }
 
 } // namespace
