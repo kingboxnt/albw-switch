@@ -14,11 +14,11 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen, 2D UI upscaling, optional FXAA |
-| **Controls & Haptics** | Joy-Con and Pro Controller, HD Rumble, Switch keyboard (`swkbd`), **Minus** Map, **ZL** Gear, **ZR** Items, docked virtual touch, and handheld touchscreen |
-| **Single-Screen HUD** | Link's Awakening-style 16:9 HUD with optional auto-hiding corner minimap |
-| **In-Game Menu** | Hold **L3 + R3** for Display, Controls, Audio, and System settings |
-| **HD Textures** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra packs into `textures/` (toggle live in Settings) |
+| **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, and adjustable Camera Distance |
+| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD & compact dialogue boxes, full-screen cinema subtitles for story murals, optional auto-hiding corner minimap, and centred single-screen Map / Gear / Items modals |
+| **Controls & Haptics** | Joy-Con and Pro Controller, custom button mapping, HD Rumble (including optional low-health heartbeat), Switch keyboard (`swkbd`), and handheld touchscreen |
+| **In-Game Menu** | Hold **L3 + R3** for Display, Controls, Audio, Cheats, Cosmetics (Tunic & Shield styles), Save States, and System settings |
+| **Texture Packs** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra packs into subfolders under `textures/` and toggle or reorder priority live in **Display > Texture packs** |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -52,11 +52,10 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | Input | Action |
 | --- | --- |
 | **Minus (`-`)** | Toggle centred Hyrule Map modal (press **B** or **Minus** to close) |
-| **ZL** | Open or close **Gear** modal (press **ZR** to switch straight to Items, or **B** to close) |
-| **ZR** | Open or close **Items** modal (navigate with Stick / D-pad, assign with **X** / **Y**, press **ZL** for Gear or **B** to close) |
-| **Right Stick + A / R3** | Virtual touch cursor and drag-and-drop when a modal is open (docked) |
+| **L / ZL** | Open or close centred **Gear** modal (press **R / ZR** to switch to Items, **Minus** for Map, or **B** to close) |
+| **R / ZR** | Open or close centred **Items** modal (navigate with Stick / D-pad, assign with **X** / **Y**, press **L / ZL** for Gear or **B** to close) |
 | **Touchscreen** | Direct 1:1 touch input on any open modal (handheld) |
-| **Hold L3 + R3** | Open the Starboard Settings menu (including **HUD overlay**, **Map display**, and **Update game**) |
+| **Hold L3 + R3** | Open the Starboard Settings menu (Display, Controls, Audio, Cheats, Cosmetics, Save States, and System updates) |
 
 ## SD card layout
 
@@ -91,7 +90,7 @@ Hold **L3 + R3** in-game and select **Update game** to download and install the 
 - **Exits right after launching:** open the Homebrew Menu using title override (hold **R** while starting a game), not the Album.
 - **Setup says the dump is encrypted:** decrypt your dump with [GodMode9](https://github.com/d0k3/GodMode9) following the [3DS dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html).
 - **First launch compiles shaders on the Switch:** make sure you extracted the `tools/` folder alongside `albw-switch-setup` before running setup so shaders are precompiled on PC into `shadercache/deko3d-fast.pack`.
-- **Mismatched inline icons with an HD texture pack:** match the texture pack's region (Europe, North America, or Japan) to your ROM dump's region so font glyph sheets align, or toggle **Display > HD texture packs** off in the **L3 + R3** menu.
+- **Mismatched inline icons with a texture pack:** match the texture pack's region (Europe, North America, or Japan) to your ROM dump's region so font glyph sheets align, or manage pack priority and toggles live under **Display > Texture packs** in the **L3 + R3** menu.
 - **Black screen or graphics issues:** create `sdmc:/switch/albw/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with `sdmc:/switch/albw/logs/` and `sdmc:/switch/albw/boot-status.txt`.
 
 <details>

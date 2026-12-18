@@ -47,6 +47,15 @@ on:
         required: false
         default: false
         type: boolean
+      macos_runner:
+        description: "GitHub-hosted macOS runner label (switch to macos-15-intel if macos-latest arm64 pool is congested)"
+        required: false
+        default: "macos-latest"
+        type: choice
+        options:
+          - macos-latest
+          - macos-15-intel
+          - macos-15
 
 permissions:
   contents: write
@@ -59,6 +68,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Run ALBW hooks and cosmetics unit tests
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+            -I src \
+            -I deps/starboard-ctr/tools/sm3dl/native_game_runtime \
+            -I deps/starboard-ctr/runtime/three_ds_recomp/include \
+            tests/albw_hooks_tests.cpp \
+            -o "$RUNNER_TEMP/albw_hooks_tests"
+          "$RUNNER_TEMP/albw_hooks_tests"
+          g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+            -I src \
+            -I deps/starboard-ctr/tools/sm3dl/native_game_runtime \
+            tests/albw_cosmetics_tests.cpp \
+            -o "$RUNNER_TEMP/albw_cosmetics_tests"
+          "$RUNNER_TEMP/albw_cosmetics_tests"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -227,7 +252,7 @@ jobs:
             slug: windows-x64
             target: ""
             ext: .exe
-          - os: macos-latest
+          - os: ${{ inputs.macos_runner }}
             slug: macos
             target: "aarch64-apple-darwin x86_64-apple-darwin"
             ext: ""
@@ -295,7 +320,11 @@ jobs:
               codesign --force --sign - "$bin"
               codesign --verify --strict "$bin"
             fi
-            if [ "$slug" != "macos-x64" ]; then
+            local host_arch
+            host_arch="$(uname -m)"
+            if [ "$slug" != "macos-arm64" -a "$slug" != "macos-x64" ] || \
+               ([ "$slug" = "macos-arm64" ] && [ "$host_arch" = "arm64" ]) || \
+               ([ "$slug" = "macos-x64" ] && [ "$host_arch" = "x86_64" ]); then
               "$bin" --help < /dev/null > /dev/null 2>&1 || { echo "ERROR: $bin does not run" >&2; exit 1; }
             fi
             if grep -F -a -q -- "$HOME" "$bin"; then
@@ -341,7 +370,7 @@ jobs:
           - os: windows-latest
             slug: windows-x64
             ext: .exe
-          - os: macos-latest
+          - os: ${{ inputs.macos_runner }}
             slug: macos
             ext: ""
           - os: ubuntu-latest
@@ -458,7 +487,7 @@ jobs:
               otool -L "$BIN" >&2
               exit 1
             fi
-            if [ "$slug" = "macos-arm64" ]; then
+            if [ "$arch" = "$(uname -m)" ]; then
               "$BIN" --info | tee /dev/stderr | grep -q 'uam_identity='
             fi
             for needle in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
@@ -614,10 +643,10 @@ jobs:
              SD card and merge it with your existing switch folder.
           4. Launch from the Homebrew Menu using title override (hold R while
              starting any installed Switch game). Do not use Album/applet mode.
-          5. Controls: Minus toggles the Hyrule Map, ZL opens Gear, ZR opens Items
-             (B returns straight to gameplay), Right Stick + A taps/drags docked,
-             and hold L3 + R3 for Starboard Settings (HUD overlay, Map display,
-             and in-console updates).
+          5. Controls: Minus toggles the Hyrule Map, L/ZL opens Gear, R/ZR opens
+             Items (B returns straight to gameplay), and hold L3 + R3 for Starboard
+             Settings (Display, Texture packs, Controls, Cosmetics, Cheats, and
+             in-console updates).
 
           First run may warn that albw-switch-setup is unsigned:
           - Windows: click "More info", then "Run anyway".
