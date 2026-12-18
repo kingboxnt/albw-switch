@@ -156,10 +156,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     };
     p.OverlayZrTab = {
         240U, 224U, "Items", 160U, 224U, true,
-        UiOverlayLayoutSpec{UiOverlayAnchor::DockLeft, 0.62F, 0.028F, 0.020F, 0.68F, true, 0.50F, 0.0F},
+        UiOverlayLayoutSpec{UiOverlayAnchor::Center, 0.62F, 0.028F, 0.020F, 0.68F, true, 0.50F, 0.0F},
         161U, 212U, 320U, 240U,
         100U, 212U, 220U, 240U,
-        false,
+        true,
     };
     p.OverlayStartOpensModal = false;
     p.OverlayStyledModalChrome = true;
@@ -212,6 +212,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.ModalPanelTransform.CutoutWidth = 0.4404F;
     p.ModalPanelTransform.CutoutHeight = 0.3970F;
     p.ModalPanelTransform.CutoutCornerChamfer = 0.088F;
+    // Suppress ALBW's 3DS dual-screen wooden footer bar ("↓ Equip your items. ↓" /
+    // "↓ Equip your gear. ↓", y=208..240) while Gear/Items is open and through its
+    // brief slide-out animation on close.
+    p.ModalPanelTransform.SuppressLeft = -16.0F;
+    p.ModalPanelTransform.SuppressTop = 196.0F;
+    p.ModalPanelTransform.SuppressRight = 416.0F;
+    p.ModalPanelTransform.SuppressBottom = 292.0F;
+    p.ModalPanelTransform.SuppressExitGracePasses = 18U;
 
     // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area
     // (flush to y = 9.0, matching Link's Awakening on Nintendo Switch).

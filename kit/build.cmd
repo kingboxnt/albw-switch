@@ -16,6 +16,8 @@ set "STARBOARD_NRO_NAME=albw.nro"
 set "STARBOARD_PLUGIN_NAME=albw_title_aot.so"
 set "STARBOARD_MANIFEST_NAME=albw_native_process_manifest.json"
 if not defined STARBOARD_GAME_CONFIG set "STARBOARD_GAME_CONFIG=%ROOT%\kit\starboard-game.json"
+if not defined STARBOARD_SUPPORTED_JSON set "STARBOARD_SUPPORTED_JSON=%ROOT%\kit\supported.json"
+if not defined STARBOARD_CONFIG_DEFAULTS_DIR set "STARBOARD_CONFIG_DEFAULTS_DIR=%ROOT%\kit\config-defaults"
 rem The SD card folder goes to this repository's out\ unless a second argument names another.
 set "KIT_ARG1=%~1"
 set "KIT_ARG2=%~2"

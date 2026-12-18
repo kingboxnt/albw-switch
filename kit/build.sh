@@ -16,6 +16,8 @@ export STARBOARD_NRO_NAME="albw.nro"
 export STARBOARD_PLUGIN_NAME="albw_title_aot.so"
 export STARBOARD_MANIFEST_NAME="albw_native_process_manifest.json"
 export STARBOARD_GAME_CONFIG="${STARBOARD_GAME_CONFIG:-$ROOT/kit/starboard-game.json}"
+export STARBOARD_SUPPORTED_JSON="${STARBOARD_SUPPORTED_JSON:-$ROOT/kit/supported.json}"
+export STARBOARD_CONFIG_DEFAULTS_DIR="${STARBOARD_CONFIG_DEFAULTS_DIR:-$ROOT/kit/config-defaults}"
 
 RECOMP_REL="$ROOT/deps/starboard-recomp/target/release"
 if [ -z "${HOST_SM3DL_AOT_GEN:-}" ] && [ -x "$RECOMP_REL/sm3dl-aot-gen" ]; then

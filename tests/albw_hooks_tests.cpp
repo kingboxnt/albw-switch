@@ -1318,14 +1318,17 @@ void TestAlbwTitleProfileUiPolish() {
                 p.OverlayZlTab.DockLeftWhenUpperPanelActive &&
                 p.OverlayZlTab.Layout.HideFooterLegend &&
                 p.OverlayZlTab.Layout.HeightFraction <= 0.65F &&
-                p.OverlayZrTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::DockLeft &&
+                p.OverlayZrTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
+                p.OverlayZrTab.DockLeftWhenUpperPanelActive &&
                 p.OverlayZrTab.Layout.HideFooterLegend &&
                 p.OverlayZrTab.Layout.HeightFraction <= 0.65F,
-            "Gear (adaptive DockLeft) and Items (DockLeft) modals must sit beside extracted upper description card");
+            "Gear and Items modals must center when empty and adaptively dock left beside the upper description card");
     Require(p.ModalPanelTransform.Valid() && p.ModalPanelTransform.HasCutout() &&
+                p.ModalPanelTransform.HasSuppressRect() &&
+                p.ModalPanelTransform.SuppressExitGracePasses > 0U &&
                 p.ModalPanelTransform.ActiveTabMask == ((1U << 1U) | (1U << 2U)) &&
                 p.ModalPanelTransform.WideSide > 0.5F,
-            "ModalPanelTransform must extract Gear and Items upper description card cleanly to the right side");
+            "ModalPanelTransform must extract Gear/Items description card and suppress dual-screen footer banner");
     Require(p.OverlayHideTouchCursorHint,
             "ALBW modals must hide the R-Stick + A touch hint");
     Require(p.DialogTransform.Enabled && p.DialogTransform.ApplyToTopDialog &&
