@@ -2212,7 +2212,36 @@ std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::st
 void ReleaseTitleLayoutArchive() {}
 } // namespace StarboardCtr
 
+void TestHudFontSharpening() {
+    using namespace StarboardTitle;
+    const auto steep = AlbwGlyphEdgeCurve(true);
+    const auto gentle = AlbwGlyphEdgeCurve(false);
+    Require(steep[0] == 0U && steep[255] == 255U && gentle[0] == 0U && gentle[255] == 255U,
+            "The edge curve keeps black and white");
+    // The sheet's glyphs carry a soft rim well below full strength: the edge
+    // sits above the middle so the rim goes and the stroke keeps its weight.
+    Require(steep[128] == 0U && steep[230] == 255U && steep[191] >= 110U && steep[191] <= 146U,
+            "An enlarged sheet gets a steep edge above the middle");
+    Require(gentle[100] == 0U && gentle[250] == 255U && gentle[190] > 100U && gentle[190] < 190U,
+            "The sheet at its own size gets a gentler edge");
+    for (size_t i = 1U; i < steep.size(); ++i) {
+        Require(steep[i] >= steep[i - 1U] && gentle[i] >= gentle[i - 1U], "The edge curve never goes back down");
+    }
+    std::array<uint8_t, 8> pixels{60U, 60U, 60U, 255U, 245U, 245U, 245U, 90U};
+    AlbwSharpenGlyphsRgba8(2U, 1U, pixels.data());
+    Require(pixels[0] < 60U && pixels[3] == 255U && pixels[4] > 245U && pixels[7] < 90U,
+            "Every channel of the sheet is pushed towards its nearer end");
+    const auto hooks = MakeAlbwTextureHooks();
+    Require(hooks.Active() && hooks.HasActiveTransform() && hooks.MatchesTexture(kAlbwHudDigitsTextureHash, 0U) &&
+                !hooks.MatchesTexture(0x1234U, 0U),
+            "The texture hooks take the font sheet and leave other textures alone");
+    std::array<uint8_t, 4> other{60U, 60U, 60U, 60U};
+    hooks.TransformRgba8(0x1234U, 0U, 1U, 1U, other.data());
+    Require(other[0] == 60U && other[3] == 60U, "A texture that is neither the sheet nor a tunic is not touched");
+}
+
 int main() {
+    TestHudFontSharpening();
     TestSignaturesAndRegionDetection();
     TestFrustumCullingAllRegions();
     TestCameraZoomAndAutoReset();
