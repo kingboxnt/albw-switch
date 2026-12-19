@@ -152,6 +152,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.OverlayStartOpensModal = false;
     p.OverlayStyledModalChrome = true;
     p.OverlayHideTouchCursorHint = true;
+    // The overworld streams the next area's data on a loader thread during
+    // play: the host reads it from the card on a worker so the game loop
+    // keeps drawing (config/async_file_reads = 0 turns it off).
+    p.AsyncBackgroundFileReads = true;
     p.FilterSkipsRightEye = true;
     // The minimap is the native round one (albw_native_menu.h); the corner
     // picture-in-picture of the lower screen stays off.
