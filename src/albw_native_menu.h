@@ -347,14 +347,97 @@ inline constexpr uint16_t kAlbwDungeonRoomMapTop = 31U;
 inline constexpr uint16_t kAlbwDungeonRoomMapRight = 242U;
 inline constexpr uint16_t kAlbwDungeonRoomMapBottom = 195U;
 
+// The game's map scroll on its lower screen outdoors: the magnifier and the
+// pin holder on the rolled paper, then the map picture. All of it is the
+// game's own and takes touches.
+inline constexpr uint16_t kAlbwMapScrollLeft = 0U;
+inline constexpr uint16_t kAlbwMapScrollTop = 2U;
+inline constexpr uint16_t kAlbwMapScrollRight = 250U;
+inline constexpr uint16_t kAlbwMapScrollBottom = 206U;
+// The magnifier (zoom in and out) and the pin holder on that scroll.
+inline constexpr uint16_t kAlbwMapZoomX = 26U;
+inline constexpr uint16_t kAlbwMapZoomY = 22U;
+inline constexpr uint16_t kAlbwMapPinHolderX = 24U;
+inline constexpr uint16_t kAlbwMapPinHolderY = 130U;
+// Game frames a new pin's touch stays on the holder before it follows the
+// pointer, so the game sees the pin taken out.
+inline constexpr uint64_t kAlbwMapPinGrabFrames = 2U;
+// The pointer's pace over the map, in lower-screen pixels a second.
+inline constexpr float kAlbwMapCursorSpeed = 150.0F;
+// The time the map takes from the corner minimap to its place in the menu.
+inline constexpr double kAlbwMapOpenSeconds = 0.26;
+
 [[nodiscard]] constexpr AlbwMapCrop AlbwMapTabCropFor(int8_t world) noexcept {
     // A house (scene group 2) keeps the overworld map on its lower screen.
     if (!AlbwIsDungeon(world)) {
-        return {kAlbwMapPageLeft, kAlbwMapPageTop, kAlbwMapPageRight, kAlbwMapPageBottom};
+        return {kAlbwMapScrollLeft, kAlbwMapScrollTop, kAlbwMapScrollRight, kAlbwMapScrollBottom};
     }
     return {kAlbwDungeonMapPageLeft, kAlbwDungeonMapPageTop,
             kAlbwDungeonMapPageRight, kAlbwDungeonMapPageBottom};
 }
+
+// The draw probes of the title profile, in the order it adds them: the map
+// picture, a pin, and the cross on the place to go next.
+inline constexpr uint8_t kAlbwProbeMapPicture = 0U;
+inline constexpr uint8_t kAlbwProbeMapPin = 1U;
+inline constexpr uint8_t kAlbwProbeMapObjective = 2U;
+
+// The game's overworld map picture: zoomed out, a 256 px square drawn at
+// (17, -24) of the lower screen and seen through the scroll's window; zoomed
+// in, the game draws a 512 px picture and slides it under the same window.
+// The world's middle is the middle of either picture; the larger one shows
+// the world 8/3 as large (seen live: 1.907 px per unit against 0.715).
+inline constexpr float kAlbwMapPictureLeft = 17.0F;
+inline constexpr float kAlbwMapPictureTop = -24.0F;
+inline constexpr float kAlbwMapPictureSize = 256.0F;
+inline constexpr float kAlbwMapPictureCentreX = kAlbwMapPictureLeft + kAlbwMapPictureSize * 0.5F;
+inline constexpr float kAlbwMapPictureCentreY = kAlbwMapPictureTop + kAlbwMapPictureSize * 0.5F;
+inline constexpr float kAlbwMapZoomedInScale = 8.0F / 3.0F;
+// Marks further than this from the picture's middle (zoomed-out pixels) are
+// not on the map.
+inline constexpr float kAlbwMapMarkReach = 90.0F;
+// The player's icon on the map is 16 px; the cross swells up to that size.
+inline constexpr float kAlbwMapIconSize = 16.0F;
+// A pin is a 16 x 32 sprite; the place it marks is 8 px in and 20 px down.
+inline constexpr float kAlbwMapPinPointX = 8.0F;
+inline constexpr float kAlbwMapPinPointY = 20.0F;
+
+enum class AlbwMapMarkKind : uint8_t {
+    Pin = 0,
+    Objective = 1,
+};
+
+// The game's map as it draws it this frame.
+struct AlbwMapView {
+    // Where the map picture is (lower-screen pixels).
+    float Left = kAlbwMapPictureLeft;
+    float Top = kAlbwMapPictureTop;
+    float Size = kAlbwMapPictureSize;
+    // The pins and crosses the game draws on it, as offsets from the
+    // picture's middle in zoomed-out pixels.
+    struct Mark {
+        float X = 0.0F;
+        float Y = 0.0F;
+        AlbwMapMarkKind Kind = AlbwMapMarkKind::Pin;
+    };
+    static constexpr size_t kMaxMarks = 24U;
+    std::array<Mark, kMaxMarks> Marks{};
+    uint8_t MarkCount = 0U;
+
+    [[nodiscard]] constexpr bool Zoomed() const noexcept { return Size > kAlbwMapPictureSize * 1.5F; }
+    // How large the world is shown against the zoomed-out picture.
+    [[nodiscard]] constexpr float Zoom() const noexcept { return Zoomed() ? kAlbwMapZoomedInScale : 1.0F; }
+    [[nodiscard]] constexpr float CentreX() const noexcept { return Left + Size * 0.5F; }
+    [[nodiscard]] constexpr float CentreY() const noexcept { return Top + Size * 0.5F; }
+    // A lower-screen pixel of the zoomed-out picture as the pixel that place
+    // is on now.
+    [[nodiscard]] constexpr float X(float zoomedOutX) const noexcept {
+        return CentreX() + (zoomedOutX - kAlbwMapPictureCentreX) * Zoom();
+    }
+    [[nodiscard]] constexpr float Y(float zoomedOutY) const noexcept {
+        return CentreY() + (zoomedOutY - kAlbwMapPictureCentreY) * Zoom();
+    }
+};
 
 // The source square of the minimap: `half` lower-screen pixels around the
 // player where the placement can tell, kept inside the map picture.
@@ -366,16 +449,18 @@ struct AlbwMinimapSource {
 };
 
 [[nodiscard]] inline AlbwMinimapSource AlbwMinimapSourceFor(const AlbwMapPlacement& map, float worldX,
-                                                            float worldZ, float half) noexcept {
+                                                            float worldZ, float half,
+                                                            const AlbwMapView& view = {}) noexcept {
     const float mapWidth = static_cast<float>(map.Right - map.Left);
     const float mapHeight = static_cast<float>(map.Bottom - map.Top);
-    const float side = std::min({half * 2.0F, mapWidth, mapHeight});
+    // Zoomed in, the same stretch of world takes twice the pixels.
+    const float side = std::min({half * 2.0F * view.Zoom(), mapWidth, mapHeight});
     float centreX = static_cast<float>(map.Left) + mapWidth * 0.5F;
     float centreY = static_cast<float>(map.Top) + mapHeight * 0.5F;
     float size = std::min(mapWidth, mapHeight);
     if (map.Scale > 0.0F && std::isfinite(worldX) && std::isfinite(worldZ)) {
-        centreX = map.OriginX + worldX * map.Scale;
-        centreY = map.OriginY + worldZ * map.Scale;
+        centreX = view.X(map.OriginX + worldX * map.Scale);
+        centreY = view.Y(map.OriginY + worldZ * map.Scale);
         size = side;
     }
     const float left = std::clamp(centreX - size * 0.5F, static_cast<float>(map.Left),
@@ -413,6 +498,101 @@ struct AlbwMinimapSource {
     return map;
 }
 
+// Reads the map picture and its marks out of what the runtime's draw probes
+// found on the lower screen. Without a map picture there is nothing to place
+// marks on (a dungeon, a loading screen). A mark is on the map only where
+// the scroll's window shows it (`map`): the same sprites are also parts of
+// the buttons under the scroll. The player's own icon shares the cross's
+// texture size, so a full-size one on the player (or on the zoomed-in map,
+// where the game holds that icon on the window's edge) is not a cross.
+[[nodiscard]] inline AlbwMapView AlbwReadMapView(const StarboardCtr::TitleOverlayInput& input,
+                                                 const AlbwMapPlacement& map = {}, float worldX = 0.0F,
+                                                 float worldZ = 0.0F) noexcept {
+    AlbwMapView view;
+    const size_t count = std::min<size_t>(input.LowerMarkCount, input.LowerMarks.size());
+    bool picture = false;
+    for (size_t i = 0U; i < count; ++i) {
+        const auto& mark = input.LowerMarks[i];
+        const float width = mark.Right - mark.Left;
+        const float height = mark.Bottom - mark.Top;
+        if (mark.Probe == kAlbwProbeMapPicture && std::fabs(width - height) < 2.0F) {
+            view.Left = mark.Left;
+            view.Top = mark.Top;
+            view.Size = width;
+            picture = true;
+        }
+    }
+    if (!picture) {
+        return view;
+    }
+    for (size_t i = 0U; i < count && view.MarkCount < view.Marks.size(); ++i) {
+        const auto& mark = input.LowerMarks[i];
+        float x = 0.0F;
+        float y = 0.0F;
+        AlbwMapMarkKind kind = AlbwMapMarkKind::Pin;
+        if (mark.Probe == kAlbwProbeMapPin) {
+            x = mark.Left + kAlbwMapPinPointX;
+            y = mark.Top + kAlbwMapPinPointY;
+        } else if (mark.Probe == kAlbwProbeMapObjective) {
+            x = 0.5F * (mark.Left + mark.Right);
+            y = 0.5F * (mark.Top + mark.Bottom);
+            kind = AlbwMapMarkKind::Objective;
+            if (mark.Right - mark.Left > kAlbwMapIconSize - 0.05F) {
+                const bool onPlayer =
+                    map.Scale > 0.0F && std::fabs(x - view.X(map.OriginX + worldX * map.Scale)) < 6.0F &&
+                    std::fabs(y - view.Y(map.OriginY + worldZ * map.Scale)) < 6.0F;
+                if (view.Zoomed() || onPlayer || map.Scale <= 0.0F) {
+                    continue;
+                }
+            }
+        } else {
+            continue;
+        }
+        if (x < static_cast<float>(map.Left) || x > static_cast<float>(map.Right) ||
+            y < static_cast<float>(map.Top) || y > static_cast<float>(map.Bottom)) {
+            continue;
+        }
+        const float offsetX = (x - view.CentreX()) / view.Zoom();
+        const float offsetY = (y - view.CentreY()) / view.Zoom();
+        if (std::fabs(offsetX) > kAlbwMapMarkReach || std::fabs(offsetY) > kAlbwMapMarkReach) {
+            continue;
+        }
+        view.Marks[view.MarkCount++] = {offsetX, offsetY, kind};
+    }
+    return view;
+}
+
+// A mark of the map on the round minimap: its offset from the centre in
+// radii (X to the right, Y down). A mark the circle would cut off is held on
+// a ring just inside the rim, in the direction it lies (BOTW / TOTK style).
+inline constexpr float kAlbwMinimapEdgeRing = 0.84F;
+struct AlbwMinimapMark {
+    float X = 0.0F;
+    float Y = 0.0F;
+    bool OnEdge = false;
+};
+
+[[nodiscard]] inline AlbwMinimapMark AlbwPlaceMinimapMark(const AlbwMapView& view, const AlbwMinimapSource& source,
+                                                          const AlbwMapView::Mark& mark) noexcept {
+    AlbwMinimapMark out;
+    const float halfWidth = 0.5F * static_cast<float>(source.Right - source.Left);
+    const float halfHeight = 0.5F * static_cast<float>(source.Bottom - source.Top);
+    if (halfWidth <= 0.0F || halfHeight <= 0.0F) {
+        return out;
+    }
+    const float x = view.CentreX() + mark.X * view.Zoom();
+    const float y = view.CentreY() + mark.Y * view.Zoom();
+    out.X = (x - 0.5F * static_cast<float>(source.Left + source.Right)) / halfWidth;
+    out.Y = (y - 0.5F * static_cast<float>(source.Top + source.Bottom)) / halfHeight;
+    const float distance = std::hypot(out.X, out.Y);
+    if (distance > kAlbwMinimapEdgeRing) {
+        out.X = out.X / distance * kAlbwMinimapEdgeRing;
+        out.Y = out.Y / distance * kAlbwMinimapEdgeRing;
+        out.OnEdge = true;
+    }
+    return out;
+}
+
 enum class AlbwMenuTab : uint8_t {
     Items = 0,
     Gear = 1,
@@ -444,12 +624,30 @@ struct AlbwMenuState {
     // That hold went on to the game (its own pause screen) and lasts until
     // the button is let go.
     bool PlusPassThrough = false;
-    // The player opened the game's own lower screen from the Map tab (its
-    // touch-only buttons: map pins, zoom, the bell). TouchScreenSeen once the
-    // host shows it.
-    bool TouchScreen = false;
-    bool TouchScreenSeen = false;
-    double TouchScreenAt = 0.0;
+    // The Map tab's pointer on the game's map scroll, in lower-screen pixels.
+    float MapCursorX = 0.0F;
+    float MapCursorY = 0.0F;
+    // The player is touching the game's map this frame (a button held on the
+    // pointer, or a finger on the picture).
+    bool MapTouching = false;
+    // The player has touched the game's map since the tab came up: the game
+    // runs, as it does under its own map, until the tab is left.
+    bool MapLive = false;
+    // X is down and carries a new pin; MapPinSerial is the game frame the
+    // hold began on.
+    bool MapPinHeld = false;
+    uint64_t MapPinSerial = 0U;
+    // The finger went down on the map picture and is still on the screen.
+    bool MapFinger = false;
+    bool PointerWasDown = false;
+    double LastSeconds = 0.0;
+    // The menu came up on the Map tab with the corner minimap on screen: the
+    // map grows out of it.
+    bool OpenFromMinimap = false;
+    // The game's map picture and the marks on it, as last drawn.
+    AlbwMapView MapView{};
+    // Width over height of the picture the menu was last drawn on.
+    float CanvasAspect = 16.0F / 9.0F;
     // The snapshot serial at the last HandleInput, to see the game running.
     uint64_t LastSerial = 0U;
     uint32_t StalledFrames = 0U;
@@ -468,6 +666,102 @@ inline AlbwMenuShared& MenuShared() noexcept {
     return shared;
 }
 } // namespace detail
+
+// Where the menu's pieces sit on a picture of the given size.
+struct AlbwMenuLayout {
+    float Width = 1280.0F;
+    float Height = 720.0F;
+    float S = 1.0F;
+    float Pad = 22.0F;
+    StarboardCtr::TitleOverlayRect Panel{};
+    StarboardCtr::TitleOverlayRect Body{};
+    StarboardCtr::TitleOverlayRect Bar{};
+    std::array<StarboardCtr::TitleOverlayRect, 3> Tabs{};
+    AlbwMapCrop MapCrop{};
+    StarboardCtr::TitleOverlayRect MapRect{};
+    // The corner minimap's square.
+    StarboardCtr::TitleOverlayRect Minimap{};
+};
+
+[[nodiscard]] inline AlbwMenuLayout AlbwComputeMenuLayout(float width, float height, int8_t world) noexcept {
+    AlbwMenuLayout layout;
+    layout.Width = width;
+    layout.Height = height;
+    const float s = height / 720.0F;
+    layout.S = s;
+    layout.Pad = 22.0F * s;
+    const float panelWidth = std::min(width - 80.0F * s, 960.0F * s);
+    const float panelHeight = 566.0F * s;
+    layout.Panel = {std::round((width - panelWidth) * 0.5F), std::round((height - panelHeight) * 0.5F - 26.0F * s),
+                    panelWidth, panelHeight};
+    const float tabsHeight = 62.0F * s;
+    const float barHeight = 46.0F * s;
+    layout.Body = {layout.Panel.X + layout.Pad, layout.Panel.Y + tabsHeight, layout.Panel.W - layout.Pad * 2.0F,
+                   layout.Panel.H - tabsHeight - barHeight - layout.Pad - 10.0F * s};
+    layout.Bar = {layout.Body.X, layout.Body.Y + layout.Body.H + 10.0F * s, layout.Body.W, barHeight};
+    const float pillWidth = 150.0F * s;
+    const float pillHeight = 36.0F * s;
+    const float pillGap = 12.0F * s;
+    const float tabsWidth = pillWidth * 3.0F + pillGap * 2.0F;
+    const float tabsX = layout.Panel.X + (layout.Panel.W - tabsWidth) * 0.5F;
+    for (size_t i = 0U; i < layout.Tabs.size(); ++i) {
+        layout.Tabs[i] = {tabsX + (pillWidth + pillGap) * static_cast<float>(i), layout.Panel.Y + 14.0F * s,
+                          pillWidth, pillHeight};
+    }
+    layout.MapCrop = AlbwMapTabCropFor(world);
+    const float sourceWidth = static_cast<float>(layout.MapCrop.Right - layout.MapCrop.Left);
+    const float sourceHeight = static_cast<float>(layout.MapCrop.Bottom - layout.MapCrop.Top);
+    const float mapH = layout.Body.H;
+    const float mapW = std::min(layout.Body.W, std::round(mapH * sourceWidth / sourceHeight));
+    layout.MapRect = {std::round(layout.Body.X + (layout.Body.W - mapW) * 0.5F), std::round(layout.Body.Y), mapW,
+                      std::round(mapH)};
+    const float diameter = std::round(176.0F * s);
+    layout.Minimap = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - diameter, diameter,
+                      diameter};
+    return layout;
+}
+
+[[nodiscard]] constexpr bool AlbwRectContains(const StarboardCtr::TitleOverlayRect& rect, float x,
+                                              float y) noexcept {
+    return x >= rect.X && y >= rect.Y && x < rect.X + rect.W && y < rect.Y + rect.H;
+}
+
+// A point of the map picture as the lower-screen pixel under it, kept on
+// the picture.
+inline void AlbwMapPointFromPicture(const AlbwMenuLayout& layout, float x, float y, float* mapX,
+                                    float* mapY) noexcept {
+    const float u = std::clamp((x - layout.MapRect.X) / layout.MapRect.W, 0.0F, 1.0F);
+    const float v = std::clamp((y - layout.MapRect.Y) / layout.MapRect.H, 0.0F, 1.0F);
+    *mapX = std::min(static_cast<float>(layout.MapCrop.Left) +
+                         u * static_cast<float>(layout.MapCrop.Right - layout.MapCrop.Left),
+                     static_cast<float>(layout.MapCrop.Right) - 1.0F);
+    *mapY = std::min(static_cast<float>(layout.MapCrop.Top) +
+                         v * static_cast<float>(layout.MapCrop.Bottom - layout.MapCrop.Top),
+                     static_cast<float>(layout.MapCrop.Bottom) - 1.0F);
+}
+
+// The pointer starts on the player where the map can place them, else in
+// the middle of the map.
+inline void AlbwPlaceMapCursor(AlbwMenuState& menu, const AlbwGuestSnapshot& snapshot) noexcept {
+    const AlbwMapCrop crop = AlbwMapTabCropFor(snapshot.World);
+    const AlbwMapPlacement map = AlbwMapPlacementFor(snapshot.World);
+    float x = 0.5F * static_cast<float>(map.Left + map.Right);
+    float y = 0.5F * static_cast<float>(map.Top + map.Bottom);
+    if (map.Scale > 0.0F && std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ)) {
+        x = menu.MapView.X(map.OriginX + snapshot.PosX * map.Scale);
+        y = menu.MapView.Y(map.OriginY + snapshot.PosZ * map.Scale);
+    }
+    menu.MapCursorX = std::clamp(x, static_cast<float>(crop.Left), static_cast<float>(crop.Right) - 1.0F);
+    menu.MapCursorY = std::clamp(y, static_cast<float>(crop.Top), static_cast<float>(crop.Bottom) - 1.0F);
+}
+
+// Leaving the Map tab: nothing of the player's is on the game's map any more.
+constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
+    menu.MapTouching = false;
+    menu.MapLive = false;
+    menu.MapPinHeld = false;
+    menu.MapFinger = false;
+}
 
 [[nodiscard]] constexpr int AlbwMoveCursor(int cursor, uint32_t repeated) noexcept {
     namespace B = StarboardCtr::TitleOverlayButton;
@@ -493,6 +787,7 @@ inline AlbwMenuShared& MenuShared() noexcept {
     menu.LowerScreenShown = input.LowerScreenShown;
     menu.LowerHudPresent = input.LowerHudPresent;
     menu.HideHud = input.HideHud;
+    menu.MapView = AlbwReadMapView(input, AlbwMapPlacementFor(snapshot.World), snapshot.PosX, snapshot.PosZ);
 
     StarboardCtr::TitleOverlayInputResult result{};
     const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
@@ -500,23 +795,6 @@ inline AlbwMenuShared& MenuShared() noexcept {
     if ((input.Held & B::Plus) == 0U) {
         menu.PlusHeldSinceOpen = false;
         menu.PlusPassThrough = false;
-    }
-    if (menu.TouchScreen) {
-        if (input.LowerScreenShown) {
-            menu.TouchScreenSeen = true;
-        } else if (menu.TouchScreenSeen || input.Seconds - menu.TouchScreenAt > 1.0) {
-            menu.TouchScreen = false;
-        }
-    }
-    if (!menu.Open && menu.TouchScreen && menu.TouchScreenSeen) {
-        // The lower screen is up at the player's request: the game runs and
-        // gets every button except B, + and -, which put the screen away.
-        constexpr uint32_t kCloseButtons = B::B | B::Plus | B::Minus;
-        result.SwallowButtons = kCloseButtons;
-        if (!input.Blocked && (input.Pressed & kCloseButtons) != 0U) {
-            result.ToggleLowerScreen = true;
-        }
-        return result;
     }
     if (!menu.Open) {
         if (input.Blocked || !canOpen) {
@@ -531,6 +809,11 @@ inline AlbwMenuShared& MenuShared() noexcept {
             menu.Tab = (input.Pressed & B::Minus) != 0U ? AlbwMenuTab::Map : AlbwMenuTab::Items;
             menu.OpenedAt = input.Seconds;
             menu.ChangedAt = input.Seconds;
+            menu.LastSeconds = input.Seconds;
+            menu.PointerWasDown = input.PointerDown;
+            AlbwLeaveMapTab(menu);
+            AlbwPlaceMapCursor(menu, snapshot);
+            menu.OpenFromMinimap = menu.Tab == AlbwMenuTab::Map && menu.MinimapEnabled && !menu.HideHud;
             if (!shared.Request.Pending) {
                 menu.ShownY = snapshot.SlotY;
                 menu.ShownX = snapshot.SlotX;
@@ -558,12 +841,21 @@ inline AlbwMenuShared& MenuShared() noexcept {
             }
             result.HoldsGuest = true;
             result.SwallowButtons = kAllButtons;
+            result.SwallowSticks = true;
+            result.SwallowPointer = true;
         }
         return result;
     }
 
     result.HoldsGuest = true;
     result.SwallowButtons = kAllButtons;
+    result.SwallowSticks = true;
+    result.SwallowPointer = true;
+    const float dt = static_cast<float>(std::clamp(input.Seconds - menu.LastSeconds, 0.0, 0.05));
+    menu.LastSeconds = input.Seconds;
+    const bool pointerPressed = input.PointerDown && !menu.PointerWasDown;
+    menu.PointerWasDown = input.PointerDown;
+    menu.MapTouching = false;
     if (input.Blocked) {
         return result;
     }
@@ -571,6 +863,7 @@ inline AlbwMenuShared& MenuShared() noexcept {
         // + held on: close and let the game see the held button, which opens
         // its own pause screen (return to title).
         menu.Open = false;
+        AlbwLeaveMapTab(menu);
         menu.PlusHeldSinceOpen = false;
         menu.PlusPassThrough = true;
         result.HoldsGuest = false;
@@ -582,6 +875,7 @@ inline AlbwMenuShared& MenuShared() noexcept {
         // + again: the menu's last page is the game's own pause screen
         // (Continue / Quit). The menu closes and the game gets this press.
         menu.Open = false;
+        AlbwLeaveMapTab(menu);
         menu.PlusHeldSinceOpen = false;
         menu.PlusPassThrough = true;
         result.HoldsGuest = false;
@@ -589,17 +883,42 @@ inline AlbwMenuShared& MenuShared() noexcept {
         result.ReleaseButtons = B::Plus;
         return result;
     }
-    if ((input.Pressed & (B::B | B::Minus)) != 0U) {
+    const AlbwMenuLayout layout = AlbwComputeMenuLayout(720.0F * menu.CanvasAspect, 720.0F, snapshot.World);
+    const float fingerX = input.PointerX * layout.Width;
+    const float fingerY = input.PointerY * layout.Height;
+    if ((input.Pressed & (B::B | B::Minus)) != 0U || (pointerPressed && AlbwRectContains(layout.Bar, fingerX, fingerY))) {
         menu.Open = false;
+        AlbwLeaveMapTab(menu);
         // The guest stays held for this frame; the press is latched away.
         return result;
     }
-    const bool left = (input.Pressed & (B::L | B::ZL)) != 0U;
-    const bool right = (input.Pressed & (B::R | B::ZR)) != 0U;
+    if (menu.MapLive && (!snapshot.InGameplay() || input.DialogVisible)) {
+        // The game went on by itself (a scene change, someone talking): the
+        // menu steps out of its way.
+        menu.Open = false;
+        AlbwLeaveMapTab(menu);
+        result.HoldsGuest = false;
+        return result;
+    }
+    // L / R turn the pages; a finger picks one by its name.
+    const bool left = (input.Pressed & B::L) != 0U;
+    const bool right = (input.Pressed & B::R) != 0U;
+    int tab = static_cast<int>(menu.Tab);
     if (left != right) {
-        const int tab = (static_cast<int>(menu.Tab) + (right ? 1 : 2)) % 3;
+        tab = (tab + (right ? 1 : 2)) % 3;
+    }
+    if (pointerPressed) {
+        for (size_t i = 0U; i < layout.Tabs.size(); ++i) {
+            if (AlbwRectContains(layout.Tabs[i], fingerX, fingerY)) {
+                tab = static_cast<int>(i);
+            }
+        }
+    }
+    if (tab != static_cast<int>(menu.Tab)) {
         menu.Tab = static_cast<AlbwMenuTab>(tab);
         menu.ChangedAt = input.Seconds;
+        menu.OpenFromMinimap = false;
+        AlbwLeaveMapTab(menu);
     }
     if (menu.Tab == AlbwMenuTab::Items) {
         menu.Cursor = AlbwMoveCursor(menu.Cursor, input.Repeated);
@@ -637,34 +956,77 @@ inline AlbwMenuShared& MenuShared() noexcept {
             menu.GearCursor = 0;
         }
     } else if (menu.Tab == AlbwMenuTab::Map) {
-        if ((input.Pressed & B::X) != 0U) {
-            // The same switch as Settings -> Display -> Minimap: the runtime
-            // stores it and the settings row follows.
-            menu.MinimapEnabled = !menu.MinimapEnabled;
-            menu.ChangedAt = input.Seconds;
-            result.SettingKey = "minimap";
-            result.SettingValue = menu.MinimapEnabled ? 1 : 0;
+        const AlbwMapCrop crop = layout.MapCrop;
+        const bool outdoors = !AlbwIsDungeon(snapshot.World);
+        // The pointer: the stick, or the D-pad at a steady pace.
+        float moveX = input.StickX;
+        float moveY = -input.StickY;
+        if (std::fabs(moveX) < 0.08F && std::fabs(moveY) < 0.08F) {
+            moveX = ((input.Held & B::Right) != 0U ? 0.6F : 0.0F) - ((input.Held & B::Left) != 0U ? 0.6F : 0.0F);
+            moveY = ((input.Held & B::Down) != 0U ? 0.6F : 0.0F) - ((input.Held & B::Up) != 0U ? 0.6F : 0.0F);
         }
-        if ((input.Pressed & B::A) != 0U) {
-            // The game's own lower screen, for what only it can do. The
-            // player points and presses there; nothing is pressed for them.
-            menu.Open = false;
-            menu.TouchScreen = true;
-            menu.TouchScreenSeen = false;
-            menu.TouchScreenAt = input.Seconds;
-            result.ToggleLowerScreen = true;
+        menu.MapCursorX = std::clamp(menu.MapCursorX + moveX * kAlbwMapCursorSpeed * dt,
+                                     static_cast<float>(crop.Left), static_cast<float>(crop.Right) - 1.0F);
+        menu.MapCursorY = std::clamp(menu.MapCursorY + moveY * kAlbwMapCursorSpeed * dt,
+                                     static_cast<float>(crop.Top), static_cast<float>(crop.Bottom) - 1.0F);
+        // What the player touches on the game's map this frame, if anything.
+        // Every touch lasts exactly as long as their finger or button is down.
+        bool touching = false;
+        float touchX = menu.MapCursorX;
+        float touchY = menu.MapCursorY;
+        if (!input.PointerDown) {
+            menu.MapFinger = false;
+        } else if (pointerPressed) {
+            menu.MapFinger = AlbwRectContains(layout.MapRect, fingerX, fingerY);
         }
+        if (menu.MapFinger) {
+            // A finger on the picture is a finger on the game's map there.
+            AlbwMapPointFromPicture(layout, fingerX, fingerY, &menu.MapCursorX, &menu.MapCursorY);
+            touchX = menu.MapCursorX;
+            touchY = menu.MapCursorY;
+            touching = true;
+        }
+        const bool pinDown = outdoors && (input.Held & B::X) != 0U;
+        if (!pinDown) {
+            menu.MapPinHeld = false;
+        }
+        if (!touching) {
+            if (pinDown) {
+                // X takes a new pin out of the holder and carries it on the
+                // pointer; letting go drops it there.
+                if (!menu.MapPinHeld) {
+                    menu.MapPinHeld = true;
+                    menu.MapPinSerial = shared.Serial;
+                }
+                if (shared.Serial < menu.MapPinSerial + kAlbwMapPinGrabFrames) {
+                    touchX = static_cast<float>(kAlbwMapPinHolderX);
+                    touchY = static_cast<float>(kAlbwMapPinHolderY);
+                }
+                touching = true;
+            } else if ((input.Held & B::A) != 0U) {
+                // A is a finger under the pointer.
+                touching = true;
+            } else if (outdoors && (input.Held & (B::ZL | B::ZR)) != 0U) {
+                // ZL / ZR press the map's magnifier.
+                touchX = static_cast<float>(kAlbwMapZoomX);
+                touchY = static_cast<float>(kAlbwMapZoomY);
+                touching = true;
+            }
+        }
+        menu.MapTouching = touching;
+        if (touching) {
+            menu.MapLive = true;
+            result.GuestTouch = true;
+            result.GuestTouchX = static_cast<uint16_t>(std::lround(touchX));
+            result.GuestTouchY = static_cast<uint16_t>(std::lround(touchY));
+        }
+        result.HoldsGuest = !menu.MapLive;
     }
     return result;
 }
 
-[[nodiscard]] inline bool AlbwTouchScreenHintVisible(const AlbwMenuShared& shared) noexcept {
-    return !shared.Menu.Open && shared.Menu.TouchScreen && shared.Menu.TouchScreenSeen &&
-           shared.Menu.LowerScreenShown;
-}
-
 [[nodiscard]] inline bool AlbwOverlayVisible(const AlbwMenuShared& shared) noexcept {
-    if (shared.Menu.Open || AlbwTouchScreenHintVisible(shared)) {
+    if (shared.Menu.Open) {
         return true;
     }
     return shared.Menu.MinimapEnabled && !shared.Menu.HideHud && shared.Snapshot.InGameplay() &&
@@ -1053,42 +1415,92 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
     }
 }
 
-struct AlbwMapTabLayout {
-    AlbwMapCrop Crop{};
-    StarboardCtr::TitleOverlayRect MapRect{};
-};
-
-[[nodiscard]] inline AlbwMapTabLayout ComputeMapTabLayout(int8_t world,
-                                                          const StarboardCtr::TitleOverlayRect& body,
-                                                          float s) noexcept {
-    (void)s;
-    AlbwMapTabLayout layout;
-    layout.Crop = AlbwMapTabCropFor(world);
-    const float sourceWidth = static_cast<float>(layout.Crop.Right - layout.Crop.Left);
-    const float sourceHeight = static_cast<float>(layout.Crop.Bottom - layout.Crop.Top);
-    const float mapH = body.H;
-    const float mapW = std::min(body.W, std::round(mapH * sourceWidth / sourceHeight));
-    const float originX = std::round(body.X + (body.W - mapW) * 0.5F);
-    layout.MapRect = {originX, std::round(body.Y), mapW, std::round(mapH)};
-    return layout;
+// `colour` everywhere on the picture except over `hole` (the game's own
+// picture shows there, under everything drawn here).
+inline void FillAround(StarboardCtr::TitleOverlayCanvas& canvas, uint32_t colour,
+                       const StarboardCtr::TitleOverlayRect& hole, float width, float height) {
+    const float left = std::clamp(hole.X, 0.0F, width);
+    const float top = std::clamp(hole.Y, 0.0F, height);
+    const float right = std::clamp(hole.X + hole.W, left, width);
+    const float bottom = std::clamp(hole.Y + hole.H, top, height);
+    if (top > 0.0F) canvas.FillRect({0.0F, 0.0F, width, top}, colour);
+    if (bottom < height) canvas.FillRect({0.0F, bottom, width, height - bottom}, colour);
+    if (left > 0.0F && bottom > top) canvas.FillRect({0.0F, top, left, bottom - top}, colour);
+    if (right < width && bottom > top) canvas.FillRect({right, top, width - right, bottom - top}, colour);
 }
 
-inline void DrawMapTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
-                       const AlbwMapTabLayout& layout, float s) {
+// The game's map scroll: `source` of its lower screen shown at `target`,
+// inside the map's own orange paper edge.
+inline void DrawMapPicture(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
+                           const StarboardCtr::TitleOverlayRect& target, const AlbwMapCrop& source, float s) {
     StarboardCtr::TitleOverlayScreenRegion region;
-    region.Target = layout.MapRect;
-    region.SourceLeft = layout.Crop.Left;
-    region.SourceTop = layout.Crop.Top;
-    region.SourceRight = layout.Crop.Right;
-    region.SourceBottom = layout.Crop.Bottom;
+    region.Target = target;
+    region.SourceLeft = source.Left;
+    region.SourceTop = source.Top;
+    region.SourceRight = source.Right;
+    region.SourceBottom = source.Bottom;
     canvas.ScreenRegion(region);
-    // The map's own orange paper edge.
-    canvas.StrokeRect({layout.MapRect.X - 3.0F * s, layout.MapRect.Y - 3.0F * s, layout.MapRect.W + 6.0F * s,
-                       layout.MapRect.H + 6.0F * s},
+    canvas.StrokeRect({target.X - 3.0F * s, target.Y - 3.0F * s, target.W + 6.0F * s, target.H + 6.0F * s},
                       palette.MapEdge, 0.0F, 6.0F * s);
-    canvas.StrokeRect({layout.MapRect.X - 6.0F * s, layout.MapRect.Y - 6.0F * s, layout.MapRect.W + 12.0F * s,
-                       layout.MapRect.H + 12.0F * s},
+    canvas.StrokeRect({target.X - 6.0F * s, target.Y - 6.0F * s, target.W + 12.0F * s, target.H + 12.0F * s},
                       palette.PanelShade, 0.0F, 1.5F * s);
+}
+
+// The map on its way from the corner minimap to its place in the menu:
+// `amount` 0 is the minimap's square and what it showed, 1 the Map tab.
+inline void DrawMapOpening(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
+                           const AlbwMenuLayout& layout, const AlbwGuestSnapshot& snapshot,
+                           const AlbwMapView& view, float amount) {
+    const float e = 1.0F - (1.0F - amount) * (1.0F - amount) * (1.0F - amount);
+    const AlbwMinimapSource from =
+        AlbwMinimapSourceFor(AlbwMapPlacementFor(snapshot.World), snapshot.PosX, snapshot.PosZ, 42.0F, view);
+    const auto mix = [e](float a, float b) noexcept { return a + (b - a) * e; };
+    const StarboardCtr::TitleOverlayRect target{
+        std::round(mix(layout.Minimap.X, layout.MapRect.X)), std::round(mix(layout.Minimap.Y, layout.MapRect.Y)),
+        std::round(mix(layout.Minimap.W, layout.MapRect.W)), std::round(mix(layout.Minimap.H, layout.MapRect.H))};
+    AlbwMapCrop source;
+    source.Left = static_cast<uint16_t>(std::lround(mix(static_cast<float>(from.Left), layout.MapCrop.Left)));
+    source.Top = static_cast<uint16_t>(std::lround(mix(static_cast<float>(from.Top), layout.MapCrop.Top)));
+    source.Right = static_cast<uint16_t>(std::lround(mix(static_cast<float>(from.Right), layout.MapCrop.Right)));
+    source.Bottom = static_cast<uint16_t>(std::lround(mix(static_cast<float>(from.Bottom), layout.MapCrop.Bottom)));
+    FillAround(canvas, Fade(palette.Dim, e), target, layout.Width, layout.Height);
+    DrawMapPicture(canvas, palette, target, source, layout.S);
+}
+
+// What goes over the map: the buttons that stand for the game's own two
+// controls on the scroll, and the pointer.
+inline void DrawMapPointer(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
+                           const AlbwMenuLayout& layout, const AlbwMenuShared& shared) {
+    namespace B = StarboardCtr::TitleOverlayButton;
+    const AlbwMenuState& menu = shared.Menu;
+    const float s = layout.S;
+    const float cropW = static_cast<float>(layout.MapCrop.Right - layout.MapCrop.Left);
+    const float cropH = static_cast<float>(layout.MapCrop.Bottom - layout.MapCrop.Top);
+    const auto toX = [&](float mapX) noexcept {
+        return layout.MapRect.X + (mapX - static_cast<float>(layout.MapCrop.Left)) / cropW * layout.MapRect.W;
+    };
+    const auto toY = [&](float mapY) noexcept {
+        return layout.MapRect.Y + (mapY - static_cast<float>(layout.MapCrop.Top)) / cropH * layout.MapRect.H;
+    };
+    if (!AlbwIsDungeon(shared.Snapshot.World)) {
+        canvas.ButtonGlyph(B::ZR, toX(static_cast<float>(kAlbwMapZoomX) + 17.0F),
+                           toY(static_cast<float>(kAlbwMapZoomY) + 15.0F), 26.0F * s);
+        canvas.ButtonGlyph(B::X, toX(static_cast<float>(kAlbwMapPinHolderX) - 12.0F),
+                           toY(static_cast<float>(kAlbwMapPinHolderY) + 24.0F), 26.0F * s);
+    }
+    if (menu.MapFinger) {
+        return;
+    }
+    const float cx = toX(menu.MapCursorX);
+    const float cy = toY(menu.MapCursorY);
+    const float radius = (menu.MapTouching ? 9.0F : 14.0F) * s;
+    canvas.StrokeCircle(cx, cy, radius, palette.AccentEdge, 6.0F * s);
+    canvas.StrokeCircle(cx, cy, radius, palette.Accent, 3.0F * s);
+    canvas.FillCircle(cx, cy, 4.0F * s, palette.AccentEdge);
+    canvas.FillCircle(cx, cy, 2.5F * s, palette.Accent);
+    if (!menu.MapTouching) {
+        canvas.ButtonGlyph(B::A, cx + 22.0F * s, cy + 22.0F * s, 22.0F * s);
+    }
 }
 
 inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared, double seconds) {
@@ -1101,37 +1513,36 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
     const float s = height / 720.0F;
     EnsureIconAtlas();
 
-    const float panelWidth = std::min(width - 80.0F * s, 960.0F * s);
-    const float panelHeight = 566.0F * s;
-    const StarboardCtr::TitleOverlayRect panel{std::round((width - panelWidth) * 0.5F),
-                                               std::round((height - panelHeight) * 0.5F - 26.0F * s), panelWidth,
-                                               panelHeight};
-    const float tabsHeight = 62.0F * s;
-    const float barHeight = 46.0F * s;
-    const float pad = 22.0F * s;
-    const StarboardCtr::TitleOverlayRect body{panel.X + pad, panel.Y + tabsHeight, panel.W - pad * 2.0F,
-                                              panel.H - tabsHeight - barHeight - pad - 10.0F * s};
-    const StarboardCtr::TitleOverlayRect bar{body.X, body.Y + body.H + 10.0F * s, body.W, barHeight};
+    const AlbwMenuLayout layout = AlbwComputeMenuLayout(width, height, shared.Snapshot.World);
+    const StarboardCtr::TitleOverlayRect& panel = layout.Panel;
+    const StarboardCtr::TitleOverlayRect& body = layout.Body;
+    const StarboardCtr::TitleOverlayRect& bar = layout.Bar;
+    const float pad = layout.Pad;
+    if (menu.Tab == AlbwMenuTab::Map && menu.OpenFromMinimap) {
+        // The map grows out of the corner minimap before the menu is there.
+        const double opening = (seconds - menu.OpenedAt) / kAlbwMapOpenSeconds;
+        if (opening < 1.0) {
+            DrawMapOpening(canvas, palette, layout, shared.Snapshot, shared.Menu.MapView,
+                           static_cast<float>(std::max(opening, 0.0)));
+            return;
+        }
+    }
 
-    const AlbwMapTabLayout mapLayout = ComputeMapTabLayout(shared.Snapshot.World, body, s);
     // The Map tab shows the game's own picture, which is presented under
     // everything drawn here: paint around it, never over it.
     if (menu.Tab == AlbwMenuTab::Map) {
-        const float mapX = mapLayout.MapRect.X;
-        const float mapY = mapLayout.MapRect.Y;
-        const float mapRight = mapX + mapLayout.MapRect.W;
-        const float mapBottom = mapY + mapLayout.MapRect.H;
-        canvas.FillRect({0.0F, 0.0F, width, mapY}, palette.Dim);
-        canvas.FillRect({0.0F, mapBottom, width, height - mapBottom}, palette.Dim);
-        canvas.FillRect({0.0F, mapY, mapX, mapLayout.MapRect.H}, palette.Dim);
-        canvas.FillRect({mapRight, mapY, width - mapRight, mapLayout.MapRect.H}, palette.Dim);
+        const float mapX = layout.MapRect.X;
+        const float mapY = layout.MapRect.Y;
+        const float mapRight = mapX + layout.MapRect.W;
+        const float mapBottom = mapY + layout.MapRect.H;
+        FillAround(canvas, palette.Dim, layout.MapRect, width, height);
         // The bands above and below carry the panel's rounded corners.
         namespace Corner = StarboardCtr::TitleOverlayCorner;
         canvas.FillRectCorners({panel.X, panel.Y, panel.W, mapY - panel.Y}, palette.Panel, 20.0F * s, Corner::Top);
         canvas.FillRectCorners({panel.X, mapBottom, panel.W, panel.Y + panel.H - mapBottom}, palette.Panel,
                                20.0F * s, Corner::Bottom);
-        canvas.FillRect({panel.X, mapY, mapX - panel.X, mapLayout.MapRect.H}, palette.Panel);
-        canvas.FillRect({mapRight, mapY, panel.X + panel.W - mapRight, mapLayout.MapRect.H}, palette.Panel);
+        canvas.FillRect({panel.X, mapY, mapX - panel.X, layout.MapRect.H}, palette.Panel);
+        canvas.FillRect({mapRight, mapY, panel.X + panel.W - mapRight, layout.MapRect.H}, palette.Panel);
     } else {
         canvas.FillRect({0.0F, 0.0F, width, height}, palette.Dim);
         canvas.FillRect(panel, palette.Panel, 20.0F * s);
@@ -1142,15 +1553,14 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
 
     // Tabs: the game's page names on pills, the open one in gold.
     constexpr std::array<std::string_view, 3> kTabs{"Items", "Gear", "Map"};
-    const float pillWidth = 150.0F * s;
-    const float pillHeight = 36.0F * s;
-    const float pillGap = 12.0F * s;
-    const float tabsWidth = pillWidth * 3.0F + pillGap * 2.0F;
-    const float tabsX = panel.X + (panel.W - tabsWidth) * 0.5F;
-    const float tabY = panel.Y + 14.0F * s;
+    const float pillWidth = layout.Tabs[0].W;
+    const float pillHeight = layout.Tabs[0].H;
+    const float tabsX = layout.Tabs[0].X;
+    const float tabsWidth = layout.Tabs[2].X + layout.Tabs[2].W - tabsX;
+    const float tabY = layout.Tabs[0].Y;
     for (size_t i = 0U; i < kTabs.size(); ++i) {
         const bool active = static_cast<size_t>(menu.Tab) == i;
-        const float x = tabsX + (pillWidth + pillGap) * static_cast<float>(i);
+        const float x = layout.Tabs[i].X;
         canvas.FillRect({x, tabY, pillWidth, pillHeight}, active ? palette.PanelEdge : palette.Wood,
                         pillHeight * 0.5F);
         if (!active) {
@@ -1180,7 +1590,8 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         DrawGearTab(canvas, palette, shared, body, s, seconds);
         break;
     case AlbwMenuTab::Map:
-        DrawMapTab(canvas, palette, mapLayout, s);
+        DrawMapPicture(canvas, palette, layout.MapRect, layout.MapCrop, s);
+        DrawMapPointer(canvas, palette, layout, shared);
         break;
     }
 
@@ -1202,27 +1613,6 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         canvas.ButtonGlyph(B::Y, bar.X + 30.0F * s, barCy, 26.0F * s);
         canvas.ButtonGlyph(B::X, bar.X + 62.0F * s, barCy, 26.0F * s);
     }
-    if (menu.Tab == AlbwMenuTab::Map) {
-        // The round minimap's switch (the same one as in the settings).
-        constexpr std::string_view kMinimap = "Minimap";
-        const float x = bar.X + 26.0F * s;
-        canvas.ButtonGlyph(B::X, x, barCy, 26.0F * s);
-        canvas.Text(TitleOverlayFont::Text, 20.0F * s, x + 22.0F * s, barCy - 12.0F * s, palette.BarText, kMinimap);
-        const float dotX = x + 22.0F * s + canvas.MeasureText(TitleOverlayFont::Text, 20.0F * s, kMinimap).W +
-                           16.0F * s;
-        if (menu.MinimapEnabled) {
-            canvas.FillCircle(dotX, barCy, 6.0F * s, palette.BarText);
-        } else {
-            canvas.StrokeCircle(dotX, barCy, 6.0F * s, palette.BarText, 2.0F * s);
-        }
-        // The game's own map page (its zoom and pins), pointed at with the stick.
-        constexpr std::string_view kZoom = "Zoom / Pins";
-        const float zoomW = canvas.MeasureText(TitleOverlayFont::Text, 20.0F * s, kZoom).W;
-        const float zoomX = bar.X + bar.W - 20.0F * s - zoomW;
-        canvas.Text(TitleOverlayFont::Text, 20.0F * s, zoomX, barCy - 12.0F * s, palette.BarText, kZoom);
-        canvas.ButtonGlyph(B::A, zoomX - 22.0F * s, barCy, 26.0F * s);
-    }
-
     // The wood banner: the game's name for what the cursor is on, or the
     // game's own line for the page over an empty cell.
     std::string_view banner{};
@@ -1259,58 +1649,63 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
     }
 }
 
+// A straight stroke as two triangles.
+inline void FillStroke(StarboardCtr::TitleOverlayCanvas& canvas, float ax, float ay, float bx, float by,
+                       float thickness, uint32_t colour) {
+    const float dx = bx - ax;
+    const float dy = by - ay;
+    const float length = std::hypot(dx, dy);
+    if (length <= 0.0F) {
+        return;
+    }
+    const float nx = -dy / length * thickness * 0.5F;
+    const float ny = dx / length * thickness * 0.5F;
+    canvas.FillTriangle(ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, colour);
+    canvas.FillTriangle(ax + nx, ay + ny, bx - nx, by - ny, ax - nx, ay - ny, colour);
+}
+
+// The marks of the map that the minimap's circle would cut off, held on its
+// rim: a pin as the red head of the game's pin, the place to go next as its
+// red cross.
+inline void DrawMinimapEdgeMarks(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMapView& view,
+                                 const AlbwMinimapSource& source, float cx, float cy, float radius, float s) {
+    for (size_t i = 0U; i < view.MarkCount; ++i) {
+        const AlbwMapView::Mark& mark = view.Marks[i];
+        const AlbwMinimapMark placed = AlbwPlaceMinimapMark(view, source, mark);
+        if (!placed.OnEdge) {
+            continue;
+        }
+        const float x = std::round(cx + placed.X * radius);
+        const float y = std::round(cy + placed.Y * radius);
+        if (mark.Kind == AlbwMapMarkKind::Objective) {
+            const float arm = 5.0F * s;
+            FillStroke(canvas, x - arm, y - arm, x + arm, y + arm, 6.4F * s, Rgba(255, 255, 255, 255));
+            FillStroke(canvas, x - arm, y + arm, x + arm, y - arm, 6.4F * s, Rgba(255, 255, 255, 255));
+            FillStroke(canvas, x - arm, y - arm, x + arm, y + arm, 3.4F * s, Rgba(226, 44, 36, 255));
+            FillStroke(canvas, x - arm, y + arm, x + arm, y - arm, 3.4F * s, Rgba(226, 44, 36, 255));
+        } else {
+            canvas.FillCircle(x, y, 7.0F * s, Rgba(255, 255, 255, 255));
+            canvas.FillCircle(x, y, 5.2F * s, Rgba(226, 44, 36, 255));
+            canvas.FillCircle(x - 1.6F * s, y - 1.8F * s, 1.6F * s, Rgba(255, 190, 180, 255));
+        }
+    }
+}
+
 // The circular minimap, bottom-left (BOTW/TOTK style): a square of the game's
 // own map picture around the player, shown through a circle, with a gold bezel
 // and north compass pip drawn over its edge.
-// The hint under the game's lower screen while the player has it open.
-inline void DrawTouchScreenHint(StarboardCtr::TitleOverlayCanvas& canvas) {
-    using StarboardCtr::TitleOverlayFont;
-    namespace B = StarboardCtr::TitleOverlayButton;
-    const MenuPalette palette{};
-    const float width = canvas.Width();
-    const float height = canvas.Height();
-    const float s = height / 720.0F;
-    const float size = 18.0F * s;
-    const std::string_view point = "Right Stick: Point";
-    const std::string_view touch = "Touch";
-    const std::string_view close = "Close";
-    const float glyph = 28.0F * s;
-    const float gap = 26.0F * s;
-    const float wPoint = canvas.MeasureText(TitleOverlayFont::Text, size, point).W;
-    const float wTouch = canvas.MeasureText(TitleOverlayFont::Text, size, touch).W;
-    const float wClose = canvas.MeasureText(TitleOverlayFont::Text, size, close).W;
-    const float inner = wPoint + gap + glyph + 6.0F * s + wTouch + gap + glyph + 6.0F * s + wClose;
-    const float barW = inner + 44.0F * s;
-    const float barH = 44.0F * s;
-    const float barX = std::round((width - barW) * 0.5F);
-    const float barY = std::round(height - barH - height * 0.035F);
-    canvas.FillRect({barX, barY, barW, barH}, Fade(palette.Panel, 0.92F), barH * 0.5F);
-    canvas.StrokeRect({barX, barY, barW, barH}, Fade(palette.PanelEdge, 0.7F), barH * 0.5F, 1.5F * s);
-    const float cy = barY + barH * 0.5F;
-    const float ty = cy - 11.0F * s;
-    float x = barX + 22.0F * s;
-    canvas.Text(TitleOverlayFont::Text, size, x, ty, palette.Text, point);
-    x += wPoint + gap;
-    canvas.ButtonGlyph(B::A, x + glyph * 0.5F, cy, glyph);
-    x += glyph + 6.0F * s;
-    canvas.Text(TitleOverlayFont::Text, size, x, ty, palette.Text, touch);
-    x += wTouch + gap;
-    canvas.ButtonGlyph(B::B, x + glyph * 0.5F, cy, glyph);
-    x += glyph + 6.0F * s;
-    canvas.Text(TitleOverlayFont::Text, size, x, ty, palette.Text, close);
-}
-
 inline void DrawMinimap(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared) {
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const float width = canvas.Width();
     const float height = canvas.Height();
     const float s = height / 720.0F;
-    const float diameter = std::round(176.0F * s);
-    const float margin = std::round(height * 0.0375F);
-    const float x = std::round(width * 0.0375F);
-    const float y = height - margin - diameter;
-    const AlbwMinimapSource source =
-        AlbwMinimapSourceFor(AlbwMapPlacementFor(snapshot.World), snapshot.PosX, snapshot.PosZ, 42.0F);
+    const StarboardCtr::TitleOverlayRect square = AlbwComputeMenuLayout(width, height, snapshot.World).Minimap;
+    const float diameter = square.W;
+    const float x = square.X;
+    const float y = square.Y;
+    const AlbwMapPlacement placement = AlbwMapPlacementFor(snapshot.World);
+    const AlbwMapView& view = shared.Menu.MapView;
+    const AlbwMinimapSource source = AlbwMinimapSourceFor(placement, snapshot.PosX, snapshot.PosZ, 42.0F, view);
     StarboardCtr::TitleOverlayScreenRegion region;
     region.Target = {x, y, diameter, diameter};
     region.SourceLeft = source.Left;
@@ -1329,6 +1724,9 @@ inline void DrawMinimap(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     canvas.FillCircle(cx, cy - radius, 5.5F * s, Rgba(18, 42, 29, 245));
     canvas.StrokeCircle(cx, cy - radius, 5.5F * s, Rgba(236, 204, 108, 245), 1.8F * s);
     canvas.FillCircle(cx, cy - radius, 2.2F * s, Rgba(248, 224, 128, 255));
+    if (placement.Scale > 0.0F) {
+        DrawMinimapEdgeMarks(canvas, view, source, cx, cy, radius, s);
+    }
 }
 
 } // namespace detail
@@ -1352,11 +1750,13 @@ inline void DrawMinimap(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     };
     provider.Visible = []() noexcept -> bool { return AlbwOverlayVisible(detail::MenuShared()); };
     provider.Draw = [](StarboardCtr::TitleOverlayCanvas& canvas, double seconds) noexcept {
-        const AlbwMenuShared& shared = detail::MenuShared();
+        AlbwMenuShared& shared = detail::MenuShared();
+        if (canvas.Height() > 0.0F) {
+            // A finger is placed on the menu by the shape it was drawn in.
+            shared.Menu.CanvasAspect = canvas.Width() / canvas.Height();
+        }
         if (shared.Menu.Open) {
             detail::DrawMenu(canvas, shared, seconds);
-        } else if (AlbwTouchScreenHintVisible(shared)) {
-            detail::DrawTouchScreenHint(canvas);
         } else if (AlbwOverlayVisible(shared)) {
             detail::DrawMinimap(canvas, shared);
         }

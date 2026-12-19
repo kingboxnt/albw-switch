@@ -1415,6 +1415,13 @@ struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
     int Texts = 0;
     int Images = 0;
     int Glyphs = 0;
+    struct Disc {
+        float X = 0.0F;
+        float Y = 0.0F;
+        float Radius = 0.0F;
+    };
+    std::vector<Disc> Discs;
+    int Triangles = 0;
     std::vector<StarboardCtr::TitleOverlayScreenRegion> Regions;
     std::vector<std::string> Strings;
 
@@ -1422,9 +1429,9 @@ struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
     [[nodiscard]] float Height() const noexcept override { return H; }
     void FillRect(const StarboardCtr::TitleOverlayRect&, uint32_t, float) override { ++Fills; }
     void StrokeRect(const StarboardCtr::TitleOverlayRect&, uint32_t, float, float) override {}
-    void FillCircle(float, float, float, uint32_t) override {}
+    void FillCircle(float x, float y, float radius, uint32_t) override { Discs.push_back({x, y, radius}); }
     void StrokeCircle(float, float, float, uint32_t, float) override {}
-    void FillTriangle(float, float, float, float, float, float, uint32_t) override {}
+    void FillTriangle(float, float, float, float, float, float, uint32_t) override { ++Triangles; }
     [[nodiscard]] StarboardCtr::TitleOverlaySize MeasureText(StarboardCtr::TitleOverlayFont, float size,
                                                              std::string_view text) override {
         return {static_cast<float>(text.size()) * size * 0.5F, size};
@@ -1589,7 +1596,7 @@ void TestNativeMenuLogic() {
     Require(shared.Menu.ShownY == AlbwInv::kBow && shared.Menu.ShownX == AlbwInv::kNone,
             "The menu opens showing the game's Y / X");
 
-    // R / L cycle tabs; ZR counts as R.
+    // R / L cycle tabs; ZR is the Map tab's own and turns no page.
     in.Pressed = in.Held = B::R;
     (void)AlbwMenuHandleInput(shared, in);
     Require(shared.Menu.Tab == AlbwMenuTab::Gear, "R goes to Gear");
@@ -1739,11 +1746,43 @@ void TestNativeMenuLogic() {
     Require(mapCanvas.Regions.size() == 1U && mapCanvas.Regions[0].Valid() && !mapCanvas.Regions[0].Round &&
                 mapCanvas.Regions[0].SourceBottom <= 216U,
             "The Map tab shows the game's own map picture without its touch tab bar");
-    Require(mapCanvas.Has("Close") && mapCanvas.Has("Minimap") && !mapCanvas.Has("Hyrule") &&
-                !mapCanvas.Has("Touch Screen"),
-            "The Map tab has the Close bar and the minimap switch, nothing written around the map");
+    Require(mapCanvas.Regions[0].SourceLeft == kAlbwMapScrollLeft && mapCanvas.Regions[0].SourceRight > 240U,
+            "The picture is the whole map scroll: magnifier, pin holder and map");
+    Require(mapCanvas.Has("Close") && !mapCanvas.Has("Minimap") && !mapCanvas.Has("Zoom / Pins") &&
+                !mapCanvas.Has("Hyrule") && !mapCanvas.Has("Touch Screen"),
+            "The Map tab has the Close bar and nothing of ours written around the map");
     for (const std::string& text : mapCanvas.Strings) {
-        Require(text.size() <= 11U, "No sentence of ours is drawn on the Map tab");
+        Require(text == "Items" || text == "Gear" || text == "Map" || text == "Pause" || text == "Close",
+                "Only the game's own page names and Close are written on the Map tab");
+    }
+    {
+        // The map's flight out of the minimap: one picture that starts as the
+        // minimap's square and what it showed, and ends as the Map tab's.
+        AlbwMenuShared flight = shared;
+        flight.Menu.OpenFromMinimap = true;
+        flight.Menu.OpenedAt = 10.0;
+        flight.Snapshot.World = 0;
+        flight.Snapshot.PosX = 12.0F;
+        flight.Snapshot.PosZ = 50.5F;
+        const AlbwMenuLayout layout = AlbwComputeMenuLayout(1280.0F, 720.0F, flight.Snapshot.World);
+        RecordingCanvas start;
+        detail::DrawMenu(start, flight, 10.0);
+        Require(start.Regions.size() == 1U && start.Regions[0].Valid() && start.Strings.empty() &&
+                    std::fabs(start.Regions[0].Target.X - layout.Minimap.X) <= 1.0F &&
+                    std::fabs(start.Regions[0].Target.W - layout.Minimap.W) <= 1.0F &&
+                    start.Regions[0].SourceRight < start.Regions[0].SourceLeft + 100U,
+                "The flight starts on the minimap's square with the minimap's piece of the map");
+        RecordingCanvas middle;
+        detail::DrawMenu(middle, flight, 10.0 + kAlbwMapOpenSeconds * 0.5);
+        Require(middle.Regions.size() == 1U && middle.Regions[0].Valid() && middle.Strings.empty() &&
+                    middle.Regions[0].Target.W > layout.Minimap.W && middle.Regions[0].Target.W < layout.MapRect.W &&
+                    middle.Regions[0].Target.X > layout.Minimap.X && middle.Regions[0].Target.X < layout.MapRect.X,
+                "Half way the picture is between the two, growing");
+        RecordingCanvas landed;
+        detail::DrawMenu(landed, flight, 10.0 + kAlbwMapOpenSeconds + 0.01);
+        Require(landed.Regions.size() == 1U && landed.Has("Close") &&
+                    landed.Regions[0].Target.X == layout.MapRect.X && landed.Regions[0].Target.W == layout.MapRect.W,
+                "After the flight the menu is there with the map in its place");
     }
     RecordingCanvas miniCanvas;
     detail::DrawMinimap(miniCanvas, shared);
@@ -1820,24 +1859,19 @@ void TestNativeMenuLogic() {
     Require(std::fabs(linkHouseCx - 154.0F) <= 1.5F && std::fabs(linkHouseCy - 138.6F) <= 1.5F,
             "Link's House minimap crop centres directly on Link's map icon");
 
-    // Map tab X button toggles corner minimap; Gear tab D-pad moves GearCursor;
-    // fractional hearts format cleanly.
+    // X on the Map tab is the pin button now: the minimap's switch is the
+    // settings row alone. Gear tab D-pad moves GearCursor; fractional hearts
+    // format cleanly.
     shared.Menu.Open = true;
     shared.Menu.Tab = AlbwMenuTab::Map;
     shared.Menu.MinimapEnabled = true;
     in.Pressed = in.Held = B::X;
     in.Repeated = 0U;
     {
-        const auto off = AlbwMenuHandleInput(shared, in);
-        Require(!shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap off");
-        Require(off.SettingKey == "minimap" && off.SettingValue == 0,
-                "and hands the Minimap setting (off) to the runtime to store");
-        const auto on = AlbwMenuHandleInput(shared, in);
-        Require(shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap back on");
-        Require(on.SettingKey == "minimap" && on.SettingValue == 1, "and hands the setting (on) to the runtime");
-        in.Pressed = 0U;
-        Require(AlbwMenuHandleInput(shared, in).SettingKey.empty(), "No setting changes without a press");
-        in.Pressed = B::X;
+        const auto pin = AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.MinimapEnabled && pin.SettingKey.empty(),
+                "X on the Map tab leaves the minimap setting alone");
+        AlbwLeaveMapTab(shared.Menu);
     }
     shared.Menu.Tab = AlbwMenuTab::Gear;
     shared.Menu.GearCursor = 0;
@@ -1938,83 +1972,357 @@ void TestNativeMenuPauseHold() {
             "Holding - keeps the map open");
 }
 
-void TestNativeMenuTouchScreen() {
+// The game's map as the runtime's draw probes report it: the picture, its
+// zoom, the pins and the cross, and where those land on the round minimap.
+void TestNativeMenuMapMarks() {
+    using Input = StarboardCtr::TitleOverlayInput;
+    const auto profile = SelectProfile(0x00040000000EC400ULL);
+    Require(profile.LowerDrawProbeCount == 3U &&
+                profile.LowerDrawProbes[kAlbwProbeMapPicture].AcceptsSize(256.0F, 256.0F) &&
+                profile.LowerDrawProbes[kAlbwProbeMapPicture].AcceptsSize(512.0F, 512.0F) &&
+                !profile.LowerDrawProbes[kAlbwProbeMapPicture].AcceptsSize(220.0F, 12.0F) &&
+                profile.LowerDrawProbes[kAlbwProbeMapPin].AcceptsTexture(32U, 16U) &&
+                profile.LowerDrawProbes[kAlbwProbeMapPin].AcceptsSize(16.0F, 32.0F) &&
+                profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsTexture(16U, 16U) &&
+                profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(12.8F, 12.8F) &&
+                profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(15.9F, 15.9F) &&
+                !profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(28.8F, 28.8F),
+            "The profile asks for the map picture, pins and the cross, in the order the menu reads them");
+
+    Input in{};
+    AlbwMapView view = AlbwReadMapView(in);
+    Require(!view.Zoomed() && view.MarkCount == 0U && view.Left == kAlbwMapPictureLeft && view.Zoom() == 1.0F,
+            "With nothing reported the map is the zoomed-out picture without marks");
+
+    // As seen live: the zoomed-out picture, one pin dropped on the player,
+    // the cross to the east, and a 16 px icon that is no mark.
+    in.LowerMarks[0] = {kAlbwProbeMapPin, 144.0F, 119.0F, 160.0F, 151.0F};
+    in.LowerMarks[1] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+    in.LowerMarks[2] = {kAlbwProbeMapObjective, 218.6F, 82.6F, 231.4F, 95.4F};
+    in.LowerMarks[3] = {kAlbwProbeMapPin, 400.0F, 119.0F, 416.0F, 151.0F};
+    // The player's own 16 px icon, the end of a button under the scroll that
+    // is drawn with a pin-sized sprite, and the cross at its largest.
+    in.LowerMarks[4] = {kAlbwProbeMapObjective, 145.0F, 131.0F, 161.0F, 147.0F};
+    in.LowerMarks[5] = {kAlbwProbeMapPin, 160.0F, 211.0F, 176.0F, 243.0F};
+    in.LowerMarkCount = 6U;
+    const auto hyrule = AlbwMapPlacementFor(0);
+    view = AlbwReadMapView(in, hyrule, 12.0F, 50.5F);
+    {
+        Input swollen = in;
+        swollen.LowerMarks[2] = {kAlbwProbeMapObjective, 217.0F, 81.0F, 233.0F, 97.0F};
+        const AlbwMapView swollenView = AlbwReadMapView(swollen, hyrule, 12.0F, 50.5F);
+        Require(swollenView.MarkCount == 2U && swollenView.Marks[1].Kind == AlbwMapMarkKind::Objective &&
+                    ApproxEqual(swollenView.Marks[1].X, 225.0F - 145.0F),
+                "The cross is still the cross when it swells to the size of an icon");
+    }
+    Require(!view.Zoomed() && view.MarkCount == 2U && view.Marks[0].Kind == AlbwMapMarkKind::Pin &&
+                ApproxEqual(view.Marks[0].X, 152.0F - 145.0F) && ApproxEqual(view.Marks[0].Y, 139.0F - 104.0F) &&
+                view.Marks[1].Kind == AlbwMapMarkKind::Objective &&
+                ApproxEqual(view.Marks[1].X, 225.0F - 145.0F) && ApproxEqual(view.Marks[1].Y, 89.0F - 104.0F),
+            "Pins are read at the place they mark and the cross at its middle; the player's icon, a button's end "
+            "and sprites off the map are no marks");
+
+    // The minimap around Link's house: the pin on the player is inside the
+    // circle and left to the game's own picture; the cross to the north-east
+    // is past the rim and held on it, in its direction.
+    const auto source = AlbwMinimapSourceFor(hyrule, 12.0F, 50.5F, 42.0F, view);
+    const AlbwMinimapMark pin = AlbwPlaceMinimapMark(view, source, view.Marks[0]);
+    const AlbwMinimapMark cross = AlbwPlaceMinimapMark(view, source, view.Marks[1]);
+    Require(!pin.OnEdge && std::hypot(pin.X, pin.Y) < 0.2F, "A pin under the player is inside the minimap");
+    Require(cross.OnEdge && cross.X > 0.0F && cross.Y < 0.0F &&
+                ApproxEqual(std::hypot(cross.X, cross.Y), kAlbwMinimapEdgeRing),
+            "A mark the circle would cut off sits on the rim towards it");
+
+    AlbwMenuShared shared;
+    shared.Snapshot.PlayerValid = true;
+    shared.Snapshot.World = 0;
+    shared.Snapshot.PosX = 12.0F;
+    shared.Snapshot.PosZ = 50.5F;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.MapView.MarkCount == 2U, "The menu keeps what the game's map shows each frame");
+    RecordingCanvas canvas;
+    detail::DrawMinimap(canvas, shared);
+    const size_t plainDiscs = [] {
+        AlbwMenuShared plain;
+        plain.Snapshot.PlayerValid = true;
+        plain.Snapshot.World = 0;
+        plain.Snapshot.PosX = 12.0F;
+        plain.Snapshot.PosZ = 50.5F;
+        RecordingCanvas plainCanvas;
+        detail::DrawMinimap(plainCanvas, plain);
+        Require(plainCanvas.Triangles == 0, "A minimap without marks draws none");
+        return plainCanvas.Discs.size();
+    }();
+    Require(canvas.Triangles == 8 && canvas.Discs.size() == plainDiscs,
+            "Only the cross past the rim is drawn on it; the pin inside is the game's own");
+    // A second pin far to the west gets its red head on the rim.
+    in.LowerMarks[3] = {kAlbwProbeMapPin, 60.0F, 119.0F, 76.0F, 151.0F};
+    (void)AlbwMenuHandleInput(shared, in);
+    RecordingCanvas withPin;
+    detail::DrawMinimap(withPin, shared);
+    Require(withPin.Discs.size() == plainDiscs + 3U && withPin.Triangles == 8,
+            "A pin past the rim is drawn as a pin head on it");
+    {
+        const auto& head = withPin.Discs[plainDiscs];
+        const auto& region = withPin.Regions[0];
+        const float cx = region.Target.X + region.Target.W * 0.5F;
+        const float cy = region.Target.Y + region.Target.H * 0.5F;
+        Require(head.X < cx && std::fabs(std::hypot(head.X - cx, head.Y - cy) -
+                                          kAlbwMinimapEdgeRing * region.Target.W * 0.5F) < 1.5F,
+                "The pin head is on the rim, west of the middle");
+    }
+    // A dungeon's map is not placed: no marks there.
+    shared.Snapshot.World = kAlbwFirstDungeonWorld;
+    RecordingCanvas dungeon;
+    detail::DrawMinimap(dungeon, shared);
+    Require(dungeon.Triangles == 0 && dungeon.Discs.size() == plainDiscs, "A dungeon minimap carries no marks");
+
+    // Zoomed in (as seen live: the 512 px picture at -134, -248, Link in the
+    // middle of the window): the minimap reads the same stretch of world from
+    // twice the pixels and stays inside the scroll's window.
+    Input zoomed{};
+    zoomed.LowerMarks[0] = {kAlbwProbeMapPicture, -134.0F, -248.0F, 378.0F, 264.0F};
+    zoomed.LowerMarkCount = 1U;
+    const AlbwMapView zoomedView = AlbwReadMapView(zoomed, hyrule, 12.0F, 50.5F);
+    Require(zoomedView.Zoomed() && ApproxEqual(zoomedView.Zoom(), 8.0F / 3.0F) &&
+                std::fabs(zoomedView.X(145.0F + 12.0F * 0.715F) - 145.0F) < 1.0F &&
+                std::fabs(zoomedView.Y(104.0F + 50.5F * 0.715F) - 104.0F) < 1.0F,
+            "A 512 px picture is the zoomed-in map, and the player lands where the game drew them");
+    // A pin read off the zoomed-in map is the same place as on the other.
+    zoomed.LowerMarks[1] = {kAlbwProbeMapPin, zoomedView.X(152.0F) - 8.0F, zoomedView.Y(139.0F) - 20.0F,
+                            zoomedView.X(152.0F) + 8.0F, zoomedView.Y(139.0F) + 12.0F};
+    // Seen live on the zoomed-in map: the ends of the two buttons under the
+    // scroll and the player's icon, none of which is a mark.
+    zoomed.LowerMarks[2] = {kAlbwProbeMapPin, 0.0F, 211.0F, 16.0F, 243.0F};
+    zoomed.LowerMarks[3] = {kAlbwProbeMapPin, 160.0F, 211.0F, 176.0F, 243.0F};
+    zoomed.LowerMarks[4] = {kAlbwProbeMapObjective, 137.0F, 96.0F, 153.0F, 112.0F};
+    zoomed.LowerMarks[5] = {kAlbwProbeMapObjective, 41.0F, 96.0F, 57.0F, 112.0F};
+    zoomed.LowerMarkCount = 6U;
+    const AlbwMapView zoomedPins = AlbwReadMapView(zoomed, hyrule, 12.0F, 50.5F);
+    Require(zoomedPins.MarkCount == 1U && std::fabs(zoomedPins.Marks[0].X - 7.0F) < 0.1F &&
+                std::fabs(zoomedPins.Marks[0].Y - 35.0F) < 0.1F,
+            "A pin on the zoomed-in map is read as the same place");
+    const auto zoomedSource = AlbwMinimapSourceFor(hyrule, 12.0F, 50.5F, 42.0F, zoomedView);
+    const float zoomedCx = 0.5F * static_cast<float>(zoomedSource.Left + zoomedSource.Right);
+    const float zoomedCy = 0.5F * static_cast<float>(zoomedSource.Top + zoomedSource.Bottom);
+    Require(zoomedSource.Left == hyrule.Left && zoomedSource.Right == hyrule.Right &&
+                zoomedSource.Top == hyrule.Top && zoomedSource.Bottom == hyrule.Bottom &&
+                std::fabs(zoomedCx - 145.0F) <= 3.0F && std::fabs(zoomedCy - 104.0F) <= 3.0F,
+            "Zoomed in, the minimap is the scroll's whole window, which the game keeps around the player");
+    shared.Snapshot.World = 0;
+    (void)AlbwMenuHandleInput(shared, zoomed);
+    AlbwMenuState placed = shared.Menu;
+    AlbwPlaceMapCursor(placed, shared.Snapshot);
+    Require(std::fabs(placed.MapCursorX - 145.0F) <= 5.0F && std::fabs(placed.MapCursorY - 104.0F) <= 5.0F,
+            "The pointer starts on the player on the zoomed-in map too");
+}
+
+void TestNativeMenuMapPointer() {
     namespace B = StarboardCtr::TitleOverlayButton;
     AlbwMenuShared shared{};
     shared.Snapshot.PlayerValid = true;
+    shared.Snapshot.World = 0;
+    shared.Snapshot.PosX = 12.0F;
+    shared.Snapshot.PosZ = 50.5F;
     StarboardCtr::TitleOverlayInput in{};
     in.Seconds = 1.0;
     in.Pressed = in.Held = B::Minus;
     auto r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map && !r.ToggleLowerScreen,
-            "- opens the Map tab without the lower screen");
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map && r.HoldsGuest && !r.GuestTouch &&
+                r.SwallowSticks && r.SwallowPointer && !r.ToggleLowerScreen,
+            "- opens the Map tab: the game is held and nothing touches its map");
+    Require(shared.Menu.OpenFromMinimap, "With the minimap on screen the map grows out of it");
+    Require(std::fabs(shared.Menu.MapCursorX - 154.08F) < 0.5F && std::fabs(shared.Menu.MapCursorY - 138.6F) < 0.5F,
+            "The pointer starts on the player");
+
+    // The stick and the D-pad move the pointer; looking leaves the game held.
     in.Pressed = in.Held = 0U;
-    in.Seconds = 1.2;
+    in.Seconds = 1.04;
+    in.StickX = 1.0F;
+    float before = shared.Menu.MapCursorX;
     r = AlbwMenuHandleInput(shared, in);
-    // A on the Map tab: the menu closes and asks the host for the game's lower screen.
-    in.Pressed = in.Held = B::A;
-    in.Seconds = 1.4;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && r.ToggleLowerScreen && (r.SwallowButtons & B::A) != 0U,
-            "A on the Map tab asks for the lower screen and keeps the press from the game");
-    Require(!AlbwTouchScreenHintVisible(shared), "No hint before the host shows the lower screen");
-    // The host shows it: the game gets every button but + and -, and the hint is up.
-    in.Pressed = 0U;
-    in.Held = B::A;
-    in.LowerScreenShown = true;
-    in.Seconds = 1.5;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!r.HoldsGuest && !r.ToggleLowerScreen && r.SwallowButtons == (B::B | B::Plus | B::Minus),
-            "With the lower screen up the game runs and only B, + and - are kept");
-    {
-        AlbwMenuShared viaB = shared;
-        auto bIn = in;
-        bIn.Pressed = bIn.Held = B::B;
-        const auto bResult = AlbwMenuHandleInput(viaB, bIn);
-        Require(bResult.ToggleLowerScreen && (bResult.SwallowButtons & B::B) != 0U,
-                "B closes the lower screen and never reaches the game");
+    Require(shared.Menu.MapCursorX > before + 5.0F && shared.Menu.MapCursorX < before + 7.0F && r.HoldsGuest &&
+                !r.GuestTouch,
+            "The stick moves the pointer and the game stays held");
+    in.StickX = 0.0F;
+    in.StickY = 1.0F;
+    in.Seconds = 1.08;
+    before = shared.Menu.MapCursorY;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.MapCursorY < before - 5.0F, "Up on the stick is up on the map");
+    in.StickY = 0.0F;
+    in.Held = B::Left;
+    in.Seconds = 1.12;
+    before = shared.Menu.MapCursorX;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.MapCursorX < before - 3.0F && shared.Menu.MapCursorX > before - 4.5F,
+            "The D-pad moves it at a steady pace");
+    for (int i = 0; i < 200; ++i) {
+        in.Seconds += 0.05;
+        (void)AlbwMenuHandleInput(shared, in);
     }
-    Require(AlbwTouchScreenHintVisible(shared) && AlbwOverlayVisible(shared), "The hint shows with the lower screen");
-    // - puts it away again.
-    in.Pressed = in.Held = B::Minus;
-    in.Seconds = 2.0;
+    Require(shared.Menu.MapCursorX == static_cast<float>(kAlbwMapScrollLeft), "The pointer stays on the map scroll");
+
+    // A is a finger under the pointer; from then on the game runs.
+    shared.Menu.MapCursorX = 150.0F;
+    shared.Menu.MapCursorY = 100.0F;
+    in.Held = in.Pressed = B::A;
+    in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(r.ToggleLowerScreen && !shared.Menu.Open, "- closes the lower screen instead of opening the menu");
-    in.Pressed = in.Held = 0U;
-    in.LowerScreenShown = false;
-    in.Seconds = 2.1;
+    Require(r.GuestTouch && r.GuestTouchX == 150U && r.GuestTouchY == 100U && !r.HoldsGuest &&
+                (r.SwallowButtons & B::A) != 0U && r.SwallowSticks && shared.Menu.MapLive && shared.Menu.MapTouching,
+            "A touches the game's map under the pointer and the game runs to see it");
+    in.Held = in.Pressed = 0U;
+    in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.TouchScreen && !AlbwTouchScreenHintVisible(shared) && !r.ToggleLowerScreen &&
-                (r.SwallowButtons & (B::Plus | B::Minus)) == (B::Plus | B::Minus),
-            "Once the lower screen is gone + and - are the menu's again");
-    in.Pressed = in.Held = B::Plus;
-    in.Seconds = 2.2;
+    Require(!r.GuestTouch && !r.HoldsGuest && !shared.Menu.MapTouching,
+            "Letting go ends the touch at once; the game keeps running under its map");
+
+    // X takes a pin out of the holder and carries it on the pointer.
+    shared.Serial = 100U;
+    in.Held = in.Pressed = B::X;
+    in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && !r.ToggleLowerScreen, "+ opens the menu again afterwards");
-    // A lower screen the game opened by itself is never toggled.
-    AlbwMenuShared other{};
-    other.Snapshot.PlayerValid = true;
+    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapPinHolderX && r.GuestTouchY == kAlbwMapPinHolderY,
+            "X first touches the pin holder");
+    in.Pressed = 0U;
+    shared.Serial = 101U;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapPinHolderX, "until the game has seen the pin taken");
+    shared.Serial = 102U;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == 150U && r.GuestTouchY == 100U, "then the pin follows the pointer");
+    in.StickX = 1.0F;
+    in.Seconds += 0.04;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == 156U, "and moves with it while X is held");
+    in.StickX = 0.0F;
+    in.Held = 0U;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.GuestTouch && !shared.Menu.MapPinHeld, "Letting go of X drops the pin there");
+
+    // ZL / ZR press the magnifier and turn no page.
+    in.Held = in.Pressed = B::ZR;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapZoomX && r.GuestTouchY == kAlbwMapZoomY &&
+                shared.Menu.Tab == AlbwMenuTab::Map,
+            "ZR presses the map's magnifier");
+    in.Held = in.Pressed = B::ZL;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapZoomX && shared.Menu.Tab == AlbwMenuTab::Map,
+            "and so does ZL");
+
+    // A finger on the picture is a finger on the game's map there.
+    const AlbwMenuLayout layout = AlbwComputeMenuLayout(1280.0F, 720.0F, 0);
+    Require(layout.MapRect.W > 400.0F && layout.MapRect.H > 300.0F &&
+                layout.MapRect.X >= layout.Body.X && layout.MapRect.X + layout.MapRect.W <= layout.Body.X + layout.Body.W,
+            "The map scroll sits inside the menu's body");
     in = {};
-    in.Seconds = 5.0;
-    in.LowerScreenShown = true;
-    in.Pressed = in.Held = B::Minus;
-    r = AlbwMenuHandleInput(other, in);
-    Require(!r.ToggleLowerScreen && r.SwallowButtons == 0U && !other.Menu.Open,
-            "The game's own lower screen is left alone");
-    // A request the host never honoured lapses.
-    AlbwMenuShared lapsed{};
-    lapsed.Snapshot.PlayerValid = true;
-    lapsed.Menu.Open = true;
-    lapsed.Menu.Tab = AlbwMenuTab::Map;
+    in.Seconds = 30.0;
+    (void)AlbwMenuHandleInput(shared, in);
+    in.PointerDown = true;
+    in.PointerX = (layout.MapRect.X + layout.MapRect.W * 0.5F) / 1280.0F;
+    in.PointerY = (layout.MapRect.Y + layout.MapRect.H * 0.5F) / 720.0F;
+    in.Seconds = 30.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == 125U && r.GuestTouchY == 104U && shared.Menu.MapFinger,
+            "A finger in the middle of the picture touches the middle of the scroll");
+    in.PointerX = 0.99F;
+    in.Seconds = 30.04;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == 249U, "A finger that slides off stays on the scroll's edge");
+    in.PointerDown = false;
+    in.Seconds = 30.06;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.GuestTouch && !shared.Menu.MapFinger, "Lifting the finger ends the touch");
+    in.PointerDown = true;
+    in.PointerX = 0.02F;
+    in.PointerY = 0.5F;
+    in.Seconds = 30.08;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.GuestTouch && r.SwallowPointer, "A finger beside the picture touches nothing in the game");
+    in.PointerDown = false;
+    in.Seconds = 30.10;
+    (void)AlbwMenuHandleInput(shared, in);
+
+    // A finger on a page's name turns to it; the game is held again there.
+    in.PointerDown = true;
+    in.PointerX = (layout.Tabs[0].X + layout.Tabs[0].W * 0.5F) / 1280.0F;
+    in.PointerY = (layout.Tabs[0].Y + layout.Tabs[0].H * 0.5F) / 720.0F;
+    in.Seconds = 30.12;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Tab == AlbwMenuTab::Items && !shared.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
+            "A finger on Items turns to it and the game is held again");
+    in.PointerDown = false;
+    in.Seconds = 30.14;
+    (void)AlbwMenuHandleInput(shared, in);
+    in.PointerDown = true;
+    in.PointerX = (layout.Bar.X + layout.Bar.W * 0.5F) / 1280.0F;
+    in.PointerY = (layout.Bar.Y + layout.Bar.H * 0.5F) / 720.0F;
+    in.Seconds = 30.16;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open, "A finger on the Close bar closes the menu");
+
+    // In a dungeon there is no magnifier or pin holder to press.
+    AlbwMenuShared dungeon{};
+    dungeon.Snapshot.PlayerValid = true;
+    dungeon.Snapshot.World = 9;
     in = {};
-    in.Seconds = 10.0;
+    in.Seconds = 40.0;
+    in.Pressed = in.Held = B::Minus;
+    (void)AlbwMenuHandleInput(dungeon, in);
+    Require(dungeon.Menu.Open && dungeon.Menu.Tab == AlbwMenuTab::Map, "The Map tab opens in a dungeon");
+    in.Pressed = in.Held = B::X;
+    in.Seconds = 40.1;
+    r = AlbwMenuHandleInput(dungeon, in);
+    Require(!r.GuestTouch && r.HoldsGuest, "X presses nothing on a dungeon's map");
+    in.Pressed = in.Held = B::ZR;
+    in.Seconds = 40.2;
+    r = AlbwMenuHandleInput(dungeon, in);
+    Require(!r.GuestTouch && r.HoldsGuest, "and neither does ZR");
     in.Pressed = in.Held = B::A;
-    r = AlbwMenuHandleInput(lapsed, in);
-    Require(lapsed.Menu.TouchScreen && r.ToggleLowerScreen, "The request is made");
+    in.Seconds = 40.3;
+    r = AlbwMenuHandleInput(dungeon, in);
+    Require(r.GuestTouch && !r.HoldsGuest, "A still touches what is under the pointer (the floor buttons)");
+
+    // The game moving on by itself (a journey, someone talking) closes the menu.
+    dungeon.Snapshot.EventActive = true;
     in.Pressed = in.Held = 0U;
-    in.Seconds = 11.5;
-    r = AlbwMenuHandleInput(lapsed, in);
-    Require(!lapsed.Menu.TouchScreen, "A request that was never shown lapses");
+    in.Seconds = 40.4;
+    r = AlbwMenuHandleInput(dungeon, in);
+    Require(!dungeon.Menu.Open && !r.HoldsGuest && !dungeon.Menu.MapLive,
+            "When the game goes on by itself the menu steps aside");
+
+    // L from a live map turns the page and the game is held again.
+    AlbwMenuShared paged{};
+    paged.Snapshot.PlayerValid = true;
+    in = {};
+    in.Seconds = 50.0;
+    in.Pressed = in.Held = B::Minus;
+    (void)AlbwMenuHandleInput(paged, in);
+    in.Pressed = in.Held = B::A;
+    in.Seconds = 50.1;
+    r = AlbwMenuHandleInput(paged, in);
+    Require(paged.Menu.MapLive && !r.HoldsGuest, "The map is live after a touch");
+    in.Pressed = in.Held = B::L;
+    in.Seconds = 50.2;
+    r = AlbwMenuHandleInput(paged, in);
+    Require(paged.Menu.Tab == AlbwMenuTab::Gear && !paged.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
+            "L turns to Gear and holds the game");
+    // + from the Items page shows no minimap flight.
+    AlbwMenuShared items{};
+    items.Snapshot.PlayerValid = true;
+    in = {};
+    in.Seconds = 60.0;
+    in.Pressed = in.Held = B::Plus;
+    (void)AlbwMenuHandleInput(items, in);
+    Require(items.Menu.Open && items.Menu.Tab == AlbwMenuTab::Items && !items.Menu.OpenFromMinimap,
+            "+ opens Items without the map's flight");
 }
 
 void TestNativeMenuGuestSync() {
@@ -2222,7 +2530,8 @@ int main() {
     TestAlbwTitleProfileUiPolish();
     TestNativeMenuLogic();
     TestNativeMenuPauseHold();
-    TestNativeMenuTouchScreen();
+    TestNativeMenuMapPointer();
+    TestNativeMenuMapMarks();
     TestNativeMenuGuestSync();
 
     if (gFailures == 0) {

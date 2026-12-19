@@ -349,6 +349,29 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
+    // What the lower screen's map shows, for the native menu and minimap (in
+    // the order of kAlbwProbeMapPicture / Pin / Objective): the map picture
+    // (256 px zoomed out, 512 px zoomed in), each pin (a 16 x 32 sprite of a
+    // 32 x 16 texture), and the cross on the place to go next (a 16 x 16
+    // texture that swells from 12.8 px to 16 px; the menu tells it from the
+    // 16 px icons of that texture size).
+    {
+        CtrTitleProfile::LowerDrawProbe picture{};
+        picture.MinWidth = 250.0F; picture.MaxWidth = 520.0F;
+        picture.MinHeight = 250.0F; picture.MaxHeight = 520.0F;
+        p.AddLowerDrawProbe(picture);
+        CtrTitleProfile::LowerDrawProbe pin{};
+        pin.TextureWidth = 32U; pin.TextureHeight = 16U;
+        pin.MinWidth = 15.0F; pin.MaxWidth = 17.0F;
+        pin.MinHeight = 31.0F; pin.MaxHeight = 33.0F;
+        p.AddLowerDrawProbe(pin);
+        CtrTitleProfile::LowerDrawProbe objective{};
+        objective.TextureWidth = 16U; objective.TextureHeight = 16U;
+        objective.MinWidth = 11.5F; objective.MaxWidth = 16.5F;
+        objective.MinHeight = 11.5F; objective.MaxHeight = 16.5F;
+        p.AddLowerDrawProbe(objective);
+    }
+
     // Title screen prompt ("Press A", lower screen [125..194, 114..131]):
     // lifted under the logo. Only its own small glyph draws, only while the
     // logo is up, so the file menu that follows never matches.
