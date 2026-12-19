@@ -1350,10 +1350,6 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 4> kAlbwCameraDistan
     {"Very far", std::string_view("very_far")},
 }};
 
-inline constexpr std::array<StarboardCtr::TitleCheatOption, 2> kAlbwMinimapOptions{{
-    {"On", std::nullopt},
-    {"Off", std::string_view("off")},
-}};
 
 inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwDisplayControlSettingRows{{
     {"camera_distance", "camera_distance", "ALBW_CAMERA_DISTANCE", "Camera distance",
@@ -1362,7 +1358,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwDisplayCont
     {"low_hp_rumble", "low_hp_rumble", "ALBW_LOW_HP_RUMBLE", "Low-health heartbeat",
      "Subtle HD Rumble heartbeat pulse when health is critically low", {}, "Controls"},
     {"minimap", "minimap", "ALBW_MINIMAP", "Minimap",
-     "Round minimap in the bottom-left corner during play", kAlbwMinimapOptions, "Display"},
+     "Round minimap in the bottom-left corner during play", {}, "Display", true},
 }};
 
 inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwCheatRows{{
@@ -1378,7 +1374,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwCheatRows{{
                                                   std::string_view key,
                                                   int valueIndex) noexcept {
     if (key == "minimap") {
-        config.MinimapEnabled = (valueIndex != 1);
+        config.MinimapEnabled = (valueIndex != 0);
         return true;
     }
     if (key == "camera_distance") {
@@ -1429,7 +1425,9 @@ inline void DefaultTriggerAlbwRumble(StarboardCtr::HdRumblePreset preset,
 
 inline void OnAlbwRuntimeSettingChanged(std::string_view key, int valueIndex) noexcept {
     (void)ApplyAlbwRuntimeSetting(detail::RuntimeState().Config, key, valueIndex);
-    detail::MenuShared().Menu.MinimapEnabled = detail::RuntimeState().Config.MinimapEnabled;
+    if (key == "minimap") {
+        detail::MenuShared().Menu.MinimapEnabled = detail::RuntimeState().Config.MinimapEnabled;
+    }
 }
 
 [[nodiscard]] inline StarboardCtr::TitleCheatsProvider MakeAlbwCheatsProvider(

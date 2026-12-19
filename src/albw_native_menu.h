@@ -416,6 +416,8 @@ struct AlbwMenuState {
     bool DialogVisible = false;
     bool LowerScreenShown = false;
     bool LowerHudPresent = true;
+    // Settings -> Display -> Hide HUD: the minimap goes with the rest.
+    bool HideHud = false;
     bool MinimapEnabled = true;
     // + is still down from the press that opened the menu.
     bool PlusHeldSinceOpen = false;
@@ -470,6 +472,7 @@ inline AlbwMenuShared& MenuShared() noexcept {
     menu.DialogVisible = input.DialogVisible;
     menu.LowerScreenShown = input.LowerScreenShown;
     menu.LowerHudPresent = input.LowerHudPresent;
+    menu.HideHud = input.HideHud;
 
     StarboardCtr::TitleOverlayInputResult result{};
     const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
@@ -604,8 +607,12 @@ inline AlbwMenuShared& MenuShared() noexcept {
         }
     } else if (menu.Tab == AlbwMenuTab::Map) {
         if ((input.Pressed & B::X) != 0U) {
+            // The same switch as Settings -> Display -> Minimap: the runtime
+            // stores it and the settings row follows.
             menu.MinimapEnabled = !menu.MinimapEnabled;
             menu.ChangedAt = input.Seconds;
+            result.SettingKey = "minimap";
+            result.SettingValue = menu.MinimapEnabled ? 1 : 0;
         }
         if ((input.Pressed & B::A) != 0U) {
             // The game's own lower screen, for what only it can do. The
@@ -629,7 +636,8 @@ inline AlbwMenuShared& MenuShared() noexcept {
     if (shared.Menu.Open || AlbwTouchScreenHintVisible(shared)) {
         return true;
     }
-    return shared.Menu.MinimapEnabled && shared.Snapshot.InGameplay() && !shared.Menu.DialogVisible &&
+    return shared.Menu.MinimapEnabled && !shared.Menu.HideHud && shared.Snapshot.InGameplay() &&
+           !shared.Menu.DialogVisible &&
            !shared.Menu.LowerScreenShown && shared.Menu.LowerHudPresent;
 }
 

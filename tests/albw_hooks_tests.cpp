@@ -1533,6 +1533,21 @@ void TestNativeMenuLogic() {
     shared.Menu.MinimapEnabled = false;
     Require(!AlbwOverlayVisible(shared), "The minimap setting hides it");
     shared.Menu.MinimapEnabled = true;
+    {
+        // Hide HUD takes the minimap with the rest; the menu still opens.
+        StarboardCtr::TitleOverlayInput hidden{};
+        hidden.HideHud = true;
+        (void)AlbwMenuHandleInput(shared, hidden);
+        Require(shared.Menu.HideHud && !AlbwOverlayVisible(shared), "Hide HUD hides the minimap");
+        hidden.Pressed = hidden.Held = StarboardCtr::TitleOverlayButton::Plus;
+        (void)AlbwMenuHandleInput(shared, hidden);
+        Require(shared.Menu.Open && AlbwOverlayVisible(shared), "The menu still opens with the HUD hidden");
+        shared.Menu.Open = false;
+        shared.Menu.PlusHeldSinceOpen = false;
+        StarboardCtr::TitleOverlayInput shown{};
+        (void)AlbwMenuHandleInput(shared, shown);
+        Require(!shared.Menu.HideHud && AlbwOverlayVisible(shared), "and it is back with the HUD");
+    }
 
     // Dialogue, events and the lower-screen panel keep the menu shut.
     in.DialogVisible = true;
@@ -1723,10 +1738,18 @@ void TestNativeMenuLogic() {
     shared.Menu.MinimapEnabled = true;
     in.Pressed = in.Held = B::X;
     in.Repeated = 0U;
-    (void)AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap off");
-    (void)AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap back on");
+    {
+        const auto off = AlbwMenuHandleInput(shared, in);
+        Require(!shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap off");
+        Require(off.SettingKey == "minimap" && off.SettingValue == 0,
+                "and hands the Minimap setting (off) to the runtime to store");
+        const auto on = AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap back on");
+        Require(on.SettingKey == "minimap" && on.SettingValue == 1, "and hands the setting (on) to the runtime");
+        in.Pressed = 0U;
+        Require(AlbwMenuHandleInput(shared, in).SettingKey.empty(), "No setting changes without a press");
+        in.Pressed = B::X;
+    }
     shared.Menu.Tab = AlbwMenuTab::Gear;
     shared.Menu.GearCursor = 0;
     in.Pressed = 0U;
@@ -2046,10 +2069,9 @@ void TestNativeMenuGuestSync() {
     }
     Require(kAlbwDisplayControlSettingRows[2].Key == "minimap" &&
                 kAlbwDisplayControlSettingRows[2].Category == "Display" &&
-                kAlbwDisplayControlSettingRows[2].Options.size() == 2U &&
-                kAlbwDisplayControlSettingRows[2].Options[0].Name == "On" &&
-                !kAlbwDisplayControlSettingRows[2].Options[0].FileValue.has_value(),
-            "Settings -> Display -> Minimap exists and defaults to On");
+                kAlbwDisplayControlSettingRows[2].Options.empty() &&
+                kAlbwDisplayControlSettingRows[2].DefaultOn,
+            "Settings -> Display -> Minimap exists as a toggle that defaults to On");
     bool listed = false;
     for (const auto& row : MakeAlbwSettingsProvider().Rows) {
         listed = listed || row.Key == "minimap";
@@ -2057,10 +2079,19 @@ void TestNativeMenuGuestSync() {
     Require(listed, "The Minimap row is in the title's settings");
     detail::MenuShared() = {};
     Require(detail::MenuShared().Menu.MinimapEnabled, "The minimap is on by default");
-    OnAlbwSettingChanged("minimap", 1);
-    Require(!detail::MenuShared().Menu.MinimapEnabled, "Minimap Off hides it");
     OnAlbwSettingChanged("minimap", 0);
+    Require(!detail::MenuShared().Menu.MinimapEnabled, "Minimap Off hides it");
+    OnAlbwSettingChanged("camera_distance", 2);
+    OnAlbwSettingChanged("low_hp_rumble", 1);
+    Require(!detail::MenuShared().Menu.MinimapEnabled, "Another setting changing leaves the minimap off");
+    detail::MenuShared().Menu.MinimapEnabled = true;
+    OnAlbwSettingChanged("camera_distance", 0);
+    Require(detail::MenuShared().Menu.MinimapEnabled,
+            "and does not put back a minimap value the player changed since");
+    OnAlbwSettingChanged("minimap", 1);
     Require(detail::MenuShared().Menu.MinimapEnabled, "Minimap On shows it");
+    OnAlbwSettingChanged("camera_distance", 0);
+    OnAlbwSettingChanged("low_hp_rumble", 0);
     detail::MenuShared() = {};
 }
 
