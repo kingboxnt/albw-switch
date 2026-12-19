@@ -645,7 +645,7 @@ jobs:
              starting any installed Switch game). Do not use Album/applet mode.
           5. Controls: Minus toggles the Hyrule Map, L opens Gear, R opens Items
              (B returns straight to gameplay), ZL/ZR map to 3DS L/R (Pegasus Boots /
-             Shield), and hold L3 + R3 for Starboard Settings (Display, Appearance,
+             Shield), and hold L3 + R3 for Starboard Settings (Display, Link,
              Controls, Camera, Audio, Cheats, Save States, and System).
 
           First run may warn that albw-switch-setup is unsigned:

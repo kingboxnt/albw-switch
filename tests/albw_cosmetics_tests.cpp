@@ -182,6 +182,22 @@ void TestTablesAndMetadata() {
                 kAlbwCosmeticSettingRows[1].Category == "Appearance" &&
                 kAlbwCosmeticSettingRows[1].Options.size() == 12U,
             "cap_color setting row matches specification");
+
+    // That category is shown under the hero's name with the cap icon.
+    StarboardCtr::TitleSettingsProvider provider{};
+    provider.CategoryStyles = kAlbwSettingCategoryStyles;
+    Require(StarboardCtr::TitleSettingCategoryLabel(provider, "Appearance") == "Link" &&
+                StarboardCtr::TitleSettingCategoryLabel(provider, "Display") == "Display",
+            "the Appearance category is shown as Link and the others keep their names");
+    const auto* style = StarboardCtr::FindTitleSettingCategoryStyle(provider, "Appearance");
+    Require(style != nullptr && style->Icon.size() == 2U && style->Icon[0].Closed && !style->Icon[0].Filled &&
+                style->Icon[0].Points.size() % 2U == 0U && style->Icon[1].Points.size() % 2U == 0U,
+            "the category icon is an outline and a line");
+    for (const StarboardCtr::TitleIconPath& path : style->Icon) {
+        for (const float value : path.Points) {
+            Require(value >= -1.0F && value <= 1.0F, "icon points stay inside the icon's square");
+        }
+    }
 }
 
 void TestMatchesTextureAndDefaultNoOp() {

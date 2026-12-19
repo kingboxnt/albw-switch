@@ -15,9 +15,9 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | | |
 | --- | --- |
 | **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, and adjustable Camera Distance |
-| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD & compact dialogue boxes, full-screen story subtitles in outlined text, an optional round corner minimap that keeps pins and the next destination on its rim when they are out of view, unobstructed File Select save preview bar, and a native single-screen **Items / Gear / Map** menu drawn in the game's own style |
+| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD & compact dialogue boxes, full-screen story subtitles in outlined text, an optional round corner minimap, always centred on Link, that keeps pins and the next destination on its rim when they are out of view, unobstructed File Select save preview bar, and a native single-screen **Items / Gear / Map** menu drawn in the game's own style |
 | **Controls & Haptics** | Joy-Con and Pro Controller, custom button mapping, HD Rumble (including optional low-health heartbeat), Switch keyboard (`swkbd`), and handheld touchscreen |
-| **In-Game Menu** | Hold **L3 + R3** for Display, Appearance (Tunic & Cap colours), Controls, Camera, Audio, Cheats, Save States, and System settings |
+| **In-Game Menu** | Hold **L3 + R3** for Display, Link (Tunic & Cap colours), Controls, Camera, Audio, Cheats, Save States, and System settings |
 | **Texture Packs** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra packs into subfolders under `textures/` and toggle or reorder priority live in **Display > Texture packs** |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
@@ -51,17 +51,17 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | Input | Action |
 | --- | --- |
-| **Plus (`+`)** | Open the menu on **Items** (**L** / **R** switch between Items, Gear and Map, **B** closes) |
-| **Plus** again in the menu, or hold **Plus** during play | The game's own **Pause** screen (Continue / Quit) |
+| **Plus (`+`)** | Open the menu on **Items** (**L** / **R** turn the pages: Map, Items, Gear; **B** closes). The game carries on under the menu |
+| **Plus** again in the menu, or hold **Plus** during play | The game's own **Pause** screen (Continue / Quit), which stops the game |
 | **Y / X** on Items | Put the highlighted item on that button in one press |
-| **Minus (`-`)** | Open the menu on **Map**: the map grows out of the corner minimap |
+| **Minus (`-`)** | Open the menu on **Map**: the menu grows out of the corner minimap, and goes back into it on **B** |
 | **Left stick / D-pad** on Map | Move the pointer over the game's own map |
 | **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map) |
 | **X** on Map | Take a pin from the holder; move with **X** held and let go to drop it |
 | **ZL / ZR** on Map | Zoom the map out and in (the corner minimap follows the zoom) |
 | Touchscreen in the menu | Tap the tabs and **Close**; on Map, touch and drag the map as on the 3DS |
 | **L / R** during play | 3DS **L** (Pegasus Boots) and **R** (Shield) (customisable in **Controls > Button mapping**) |
-| **Hold L3 + R3** | Open the Starboard Settings menu (Display, Appearance, Controls, Camera, Audio, Cheats, Save States, and System) |
+| **Hold L3 + R3** | Open the Starboard Settings menu (Display, Link, Controls, Camera, Audio, Cheats, Save States, and System) |
 
 ## SD card layout
 

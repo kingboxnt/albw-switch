@@ -90,6 +90,24 @@ inline constexpr std::array<StarboardCtr::TitleSettingRowSpec, 2> kAlbwCosmeticS
      "Change Link's cap colour independently from the tunic", kAlbwColorOptions, "Appearance"},
 }};
 
+// The settings category those rows are in goes by the hero's name here, and
+// carries a pointed cap of our own drawing: its outline, with the tip
+// falling behind, and the line of the band.
+inline constexpr std::array<float, 26> kAlbwCapIconOutline{
+    -0.85F, 0.70F, -0.85F, 0.36F, -0.72F, -0.10F, -0.45F, -0.52F, -0.05F, -0.74F, 0.35F, -0.62F, 0.66F,
+    -0.28F, 0.86F, 0.20F,  0.95F,  0.72F, 0.62F,  0.36F,  0.36F,  0.14F,  0.18F,  0.36F, 0.18F,  0.70F,
+};
+inline constexpr std::array<float, 4> kAlbwCapIconBrim{
+    -0.85F, 0.36F, 0.18F, 0.36F,
+};
+inline constexpr std::array<StarboardCtr::TitleIconPath, 2> kAlbwCapIcon{{
+    {kAlbwCapIconOutline, true, false},
+    {kAlbwCapIconBrim, false, false},
+}};
+inline constexpr std::array<StarboardCtr::TitleSettingCategoryStyle, 1> kAlbwSettingCategoryStyles{{
+    {"Appearance", "Link", "Choose the colours of Link's tunic and cap", kAlbwCapIcon},
+}};
+
 enum class AlbwBaseMail : uint8_t {
     Green = 0U,
     Blue = 1U,

@@ -110,6 +110,7 @@ inline void OnAlbwSettingChanged(std::string_view key, int valueIndex) noexcept 
     StarboardCtr::TitleSettingsProvider provider{};
     provider.Rows = kAlbwSettingsRows;
     provider.OnSettingChanged = &OnAlbwSettingChanged;
+    provider.CategoryStyles = kAlbwSettingCategoryStyles;
     return provider;
 }
 
@@ -161,19 +162,21 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // picture-in-picture of the lower screen stays off.
     p.CornerMinimap = {};
 
-    // Link's Awakening (Switch)-proportioned dialogue boxes: compact centered
-    // lower/upper dialogue box (0.80x) including outer glow, speaker nameplate,
-    // text glyphs, and continue arrow with comfortable 16:9 side breathing room.
+    // Link's Awakening (Switch)-sized dialogue boxes: the box, its outer
+    // glow, the speaker's nameplate, the text, the continue arrow and the
+    // answers of a question are drawn at 0.66x about the bottom middle, so
+    // the box takes a little under two thirds of a 16:9 picture's width and
+    // sits a little above its bottom edge.
     p.DialogTransform.Enabled = true;
     p.DialogTransform.SrcLeft = -32.0F;
-    p.DialogTransform.SrcTop = 132.0F;
+    p.DialogTransform.SrcTop = 80.0F;
     p.DialogTransform.SrcRight = 432.0F;
     p.DialogTransform.SrcBottom = 264.0F;
     p.DialogTransform.AnchorX = 200.0F;
     p.DialogTransform.AnchorY = 236.0F;
     p.DialogTransform.TargetX = 200.0F;
-    p.DialogTransform.TargetY = 232.0F;
-    p.DialogTransform.Scale = 0.80F;
+    p.DialogTransform.TargetY = 228.0F;
+    p.DialogTransform.Scale = 0.66F;
     p.DialogTransform.ApplyToTopDialog = true;
     p.DialogTransform.TopSrcTop = -32.0F;
     p.DialogTransform.TopSrcBottom = 108.0F;
@@ -350,7 +353,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     }
 
     // What the lower screen's map shows, for the native menu and minimap (in
-    // the order of kAlbwProbeMapPicture / Pin / Objective): the map picture
+    // the order of kAlbwProbeMapPicture / Pin / Objective / LowerShade): the
+    // map picture
     // (256 px zoomed out, 512 px zoomed in), each pin (a 16 x 32 sprite of a
     // 32 x 16 texture), and the cross on the place to go next (a 16 x 16
     // texture that swells from 12.8 px to 16 px; the menu tells it from the
@@ -370,6 +374,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         objective.MinWidth = 11.5F; objective.MaxWidth = 16.5F;
         objective.MinHeight = 11.5F; objective.MaxHeight = 16.5F;
         p.AddLowerDrawProbe(objective);
+        // kAlbwProbeLowerShade: the shade over the whole lower screen during
+        // a talk or an event (a 320 x 240 quad of an 8 x 8 texture).
+        CtrTitleProfile::LowerDrawProbe shade{};
+        shade.TextureWidth = 8U; shade.TextureHeight = 8U;
+        shade.MinWidth = 319.0F; shade.MaxWidth = 321.0F;
+        shade.MinHeight = 239.0F; shade.MaxHeight = 241.0F;
+        p.AddLowerDrawProbe(shade);
     }
 
     // Title screen prompt ("Press A", lower screen [125..194, 114..131]):
@@ -432,6 +443,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
         sub.EnterStreak = 5U;
         sub.ExitStreak = 24U;
+        // Between two captions of the story the lower screen can fit the
+        // modal rule below for a few frames: it stays out.
+        sub.HoldsOffAutoModal = true;
         p.AddLowerAutoModeRule(sub);
     }
 
