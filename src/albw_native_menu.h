@@ -364,6 +364,7 @@ struct AlbwMenuState {
     uint8_t ShownX = AlbwInv::kNone;
     bool DialogVisible = false;
     bool LowerScreenShown = false;
+    bool LowerHudPresent = true;
     bool MinimapEnabled = true;
     // The snapshot serial at the last HandleInput, to see the game running.
     uint64_t LastSerial = 0U;
@@ -406,9 +407,11 @@ inline AlbwMenuShared& MenuShared() noexcept {
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     menu.DialogVisible = input.DialogVisible;
     menu.LowerScreenShown = input.LowerScreenShown;
+    menu.LowerHudPresent = input.LowerHudPresent;
 
     StarboardCtr::TitleOverlayInputResult result{};
-    const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown;
+    const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
+                         input.LowerHudPresent;
     if (!menu.Open) {
         if (input.Blocked || !canOpen) {
             return result;
@@ -518,7 +521,7 @@ inline AlbwMenuShared& MenuShared() noexcept {
         return true;
     }
     return shared.Menu.MinimapEnabled && shared.Snapshot.InGameplay() && !shared.Menu.DialogVisible &&
-           !shared.Menu.LowerScreenShown;
+           !shared.Menu.LowerScreenShown && shared.Menu.LowerHudPresent;
 }
 
 // ---------------------------------------------------------------------------

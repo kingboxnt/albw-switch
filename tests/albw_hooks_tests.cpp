@@ -363,8 +363,8 @@ void TestSignaturesAndRegionDetection() {
                     AlbwRuntimeHooks::kFrustumHookPc,
                 "default config must patch RenderCameraStereo::vtable[6]");
         Require(sim.Mem.GetU32(sim.Build.LookAtCameraDoUpdateMatrixSlot) ==
-                    sim.Build.LookAtCameraDoUpdateMatrixOrigPc,
-                "Normal camera distance must leave LookAtCamera::vtable[4] unpatched");
+                    AlbwRuntimeHooks::kCameraZoomHookPc,
+                "widescreen Normal camera distance must patch LookAtCamera::vtable[4] for edge-guard zoom");
 
         // Mutating any single signature word must reject the build cleanly.
         for (size_t w = 0U; w < sim.Build.Words.size(); ++w) {
@@ -603,12 +603,21 @@ void TestCameraZoomAndAutoReset() {
         SyntheticAlbw sim(idx);
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
+        // In 16:9 widescreen mode, Normal applies the subtle 1.028x edge guard
+        // (hiding 6-7 px region-mesh edge slivers); when widescreen is disabled,
+        // Normal is 1.00x and leaves LookAtCamera::vtable[4] untouched.
         cfg.CameraDistanceIndex = 0; // Normal
+        cfg.WidescreenFrustumEnabled = true;
+        hooks.Update(sim.Mem, cfg);
+        Require(hooks.GetStats().CameraZoomHookPatched &&
+                    ApproxEqual(cfg.TargetCameraZoom(), AlbwRuntimeConfig::kWidescreenNormalCameraZoom),
+                "widescreen Normal camera distance must apply subtle edge-guard zoom");
+        cfg.WidescreenFrustumEnabled = false;
         hooks.Update(sim.Mem, cfg);
         Require(!hooks.GetStats().CameraZoomHookPatched &&
                     sim.Mem.GetU32(sim.Build.LookAtCameraDoUpdateMatrixSlot) ==
                         sim.Build.LookAtCameraDoUpdateMatrixOrigPc,
-                "Normal camera distance must not patch LookAtCamera::vtable[4]");
+                "non-widescreen Normal camera distance must not patch LookAtCamera::vtable[4]");
 
         // Test Close (1.15), Far (0.88), Very far (0.80).
         constexpr std::array<std::pair<int, float>, 3> kPresets{{
@@ -777,7 +786,7 @@ void TestCameraZoomAndAutoReset() {
                         sim.Build.LookAtCameraDoUpdateMatrixOrigPc,
                 "once settled at Normal, LookAtCamera::vtable[4] restores original PC");
 
-        // Savestate loaded with kCameraZoomHookPc already in vtable[4] while Normal is selected
+        // Savestate loaded with kCameraZoomHookPc already in vtable[4] while non-widescreen Normal is selected
         // must cleanly restore origDoUpdateMatrixPc on Update().
         sim.Mem.PutU32(sim.Build.LookAtCameraDoUpdateMatrixSlot,
                        AlbwRuntimeHooks::kCameraZoomHookPc);
@@ -786,7 +795,25 @@ void TestCameraZoomAndAutoReset() {
         Require(sim.Mem.GetU32(sim.Build.LookAtCameraDoUpdateMatrixSlot) ==
                     sim.Build.LookAtCameraDoUpdateMatrixOrigPc &&
                     !hooks.GetStats().CameraZoomHookPatched,
-                "savestate with patched LookAtCamera::vtable[4] restores orig PC under Normal");
+                "savestate with patched LookAtCamera::vtable[4] restores orig PC under non-widescreen Normal");
+
+        // Special camera states (e.g. death spin or scripted camera pan) must mark
+        // EventActive so the circular minimap hides cleanly even when EventMgr is idle.
+        sim.Mem.MapRange(SyntheticAlbw::kPlayerData, 0x700U);
+        sim.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataHpOffset, 24U);
+        sim.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
+        sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr + AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
+                       0x006C5800U); // != normalState
+        hooks.Update(sim.Mem, cfg);
+        Require(detail::MenuShared().Snapshot.EventActive &&
+                    !detail::MenuShared().Snapshot.InGameplay(),
+                "special camera state must hide native gameplay overlay/minimap");
+        sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr + AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
+                       0x0A001000U); // back to normalState
+        hooks.Update(sim.Mem, cfg);
+        Require(!detail::MenuShared().Snapshot.EventActive &&
+                    detail::MenuShared().Snapshot.InGameplay(),
+                "normal camera state must restore native gameplay overlay/minimap");
     }
 }
 
@@ -1308,8 +1335,10 @@ void TestProviderBridge() {
 void TestAlbwTitleProfileUiPolish() {
     const auto p = SelectProfile(0x00040000000EC400ULL);
     Require(p.OverlayBaseLayout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
-                !p.OverlayBaseLayout.HideFooterLegend,
-            "Map modal must stay centered with bottom close legend");
+                ApproxEqual(p.OverlayBaseLayout.HeightFraction, p.OverlayBootLayout.HeightFraction) &&
+                ApproxEqual(p.OverlayBaseLayout.VerticalBias, p.OverlayBootLayout.VerticalBias) &&
+                p.OverlayBaseLayout.HideFooterLegend,
+            "Base and boot modal layouts must match so File Select never visibly resizes");
     Require(p.OverlayBootLayout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
                 p.OverlayBootLayout.HeightFraction <= 0.62F &&
                 p.OverlayBootLayout.VerticalBias <= 0.10F &&
@@ -1342,18 +1371,32 @@ void TestAlbwTitleProfileUiPolish() {
                 heartRow1.MaxDrawHeight >= 38.0F &&
                 heartRow1.DialogReaction == Sm3dlNativeGame::HudDialogReaction::HideOnAnyDialog,
             "Heart Row 1 region must capture pulsing low-health golden halo and hide on dialogue");
-    // Subtitle strip must precede AutoModal and place 2- and 3-line captions in bottom band.
+    // Bottom-right [A] action prompt (index 4) must require lower HUD presence
+    // so black save-load Triforce outlines are never relocated.
+    Require(p.UpperHudRegions[4].RequireLowerHudPresent,
+            "Bottom-right A-prompt region must require lower HUD presence");
+    // Y/X slots require Rupees anchor HUD presence so wide story subtitles never leak top-right.
+    Require(p.LowerHudRegionCount == 3U &&
+                !p.LowerHudRegions[0].CountsForHudPresence && p.LowerHudRegions[0].RequireHudPresence &&
+                !p.LowerHudRegions[1].CountsForHudPresence && p.LowerHudRegions[1].RequireHudPresence &&
+                p.LowerHudRegions[2].CountsForHudPresence && !p.LowerHudRegions[2].RequireHudPresence,
+            "Lower HUD Y/X slots must gate on Rupee anchor HUD presence");
+    // Subtitle strip must precede AutoModal, require no upper overlay, stay
+    // dialogue-sized (0.62x) with no flashing dark backdrop, and cover full width.
     Require(p.LowerAutoModeRuleCount >= 2U &&
                 p.LowerAutoModeRules[0].Action == Sm3dlNativeGame::LowerScreenAutoAction::SubtitleStrip &&
-                p.LowerAutoModeRules[1].Action == Sm3dlNativeGame::LowerScreenAutoAction::AutoModal,
-            "SubtitleStrip rule must take priority before AutoModal");
+                p.LowerAutoModeRules[1].Action == Sm3dlNativeGame::LowerScreenAutoAction::AutoModal &&
+                p.LowerAutoModeRules[0].RequireNoUpperOverlay &&
+                p.LowerAutoModeRules[0].EnterStreak > p.LowerAutoModeRules[1].EnterStreak,
+            "SubtitleStrip rule must precede AutoModal, require no upper overlay, and not preempt File Select");
     const auto& sub = p.LowerAutoModeRules[0].SubtitleSpec;
     const float twoLineBottom = sub.TargetBottomY + (147.5F - sub.SrcBottom) * sub.Scale;
     const float threeLineBottom = sub.TargetBottomY + (162.0F - sub.SrcBottom) * sub.Scale;
-    Require(sub.DrawBackdropBar && !sub.Backdrop2dOnly && sub.BackdropSkipWhenUpperOverlay &&
-                sub.BackdropAlpha >= 0.80F &&
-                twoLineBottom >= 215.0F && threeLineBottom <= 238.0F,
-            "Subtitle strip must enable upper-overlay-aware behind-text cinema scrim and place 2- and 3-line captions cleanly");
+    Require(!sub.DrawBackdropBar && ApproxEqual(sub.Scale, 0.62F) &&
+                sub.SrcLeft <= 2.0F && sub.SrcRight >= 318.0F &&
+                sub.MaxDrawHeight <= 40.0F &&
+                twoLineBottom >= 200.0F && threeLineBottom <= 236.0F,
+            "Subtitle strip must be backdrop-free, full-width, dialogue-sized (0.62x) cleanly placed at bottom");
 }
 
 // --- Native menu / minimap -------------------------------------------------
@@ -1818,6 +1861,12 @@ void TestNativeMenuGuestSync() {
         Require(canvas.Regions.empty() && canvas.Fills == 0, "and nothing is drawn for it");
         shared.Snapshot.PlayerValid = true;
         ++shared.Serial;
+        StarboardCtr::TitleOverlayInput noHud{};
+        noHud.LowerHudPresent = false;
+        noHud.Pressed = StarboardCtr::TitleOverlayButton::Plus;
+        const auto noHudRes = overlay.HandleInput(noHud);
+        Require(!overlay.Visible() && !noHudRes.HoldsGuest,
+                "Boot/loading screen with LowerHudPresent=false hides minimap and blocks menu open");
         (void)overlay.HandleInput(idle);
         overlay.Draw(canvas, 1.0);
         Require(canvas.Regions.size() == 1U && canvas.Regions[0].Round, "The provider draws the minimap in play");

@@ -52,6 +52,12 @@ struct AlbwRuntimeConfig {
         return InfiniteEnergy || MaxRupees || Invincible;
     }
 
+    // Subtle default 16:9 widescreen edge guard (~2.8% closer = ~18 px inward
+    // on each side at 720p): eliminates the 6-7 px sky-blue clear-color sliver
+    // peeking past Nintendo's 5:3 overworld region ground mesh boundaries while
+    // keeping full edge-to-edge 16:9 widescreen and auto-resetting on cutscenes.
+    static constexpr float kWidescreenNormalCameraZoom = 1.028F;
+
     [[nodiscard]] static constexpr float ZoomForDistanceIndex(int index) noexcept {
         switch (index) {
         case 1:  return 1.15F; // Close
@@ -62,6 +68,9 @@ struct AlbwRuntimeConfig {
     }
 
     [[nodiscard]] constexpr float TargetCameraZoom() const noexcept {
+        if (CameraDistanceIndex == 0 && WidescreenFrustumEnabled) {
+            return kWidescreenNormalCameraZoom;
+        }
         return ZoomForDistanceIndex(CameraDistanceIndex);
     }
 };
@@ -80,11 +89,10 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kCameraZoomHookPc = 0xFFFF0120U;
 
     // 16:9 widescreen frustum widening factors:
-    //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy safety margin -> 1.34x
-    //          (prevents 2-3 px clear-color slivers on left/right 16:9 overworld edges)
+    //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy safety margin -> 1.45x
     //   vert:  1.08x normal, 1.14x when camera is zoomed out
     //   far:   1.12x normal, 1.20x when camera is zoomed out
-    static constexpr float kFrustumHorizFactor = 1.34F;
+    static constexpr float kFrustumHorizFactor = 1.45F;
     static constexpr float kFrustumVertFactorNormal = 1.08F;
     static constexpr float kFrustumVertFactorZoomedOut = 1.14F;
     static constexpr float kFrustumFarFactorNormal = 1.12F;
@@ -761,7 +769,7 @@ class AlbwRuntimeHooks {
         snapshot.Hp = ctx.Hp;
         snapshot.MaxHp = ctx.MaxHp;
         snapshot.PlayerValid = true;
-        snapshot.EventActive = IsCutsceneOrEventActive(memory);
+        snapshot.EventActive = IsCutsceneOrEventActive(memory) || IsSpecialCameraActive(memory);
         uint32_t stageMgr = 0U;
         if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr)) {
             uint8_t world = 0U;
@@ -829,6 +837,22 @@ class AlbwRuntimeHooks {
             }
         }
         return false;
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool IsSpecialCameraActive(Memory& memory) const noexcept {
+        uint32_t cameraMgr = 0U;
+        uint32_t gameCamera = 0U;
+        uint32_t gameCameraVt = 0U;
+        if (!ReadU32(memory, mBuild->CameraMgrStaticPtr, cameraMgr) ||
+            !IsValidHeapPtr(cameraMgr) ||
+            !ReadU32(memory, cameraMgr + kCameraMgrGameCameraOffset, gameCamera) ||
+            !IsValidHeapPtr(gameCamera) ||
+            !ReadU32(memory, gameCamera, gameCameraVt) ||
+            gameCameraVt != mBuild->GameCameraVtable) {
+            return false;
+        }
+        return IsSpecialCameraState(memory, gameCamera);
     }
 
     template <typename Memory>

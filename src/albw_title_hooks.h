@@ -142,11 +142,11 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenOverlayMinBootDraws = 10U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
-    p.OverlayBaseLayout = {UiOverlayAnchor::Center, 0.76F, 0.025F, 0.020F, 0.90F, false, 0.50F, 0.0F};
-    // File Select modal sits cleanly in the upper 61% so ALBW's bottom Save
-    // File Preview Bar (File N | Weather Vane | Location | Sword/Tunic/Shield |
-    // Rupees, y=67.5..100%) stays 100% unobstructed and full brightness beneath it.
+    // Keep base and boot modal layouts identical (top-aligned 61% height) so
+    // non-gameplay modals like File Select never visibly jump/resize between
+    // boot and post-boot states while keeping the bottom Save Preview Bar clear.
     p.OverlayBootLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.72F, true, 0.05F, 0.325F};
+    p.OverlayBaseLayout = p.OverlayBootLayout;
     // Items / Gear / Map are the native menu's (albw_native_menu.h): no
     // lower-screen tab is opened by hand and nothing is tapped for the player.
     p.OverlayStartOpensModal = false;
@@ -274,6 +274,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 387.0F; r.AnchorY = 233.0F; r.TargetX = 388.0F; r.TargetY = 231.0F;
         r.Scale = 0.66F; r.WideSide = 1.0F;
         r.SuppressDuringWideOverlay = true;
+        r.RequireLowerHudPresent = true;
         r.DialogReaction = HudDialogReaction::HideOnBottomDialog;
         p.AddUpperHudRegion(r);
     }
@@ -297,6 +298,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // to top-right (384, 9.0) before [X]/[Y] items are unlocked.
     p.LowerHudMinLowerDraws = 4U;
     // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> flush top-right (384, 9).
+    // CountsForHudPresence=false + RequireHudPresence=true prevents wide story
+    // subtitle tails (x >= 252) from mimicking an item slot or breaking SubtitleStrip.
     {
         CtrTitleProfile::LowerHudRegion r{};
         r.SrcLeft = 252.0F; r.SrcTop = 104.0F; r.SrcRight = 326.0F; r.SrcBottom = 173.0F;
@@ -306,6 +309,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.YieldToUpperUi = true;
         r.YieldGroup = 1U;
         r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        r.CountsForHudPresence = false;
+        r.RequireHudPresence = true;
         p.AddLowerHudRegion(r);
     }
     // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> directly left of Y (347, 9).
@@ -318,6 +323,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.YieldToUpperUi = true;
         r.YieldGroup = 1U;
         r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        r.CountsForHudPresence = false;
+        r.RequireHudPresence = true;
         p.AddLowerHudRegion(r);
     }
     // Rupees (N_Rupee_00: [252..320, 0..34]) -> compact counter tucked below [X][Y]
@@ -338,35 +345,36 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
-    // Prologue / story cinema subtitles (BotW / Wind Waker style): keeps the
-    // upper painted murals 100% unobstructed and lifts ONLY the centered lower-
-    // screen caption glyphs cleanly onto the bottom of the 16:9 frame. Placed
-    // before AutoModal so story narration never opens a modal box.
+    // Prologue / story cinema subtitles: keeps the upper painted murals 100%
+    // unobstructed with no flashing backdrop box, lifts dialogue-sized caption
+    // glyphs (0.62x) across the full lower width (x=2..318), and requires no
+    // wide upper overlay (blocking title/File Select transition false-positives).
     {
         CtrTitleProfile::LowerScreenAutoModeRule sub{};
         sub.Action = LowerScreenAutoAction::SubtitleStrip;
         sub.MinTexturedDraws = 2U;
         sub.MaxTexturedDraws = 16U;
         sub.RequireNoLowerHudMatch = true;
-        sub.ProbeLeft = 8.0F; sub.ProbeTop = 48.0F;
-        sub.ProbeRight = 312.0F; sub.ProbeBottom = 192.0F;
-        sub.MaxProbeDrawWidth = 304.0F; sub.MaxProbeDrawHeight = 140.0F;
-        sub.SubtitleSpec.SrcLeft = 8.0F;
-        sub.SubtitleSpec.SrcTop = 64.0F;
-        sub.SubtitleSpec.SrcRight = 312.0F;
-        sub.SubtitleSpec.SrcBottom = 164.0F;
-        sub.SubtitleSpec.MaxDrawWidth = 304.0F;
-        sub.SubtitleSpec.MaxDrawHeight = 104.0F;
+        sub.RequireNoUpperOverlay = true;
+        sub.ProbeLeft = 2.0F; sub.ProbeTop = 48.0F;
+        sub.ProbeRight = 318.0F; sub.ProbeBottom = 192.0F;
+        sub.MaxProbeDrawWidth = 316.0F; sub.MaxProbeDrawHeight = 40.0F;
+        sub.SubtitleSpec.SrcLeft = 2.0F;
+        sub.SubtitleSpec.SrcTop = 48.0F;
+        sub.SubtitleSpec.SrcRight = 318.0F;
+        sub.SubtitleSpec.SrcBottom = 188.0F;
+        sub.SubtitleSpec.MaxDrawWidth = 316.0F;
+        sub.SubtitleSpec.MaxDrawHeight = 40.0F;
         sub.SubtitleSpec.TargetCenterX = 200.0F;
-        sub.SubtitleSpec.TargetBottomY = 236.0F;
-        sub.SubtitleSpec.Scale = 0.85F;
-        sub.SubtitleSpec.DrawBackdropBar = true;
-        sub.SubtitleSpec.BackdropAlpha = 0.88F;
-        sub.SubtitleSpec.BackdropHeightFrac = 0.42F;
+        sub.SubtitleSpec.TargetBottomY = 232.0F;
+        sub.SubtitleSpec.Scale = 0.62F;
+        sub.SubtitleSpec.DrawBackdropBar = false;
+        sub.SubtitleSpec.BackdropAlpha = 0.0F;
+        sub.SubtitleSpec.BackdropHeightFrac = 0.0F;
         sub.SubtitleSpec.Backdrop2dOnly = false;
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
-        sub.EnterStreak = 2U;
-        sub.ExitStreak = 45U;
+        sub.EnterStreak = 5U;
+        sub.ExitStreak = 24U;
         p.AddLowerAutoModeRule(sub);
     }
 
