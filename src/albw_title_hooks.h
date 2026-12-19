@@ -1,7 +1,6 @@
 #pragma once
 
 #include "albw_runtime_hooks.h"
-#include "albw_hud_sharpen.h"
 #include "albw_texture_cosmetics.h"
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
@@ -501,7 +500,7 @@ inline void RegisterTitleHooks() noexcept {
     h.NativeOverlay = MakeAlbwNativeOverlayProvider();
     h.DspHaptics = kAlbwDspHaptics;
     h.TextureHashAliases = kAlbwTextureHashAliases;
-    h.TextureColorTransform = MakeAlbwTextureHooks();
+    h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();
     StarboardCtr::SetTitleHooks(h);
 }
 
