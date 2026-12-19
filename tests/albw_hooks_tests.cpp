@@ -1698,7 +1698,16 @@ void TestNativeMenuLogic() {
     // dungeons fall back to the full map square.
     const auto hyruleMap = AlbwMapPlacementFor(0);
     const auto loruleMap = AlbwMapPlacementFor(1);
-    const auto dungeonMap = AlbwMapPlacementFor(2);
+    const auto dungeonMap = AlbwMapPlacementFor(9);
+    const auto houseMap = AlbwMapPlacementFor(2);
+    Require(AlbwIsDungeon(9) && !AlbwIsDungeon(2) && !AlbwIsDungeon(0) && !AlbwIsDungeon(-1),
+            "Scene group 9 is the first dungeon; houses and overworlds are not dungeons");
+    Require(houseMap.Scale == 0.0F && houseMap.Left == hyruleMap.Left && houseMap.Top == hyruleMap.Top,
+            "A house keeps the overworld map picture");
+    Require(dungeonMap.Top >= 29U && dungeonMap.Left >= 72U && dungeonMap.Right <= 249U &&
+                dungeonMap.Bottom <= 197U &&
+                dungeonMap.Right - dungeonMap.Left == dungeonMap.Bottom - dungeonMap.Top,
+            "The dungeon minimap is a square inside the room map box, below the dungeon's name");
     Require(hyruleMap.Scale > 0.5F && loruleMap.Scale == hyruleMap.Scale && dungeonMap.Scale == 0.0F,
             "Overworld scenes carry calibrated tracking scale while dungeons show whole map");
     const auto linkHouse = AlbwMinimapSourceFor(hyruleMap, 12.0F, 50.5F, 42.0F);
@@ -1724,6 +1733,31 @@ void TestNativeMenuLogic() {
     in.Held = in.Repeated = B::Right;
     (void)AlbwMenuHandleInput(shared, in);
     Require(shared.Menu.GearCursor == 1, "Right navigates Gear tab cursor");
+    {
+        // The Gear grid has one cell per kind of gear, owned or not.
+        AlbwGuestSnapshot none{};
+        none.PlayerValid = true;
+        const auto empty = AlbwGearSlots(none);
+        Require(empty.size() == 14U, "The Gear grid has one cell per kind of gear");
+        for (const AlbwGearSlot& slot : empty) {
+            Require(slot.Spec != nullptr && !slot.Owned, "Nothing is owned in an empty inventory");
+        }
+        AlbwGuestSnapshot some = none;
+        some.Inventory[AlbwInv::kSword] = 3U;
+        some.Inventory[AlbwInv::kOreFirst + 2U] = 1U;
+        const auto slots = AlbwGearSlots(some);
+        Require(slots.size() == empty.size() && slots.front().Owned &&
+                    slots.front().Spec->Name == "Master Sword" && slots.back().Owned &&
+                    slots.back().Spec->Item == AlbwInv::kOreFirst && !slots[1].Owned,
+                "Owned gear shows its highest reached form in its fixed cell");
+        shared.Menu.GearCursor = 0;
+        in.Held = in.Repeated = B::Down;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.GearCursor == kAlbwGearColumns, "Down moves one row in the Gear grid");
+        in.Held = in.Repeated = B::Left;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.GearCursor == kAlbwGearColumns - 1, "Left steps back through the Gear grid");
+    }
     char heartBuf[48];
     detail::FormatHeartsText(heartBuf, sizeof(heartBuf), 6U, 12U);
     Require(std::string_view(heartBuf) == "Hearts  1.5 / 3", "Half-hearts format cleanly");

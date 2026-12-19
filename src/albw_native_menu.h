@@ -249,6 +249,34 @@ inline constexpr std::array<AlbwGearSpec, 22> kAlbwGear{{
     return out;
 }
 
+// The Gear tab's grid: one cell per kind of gear, in table order, whether
+// it is owned yet or not (an empty cell names nothing).
+struct AlbwGearSlot {
+    const AlbwGearSpec* Spec = nullptr;
+    bool Owned = false;
+};
+
+inline constexpr int kAlbwGearColumns = 6;
+
+[[nodiscard]] inline std::vector<AlbwGearSlot> AlbwGearSlots(const AlbwGuestSnapshot& snapshot) {
+    const auto owned = AlbwVisibleGear(snapshot);
+    std::vector<AlbwGearSlot> out;
+    for (const AlbwGearSpec& spec : kAlbwGear) {
+        if (!out.empty() && out.back().Spec->Item == spec.Item) {
+            continue;
+        }
+        AlbwGearSlot slot{&spec, false};
+        for (const AlbwGearSpec* have : owned) {
+            if (have->Item == spec.Item) {
+                slot = {have, true};
+                break;
+            }
+        }
+        out.push_back(slot);
+    }
+    return out;
+}
+
 // Where the game's map picture sits on its lower screen (320 x 240), and how
 // world positions land on it.
 struct AlbwMapPlacement {
@@ -284,6 +312,21 @@ struct AlbwMapCrop {
 [[nodiscard]] constexpr bool AlbwIsOverworld(int8_t world) noexcept {
     return world == 0 || world == 1;
 }
+
+// Scene groups 0 / 1 are the two overworlds and 2 a house (its lower screen
+// keeps the overworld map); the first dungeon reads 9. Seen live: 0, 2, 9.
+inline constexpr int8_t kAlbwFirstDungeonWorld = 9;
+[[nodiscard]] constexpr bool AlbwIsDungeon(int8_t world) noexcept {
+    return world >= kAlbwFirstDungeonWorld;
+}
+
+// A dungeon's lower screen: floor buttons on the left, the dungeon's name
+// on top, and the room map in a framed box [72..249, 29..197]. The minimap
+// takes the largest square inside that box, clear of name and buttons.
+inline constexpr uint16_t kAlbwDungeonRoomMapLeft = 78U;
+inline constexpr uint16_t kAlbwDungeonRoomMapTop = 31U;
+inline constexpr uint16_t kAlbwDungeonRoomMapRight = 242U;
+inline constexpr uint16_t kAlbwDungeonRoomMapBottom = 195U;
 
 [[nodiscard]] constexpr AlbwMapCrop AlbwMapTabCropFor(int8_t world) noexcept {
     if (AlbwIsOverworld(world) || world < 0) {
@@ -341,6 +384,11 @@ struct AlbwMinimapSource {
         map.OriginX = 145.5F;
         map.OriginY = 102.5F;
         map.Scale = 0.715F;
+    } else if (AlbwIsDungeon(world)) {
+        map.Left = kAlbwDungeonRoomMapLeft;
+        map.Top = kAlbwDungeonRoomMapTop;
+        map.Right = kAlbwDungeonRoomMapRight;
+        map.Bottom = kAlbwDungeonRoomMapBottom;
     }
     return map;
 }
@@ -535,10 +583,9 @@ inline AlbwMenuShared& MenuShared() noexcept {
             }
         }
     } else if (menu.Tab == AlbwMenuTab::Gear) {
-        const auto gear = AlbwVisibleGear(snapshot);
-        const int count = static_cast<int>(gear.size());
+        const int count = static_cast<int>(AlbwGearSlots(snapshot).size());
         if (count > 0) {
-            constexpr int kGearCols = 6;
+            constexpr int kGearCols = kAlbwGearColumns;
             menu.GearCursor = std::clamp(menu.GearCursor, 0, count - 1);
             if ((input.Repeated & B::Left) != 0U) {
                 menu.GearCursor = (menu.GearCursor + count - 1) % count;
@@ -880,23 +927,28 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
     using StarboardCtr::TitleOverlayFont;
     namespace B = StarboardCtr::TitleOverlayButton;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
-    const auto gear = AlbwVisibleGear(snapshot);
+    const auto gear = AlbwGearSlots(snapshot);
     const int selected = gear.empty() ? -1 : std::clamp(shared.Menu.GearCursor, 0, static_cast<int>(gear.size()) - 1);
-    constexpr int kColumns = 6;
-    const float gap = 14.0F * s;
+    constexpr int kColumns = kAlbwGearColumns;
+    const float gap = 12.0F * s;
     const float cellWidth = std::floor((body.W - gap * static_cast<float>(kColumns - 1)) /
                                        static_cast<float>(kColumns));
-    const float cellHeight = 122.0F * s;
+    const float cellHeight = 112.0F * s;
     for (size_t i = 0U; i < gear.size(); ++i) {
         const float x = body.X + static_cast<float>(i % kColumns) * (cellWidth + gap);
         const float y = body.Y + static_cast<float>(i / kColumns) * (cellHeight + gap);
-        canvas.FillRect({x, y, cellWidth, cellHeight}, palette.CellOwned, 14.0F * s);
-        canvas.StrokeRect({x, y, cellWidth, cellHeight}, Fade(palette.PanelEdge, 0.45F), 14.0F * s, 1.5F * s);
-        if (!DrawIcon(canvas, gear[i]->Icon, x + cellWidth * 0.5F, y + 46.0F * s, 72.0F * s)) {
-            canvas.FillCircle(x + cellWidth * 0.5F, y + 46.0F * s, 10.0F * s, palette.Accent);
+        if (gear[i].Owned) {
+            canvas.FillRect({x, y, cellWidth, cellHeight}, palette.CellOwned, 14.0F * s);
+            canvas.StrokeRect({x, y, cellWidth, cellHeight}, Fade(palette.PanelEdge, 0.45F), 14.0F * s, 1.5F * s);
+            if (!DrawIcon(canvas, gear[i].Spec->Icon, x + cellWidth * 0.5F, y + 42.0F * s, 68.0F * s)) {
+                canvas.FillCircle(x + cellWidth * 0.5F, y + 42.0F * s, 10.0F * s, palette.Accent);
+            }
+            DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cellWidth * 0.5F, y + 84.0F * s,
+                            palette.Text, gear[i].Spec->Name);
+        } else {
+            canvas.FillRect({x, y, cellWidth, cellHeight}, palette.Cell, 14.0F * s);
+            canvas.StrokeRect({x, y, cellWidth, cellHeight}, palette.CellEdge, 14.0F * s, 1.0F * s);
         }
-        DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cellWidth * 0.5F, y + 90.0F * s,
-                        palette.Text, gear[i]->Name);
         if (static_cast<int>(i) == selected) {
             const float pulse = 0.5F + 0.5F * static_cast<float>(std::sin(seconds * 5.0));
             const float grow = (2.0F + 2.0F * pulse) * s;
@@ -904,18 +956,17 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
                               Fade(palette.Accent, 0.80F + 0.20F * pulse), 16.0F * s, 3.0F * s);
         }
     }
-    if (gear.empty()) {
-        canvas.Text(TitleOverlayFont::Text, 21.0F * s, body.X, body.Y, Fade(palette.TextSoft, 0.72F),
-                    "No gear yet.");
-    }
 
     // Footer bar: selected gear description + Hearts, Rupees, and Back hint.
     const float footerH = 92.0F * s;
     const float footerY = body.Y + body.H - footerH;
     canvas.FillRect({body.X, footerY, body.W, footerH}, palette.PanelInner, 14.0F * s);
     canvas.StrokeRect({body.X, footerY, body.W, footerH}, Fade(palette.PanelEdge, 0.45F), 14.0F * s, 1.5F * s);
-    if (selected >= 0 && !gear[static_cast<size_t>(selected)]->Description.empty()) {
-        const AlbwGearSpec* spec = gear[static_cast<size_t>(selected)];
+    if (selected >= 0 && !gear[static_cast<size_t>(selected)].Owned) {
+        canvas.Text(TitleOverlayFont::Text, 18.0F * s, body.X + 20.0F * s, footerY + 15.0F * s,
+                    Fade(palette.TextSoft, 0.72F), "Not found yet.");
+    } else if (selected >= 0 && !gear[static_cast<size_t>(selected)].Spec->Description.empty()) {
+        const AlbwGearSpec* spec = gear[static_cast<size_t>(selected)].Spec;
         canvas.Text(TitleOverlayFont::Title, 21.0F * s, body.X + 20.0F * s, footerY + 12.0F * s,
                     palette.AccentText, spec->Name);
         const float nameW = canvas.MeasureText(TitleOverlayFont::Title, 21.0F * s, spec->Name).W;
@@ -985,7 +1036,9 @@ inline void DrawMapTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalet
         const float px = side.X + 22.0F * s;
         const float pw = side.W - 44.0F * s;
         const int8_t world = shared.Snapshot.World;
-        const std::string_view title = world == 1 ? "Lorule" : (world == 0 || world < 0 ? "Hyrule" : "Area Map");
+        const std::string_view title = world == 1 ? "Lorule"
+                                       : (world == 0 || world < 0 ? "Hyrule"
+                                                                  : (AlbwIsDungeon(world) ? "Dungeon" : "Area Map"));
         canvas.Text(TitleOverlayFont::Title, 30.0F * s, px, side.Y + 22.0F * s, palette.AccentText, title);
         canvas.FillRect({px, side.Y + 66.0F * s, pw, 1.5F * s}, palette.Divider);
 
@@ -1043,15 +1096,18 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         canvas.FillRect({0.0F, mapBottom, width, height - mapBottom}, palette.Dim);
         canvas.FillRect({0.0F, mapY, mapX, mapLayout.MapRect.H}, palette.Dim);
         canvas.FillRect({mapRight, mapY, width - mapRight, mapLayout.MapRect.H}, palette.Dim);
-        canvas.FillRect({panel.X, panel.Y, panel.W, mapY - panel.Y}, palette.Panel);
-        canvas.FillRect({panel.X, mapBottom, panel.W, panel.Y + panel.H - mapBottom}, palette.Panel);
+        // The bands above and below carry the panel's rounded corners.
+        namespace Corner = StarboardCtr::TitleOverlayCorner;
+        canvas.FillRectCorners({panel.X, panel.Y, panel.W, mapY - panel.Y}, palette.Panel, 22.0F * s, Corner::Top);
+        canvas.FillRectCorners({panel.X, mapBottom, panel.W, panel.Y + panel.H - mapBottom}, palette.Panel,
+                               22.0F * s, Corner::Bottom);
         canvas.FillRect({panel.X, mapY, mapX - panel.X, mapLayout.MapRect.H}, palette.Panel);
         canvas.FillRect({mapRight, mapY, panel.X + panel.W - mapRight, mapLayout.MapRect.H}, palette.Panel);
     } else {
         canvas.FillRect({0.0F, 0.0F, width, height}, palette.Dim);
         canvas.FillRect(panel, palette.Panel, 22.0F * s);
     }
-    canvas.StrokeRect(panel, palette.PanelEdge, menu.Tab == AlbwMenuTab::Map ? 0.0F : 22.0F * s, 2.5F * s);
+    canvas.StrokeRect(panel, palette.PanelEdge, 22.0F * s, 2.5F * s);
     canvas.FillRect({panel.X + pad, panel.Y + tabsHeight - 2.0F * s, panel.W - pad * 2.0F, 1.5F * s},
                     palette.Divider);
 
