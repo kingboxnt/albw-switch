@@ -1645,9 +1645,15 @@ void TestNativeMenuLogic() {
     shared.Menu.Tab = AlbwMenuTab::Items;
     shared.Menu.Cursor = 9;
     detail::DrawMenu(canvas, shared, 2.0);
-    Require(canvas.Has("Items") && canvas.Has("Gear") && canvas.Has("Map") && canvas.Has("Lamp") &&
-                canvas.Images >= 2 && canvas.Regions.empty(),
-            "The Items tab draws the tabs, the icons and the highlighted item's name");
+    Require(canvas.Has("Items") && canvas.Has("Gear") && canvas.Has("Map") && canvas.Images >= 2 &&
+                canvas.Regions.empty(),
+            "The Items tab draws the tabs and the icons");
+    Require(canvas.Has("Equip your items.") && canvas.Has("Close") && !canvas.Has("Lamp") &&
+                !canvas.Has("Back") && !canvas.Has("Hold: Pause") && !canvas.Has("Rented from Ravio"),
+            "The Items tab carries the game's own words only: no item names, descriptions or tags");
+    for (const std::string& text : canvas.Strings) {
+        Require(text.size() <= 17U, "No sentence of ours is drawn on the Items tab");
+    }
     RecordingCanvas gearCanvas;
     shared.Menu.Tab = AlbwMenuTab::Gear;
     shared.Snapshot.Inventory[AlbwInv::kSword] = 3U;
@@ -1656,16 +1662,35 @@ void TestNativeMenuLogic() {
     shared.Snapshot.MaxHp = 24U;
     shared.Snapshot.Rupees = 345U;
     detail::DrawMenu(gearCanvas, shared, 2.0);
-    Require(gearCanvas.Has("Master Sword") && !gearCanvas.Has("Forgotten Sword") &&
-                gearCanvas.Has("Green Tunic") && gearCanvas.Has("Pouch") && gearCanvas.Has("Hearts  5 / 6") &&
-                gearCanvas.Has("345"),
-            "The Gear tab shows the best owned version of each piece, hearts and Rupees");
+    {
+        bool masterSword = false;
+        bool forgottenSword = false;
+        bool tunic = false;
+        for (const auto& slot : AlbwGearSlots(shared.Snapshot)) {
+            masterSword = masterSword || (slot.Owned && slot.Spec->Name == "Master Sword");
+            forgottenSword = forgottenSword || slot.Spec->Name == "Forgotten Sword";
+            tunic = tunic || (slot.Owned && slot.Spec->Name == "Green Tunic");
+        }
+        Require(masterSword && !forgottenSword && tunic, "The Gear tab holds the best owned version of each piece");
+    }
+    Require(gearCanvas.Has("345") && gearCanvas.Has("View your gear.") && gearCanvas.Has("Close") &&
+                gearCanvas.Images >= 2 && !gearCanvas.Has("Master Sword") && !gearCanvas.Has("Green Tunic"),
+            "The Gear tab draws icons, the Rupee count and the game's own words, no names or numbers of ours");
+    for (const std::string& text : gearCanvas.Strings) {
+        Require(text.size() <= 15U, "No sentence of ours is drawn on the Gear tab");
+    }
     RecordingCanvas mapCanvas;
     shared.Menu.Tab = AlbwMenuTab::Map;
     detail::DrawMenu(mapCanvas, shared, 2.0);
     Require(mapCanvas.Regions.size() == 1U && mapCanvas.Regions[0].Valid() && !mapCanvas.Regions[0].Round &&
                 mapCanvas.Regions[0].SourceBottom <= 216U,
             "The Map tab shows the game's own map picture without its touch tab bar");
+    Require(mapCanvas.Has("Close") && mapCanvas.Has("Minimap") && !mapCanvas.Has("Hyrule") &&
+                !mapCanvas.Has("Touch Screen"),
+            "The Map tab has the Close bar and the minimap switch, nothing written around the map");
+    for (const std::string& text : mapCanvas.Strings) {
+        Require(text.size() <= 11U, "No sentence of ours is drawn on the Map tab");
+    }
     RecordingCanvas miniCanvas;
     detail::DrawMinimap(miniCanvas, shared);
     Require(miniCanvas.Regions.size() == 1U && miniCanvas.Regions[0].Valid() && miniCanvas.Regions[0].Round &&
@@ -1781,9 +1806,6 @@ void TestNativeMenuLogic() {
         (void)AlbwMenuHandleInput(shared, in);
         Require(shared.Menu.GearCursor == kAlbwGearColumns - 1, "Left steps back through the Gear grid");
     }
-    char heartBuf[48];
-    detail::FormatHeartsText(heartBuf, sizeof(heartBuf), 6U, 12U);
-    Require(std::string_view(heartBuf) == "Hearts  1.5 / 3", "Half-hearts format cleanly");
 }
 
 void TestNativeMenuPauseHold() {
@@ -1825,6 +1847,19 @@ void TestNativeMenuPauseHold() {
     in.Seconds += kAlbwPauseHoldSeconds + 1.0;
     r = AlbwMenuHandleInput(shared, in);
     Require(shared.Menu.Open && r.ReleaseButtons == 0U, "A released + never turns into a hold");
+    // + again while the menu is open: the menu closes and the game gets that
+    // press, which opens its own pause screen (Continue / Quit).
+    in.Pressed = in.Held = B::Plus;
+    in.Seconds += 0.1;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !r.HoldsGuest && r.ReleaseButtons == B::Plus &&
+                (r.SwallowButtons & B::Plus) == 0U,
+            "+ again closes the menu and hands the press to the game's pause screen");
+    in.Pressed = 0U;
+    in.Seconds += 0.1;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && (r.SwallowButtons & B::Plus) == 0U,
+            "and the menu does not reopen while that + is held");
     // Opened with -: holding it does nothing more.
     AlbwMenuShared other{};
     other.Snapshot.PlayerValid = true;

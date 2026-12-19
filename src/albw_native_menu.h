@@ -120,7 +120,6 @@ struct AlbwMenuItemSpec {
     uint8_t Item = AlbwInv::kNone;
     std::string_view Name{};
     std::string_view UpgradedName{};
-    std::string_view Description{};
     std::string_view Icon{};
     std::string_view RentedIcon{};
     std::string_view UpgradedIcon{};
@@ -132,40 +131,40 @@ inline constexpr int kAlbwMenuCells = kAlbwMenuColumns * kAlbwMenuRows;
 
 // The item grid, row by row.
 inline constexpr std::array<AlbwMenuItemSpec, kAlbwMenuCells> kAlbwMenuItems{{
-    {AlbwInv::kBow, "Bow", "Nice Bow", "Fires arrows straight ahead. Uses the energy gauge.",
+    {AlbwInv::kBow, "Bow", "Nice Bow",
      "II_BowA32_00", "II_BowR32_00", "II_Yumi32_02"},
-    {AlbwInv::kBoomerang, "Boomerang", "Nice Boomerang", "Stuns enemies and fetches distant items.",
+    {AlbwInv::kBoomerang, "Boomerang", "Nice Boomerang",
      "II_BoomerangA32_00", "II_BoomerangR32_00", "II_Bumeran32_01"},
-    {AlbwInv::kHookshot, "Hookshot", "Nice Hookshot", "Pulls you across gaps to anything it can grip.",
+    {AlbwInv::kHookshot, "Hookshot", "Nice Hookshot",
      "II_HookshotA32_00", "II_HookshotR32_00", "II_HookShot32_01"},
-    {AlbwInv::kBombs, "Bombs", "Nice Bombs", "Blast open cracked walls and rocks.",
+    {AlbwInv::kBombs, "Bombs", "Nice Bombs",
      "II_BombS32_00", "II_BombR32_00", "II_Bakudan32_01"},
-    {AlbwInv::kHammer, "Hammer", "Nice Hammer", "Pounds pegs, flips enemies and smashes obstacles.",
+    {AlbwInv::kHammer, "Hammer", "Nice Hammer",
      "II_HammerA32_00", "II_HammerR32_00", "II_Hanma32_01"},
-    {AlbwInv::kFireRod, "Fire Rod", "Nice Fire Rod", "Sends out a tall column of flame.",
+    {AlbwInv::kFireRod, "Fire Rod", "Nice Fire Rod",
      "II_FireRod32_00", "II_FireRod32_r", "II_FireRod32_01"},
-    {AlbwInv::kIceRod, "Ice Rod", "Nice Ice Rod", "Drops a block of ice on whatever is ahead.",
+    {AlbwInv::kIceRod, "Ice Rod", "Nice Ice Rod",
      "II_IceRod32_00", "II_IceRod32_r", "II_IceRod32_01"},
-    {AlbwInv::kTornadoRod, "Tornado Rod", "Nice Tornado Rod", "Lifts you up on a whirlwind and blows out flames.",
+    {AlbwInv::kTornadoRod, "Tornado Rod", "Nice Tornado Rod",
      "II_TornadoA32_00", "II_TornadoR32_00", "II_TornadRod32_01"},
-    {AlbwInv::kSandRod, "Sand Rod", "Nice Sand Rod", "Raises pillars of sand to walk across.",
+    {AlbwInv::kSandRod, "Sand Rod", "Nice Sand Rod",
      "II_RodSandA32_00", "II_RodSandR32_00", "II_SandRod32_01"},
-    {AlbwInv::kLamp, "Lamp", "Super Lamp", "Lights torches and dark rooms.",
+    {AlbwInv::kLamp, "Lamp", "Super Lamp",
      "II_Kantera32_00", "II_Kantera32_00", "II_Kantera32_01"},
-    {AlbwInv::kNet, "Net", "Super Net", "Catches bees, fairies and other small things.",
+    {AlbwInv::kNet, "Net", "Super Net",
      "II_Mushiami32_00", "II_Mushiami32_00", "II_Mushiami32_01"},
-    {AlbwInv::kHintGlasses, "Hint Glasses", "Hint Glasses", "Lets you see Hint Ghosts.",
+    {AlbwInv::kHintGlasses, "Hint Glasses", "Hint Glasses",
      "II_Glass32_00", "II_Glass32_00", "II_Glass32_00"},
-    {AlbwInv::kScootFruit, "Scoot Fruit", "Scoot Fruit", "Whisks you back to a dungeon's entrance.",
+    {AlbwInv::kScootFruit, "Scoot Fruit", "Scoot Fruit",
      "II_FruitEscape32_00", "II_FruitEscape32_00", "II_FruitEscape32_00"},
-    {AlbwInv::kFoulFruit, "Foul Fruit", "Foul Fruit", "Stuns every enemy nearby.",
+    {AlbwInv::kFoulFruit, "Foul Fruit", "Foul Fruit",
      "II_FruitStop32_00", "II_FruitStop32_00", "II_FruitStop32_00"},
     {},
-    {18U, "Bottle", "Bottle", "Holds potions, fairies and other finds.", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
-    {19U, "Bottle", "Bottle", "Holds potions, fairies and other finds.", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
-    {20U, "Bottle", "Bottle", "Holds potions, fairies and other finds.", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
-    {21U, "Bottle", "Bottle", "Holds potions, fairies and other finds.", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
-    {22U, "Bottle", "Bottle", "Holds potions, fairies and other finds.", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
+    {18U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
+    {19U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
+    {20U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
+    {21U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
+    {22U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
 }};
 
 // One piece of gear: shown once the inventory value reaches `MinValue`; the
@@ -176,54 +175,31 @@ struct AlbwGearSpec {
     std::string_view Name{};
     std::string_view Icon{};
     bool FromItemArchive = false;
-    std::string_view Description{};
 };
 
 inline constexpr std::array<AlbwGearSpec, 22> kAlbwGear{{
-    {AlbwInv::kSword, 2U, "Forgotten Sword", "CIS_Sword_00", false,
-     "A trusty blade lent by the captain of Hyrule Castle."},
-    {AlbwInv::kSword, 3U, "Master Sword", "CIS_Sword_01", false,
-     "The sacred blade of evil's bane. Fires beams at full health."},
-    {AlbwInv::kSword, 4U, "Master Sword Lv2", "CIS_Sword_02", false,
-     "Tempered with Master Ore for greater strength."},
-    {AlbwInv::kSword, 5U, "Master Sword Lv3", "CIS_Sword_03", false,
-     "Forged to its ultimate golden form by the Lorule blacksmith."},
-    {AlbwInv::kShield, 1U, "Shield", "CIS_Shield_00", false,
-     "Hold R to block arrows, rocks and enemy attacks."},
-    {AlbwInv::kShield, 3U, "Hylian Shield", "CIS_Shield_01", false,
-     "A legendary shield that even turns aside magical blasts."},
-    {AlbwInv::kTunic, 1U, "Green Tunic", "CIS_Clothese_00", false,
-     "The traditional green tunic worn by Hyrule's hero."},
-    {AlbwInv::kTunic, 3U, "Blue Mail", "CIS_Clothese_01", false,
-     "Enchanted mail that halves all damage you take."},
-    {AlbwInv::kTunic, 4U, "Red Mail", "CIS_Clothese_02", false,
-     "Masterwork armour that reduces damage to a quarter."},
-    {AlbwInv::kBracelet, 1U, "Ravio's Bracelet", "CIS_Udewa_00", false,
-     "A mysterious bracelet that lets you merge into walls."},
-    {AlbwInv::kBracelet, 3U, "Ravio's Bracelet", "CIS_Udewa_01", false,
-     "Awakened bracelet letting you slip freely into walls."},
-    {AlbwInv::kGlove, 1U, "Power Glove", "CIS_Glove_00", false,
-     "Grants the strength to lift and toss small boulders."},
-    {AlbwInv::kGlove, 3U, "Titan's Mitt", "CIS_Glove_01", false,
-     "Lets you hoist even the heaviest giant boulders."},
-    {AlbwInv::kBoots, 1U, "Pegasus Boots", "CIS_Boots_00", false,
-     "Hold L to dash swiftly and ram into trees or foes."},
-    {AlbwInv::kFlippers, 1U, "Zora's Flippers", "CIS_Mizukaki_00", false,
-     "Lets you swim across deep water and dive beneath ripples."},
-    {AlbwInv::kPouch, 1U, "Pouch", "II_Cllect32_00", true,
-     "Unlocks the X button so you can equip a second item."},
-    {AlbwInv::kBeeBadge, 1U, "Bee Badge", "CIS_Bee_00", false,
-     "Makes wild bees friendly and sends them after enemies."},
-    {AlbwInv::kSmoothGem, 1U, "Smooth Gem", "CIS_SubeSube_00", false,
-     "A rare, gleaming gemstone prized by the Zora queen."},
-    {AlbwInv::kPendantCourage, 1U, "Pendant of Courage", "CIS_Pendant_02", false,
-     "One of three sacred pendants needed to draw the Master Sword."},
-    {AlbwInv::kPendantWisdom, 1U, "Pendant of Wisdom", "CIS_Pendant_01", false,
-     "One of three sacred pendants needed to draw the Master Sword."},
-    {AlbwInv::kPendantPower, 1U, "Pendant of Power", "CIS_Pendant_00", false,
-     "One of three sacred pendants needed to draw the Master Sword."},
-    {AlbwInv::kOreFirst, 1U, "Master Ore", "CIS_Kouseki_00", false,
-     "Rare ore brought to a blacksmith to temper the Master Sword."},
+    {AlbwInv::kSword, 2U, "Forgotten Sword", "CIS_Sword_00", false},
+    {AlbwInv::kSword, 3U, "Master Sword", "CIS_Sword_01", false},
+    {AlbwInv::kSword, 4U, "Master Sword Lv2", "CIS_Sword_02", false},
+    {AlbwInv::kSword, 5U, "Master Sword Lv3", "CIS_Sword_03", false},
+    {AlbwInv::kShield, 1U, "Shield", "CIS_Shield_00", false},
+    {AlbwInv::kShield, 3U, "Hylian Shield", "CIS_Shield_01", false},
+    {AlbwInv::kTunic, 1U, "Green Tunic", "CIS_Clothese_00", false},
+    {AlbwInv::kTunic, 3U, "Blue Mail", "CIS_Clothese_01", false},
+    {AlbwInv::kTunic, 4U, "Red Mail", "CIS_Clothese_02", false},
+    {AlbwInv::kBracelet, 1U, "Ravio's Bracelet", "CIS_Udewa_00", false},
+    {AlbwInv::kBracelet, 3U, "Ravio's Bracelet", "CIS_Udewa_01", false},
+    {AlbwInv::kGlove, 1U, "Power Glove", "CIS_Glove_00", false},
+    {AlbwInv::kGlove, 3U, "Titan's Mitt", "CIS_Glove_01", false},
+    {AlbwInv::kBoots, 1U, "Pegasus Boots", "CIS_Boots_00", false},
+    {AlbwInv::kFlippers, 1U, "Zora's Flippers", "CIS_Mizukaki_00", false},
+    {AlbwInv::kPouch, 1U, "Pouch", "II_Cllect32_00", true},
+    {AlbwInv::kBeeBadge, 1U, "Bee Badge", "CIS_Bee_00", false},
+    {AlbwInv::kSmoothGem, 1U, "Smooth Gem", "CIS_SubeSube_00", false},
+    {AlbwInv::kPendantCourage, 1U, "Pendant of Courage", "CIS_Pendant_02", false},
+    {AlbwInv::kPendantWisdom, 1U, "Pendant of Wisdom", "CIS_Pendant_01", false},
+    {AlbwInv::kPendantPower, 1U, "Pendant of Power", "CIS_Pendant_00", false},
+    {AlbwInv::kOreFirst, 1U, "Master Ore", "CIS_Kouseki_00", false},
 }};
 
 // The gear entries to show for a snapshot, in table order (one per item).
@@ -558,7 +534,18 @@ inline AlbwMenuShared& MenuShared() noexcept {
         result.ReleaseButtons = B::Plus;
         return result;
     }
-    if ((input.Pressed & (B::B | B::Plus | B::Minus)) != 0U) {
+    if ((input.Pressed & B::Plus) != 0U) {
+        // + again: the menu's last page is the game's own pause screen
+        // (Continue / Quit). The menu closes and the game gets this press.
+        menu.Open = false;
+        menu.PlusHeldSinceOpen = false;
+        menu.PlusPassThrough = true;
+        result.HoldsGuest = false;
+        result.SwallowButtons = kAllButtons & ~B::Plus;
+        result.ReleaseButtons = B::Plus;
+        return result;
+    }
+    if ((input.Pressed & (B::B | B::Minus)) != 0U) {
         menu.Open = false;
         // The guest stays held for this frame; the press is latched away.
         return result;
@@ -784,21 +771,29 @@ inline bool DrawIcon(StarboardCtr::TitleOverlayCanvas& canvas, std::string_view 
     return nullptr;
 }
 
-// Hyrule canopy emerald and antique gold palette (matching Settings menu).
+// The colours of the game's own item, gear and map screens: wood frame with
+// gold trim, parchment item grid in a stone border, dark red gear board, and
+// the ochre bar its "Close" sits on.
 struct MenuPalette {
-    uint32_t Dim = Rgba(4, 10, 7, 165);
-    uint32_t Panel = Rgba(18, 42, 29, 244);
-    uint32_t PanelInner = Rgba(12, 30, 20, 210);
-    uint32_t PanelEdge = Rgba(218, 182, 84, 190);
-    uint32_t Divider = Rgba(218, 182, 84, 76);
-    uint32_t Cell = Rgba(10, 25, 17, 165);
-    uint32_t CellEdge = Rgba(120, 164, 134, 60);
-    uint32_t CellOwned = Rgba(30, 66, 44, 236);
-    uint32_t Accent = Rgba(244, 206, 86);
-    uint32_t AccentText = Rgba(248, 224, 128);
-    uint32_t Text = Rgba(246, 244, 230);
-    uint32_t TextSoft = Rgba(186, 206, 180);
-    uint32_t Shadow = Rgba(2, 8, 5, 165);
+    uint32_t Dim = Rgba(0, 0, 0, 120);
+    uint32_t Panel = Rgba(74, 46, 22, 250);
+    uint32_t PanelEdge = Rgba(222, 178, 78, 240);
+    uint32_t PanelShade = Rgba(40, 24, 10, 210);
+    uint32_t Wood = Rgba(106, 70, 36, 255);
+    uint32_t Stone = Rgba(198, 188, 160, 255);
+    uint32_t StoneEdge = Rgba(128, 118, 92, 255);
+    uint32_t Parchment = Rgba(206, 184, 128, 255);
+    uint32_t ParchmentCell = Rgba(232, 215, 166, 255);
+    uint32_t GearRed = Rgba(128, 28, 26, 255);
+    uint32_t GearSlot = Rgba(86, 14, 16, 255);
+    uint32_t GearLine = Rgba(204, 96, 72, 170);
+    uint32_t MapEdge = Rgba(226, 150, 58, 255);
+    uint32_t Bar = Rgba(208, 162, 64, 255);
+    uint32_t BarEdge = Rgba(126, 86, 30, 255);
+    uint32_t BarText = Rgba(84, 54, 18, 255);
+    uint32_t Accent = Rgba(255, 246, 204);
+    uint32_t Text = Rgba(250, 240, 212);
+    uint32_t TextSoft = Rgba(214, 196, 160);
 };
 
 inline void DrawCentredText(StarboardCtr::TitleOverlayCanvas& canvas, StarboardCtr::TitleOverlayFont font,
@@ -807,35 +802,58 @@ inline void DrawCentredText(StarboardCtr::TitleOverlayCanvas& canvas, StarboardC
     canvas.Text(font, size, cx - measured.W * 0.5F, y, colour, text);
 }
 
-inline void FormatHeartsText(char* buf, size_t bufSize, uint8_t hp, uint8_t maxHp) noexcept {
-    const unsigned fullHp = hp / 4U;
-    const unsigned remHp = hp % 4U;
-    const unsigned fullMax = maxHp / 4U;
-    if (remHp == 0U) {
-        std::snprintf(buf, bufSize, "Hearts  %u / %u", fullHp, fullMax);
-    } else if (remHp == 2U) {
-        std::snprintf(buf, bufSize, "Hearts  %u.5 / %u", fullHp, fullMax);
-    } else {
-        std::snprintf(buf, bufSize, "Hearts  %u.%02u / %u", fullHp, remHp * 25U, fullMax);
-    }
+// The game's cursor: four corner brackets around `rect`.
+inline void DrawBrackets(StarboardCtr::TitleOverlayCanvas& canvas, const StarboardCtr::TitleOverlayRect& rect,
+                         uint32_t colour, float length, float thickness) {
+    const float x0 = rect.X;
+    const float y0 = rect.Y;
+    const float x1 = rect.X + rect.W;
+    const float y1 = rect.Y + rect.H;
+    canvas.FillRect({x0, y0, length, thickness}, colour);
+    canvas.FillRect({x0, y0, thickness, length}, colour);
+    canvas.FillRect({x1 - length, y0, length, thickness}, colour);
+    canvas.FillRect({x1 - thickness, y0, thickness, length}, colour);
+    canvas.FillRect({x0, y1 - thickness, length, thickness}, colour);
+    canvas.FillRect({x0, y1 - length, thickness, length}, colour);
+    canvas.FillRect({x1 - length, y1 - thickness, length, thickness}, colour);
+    canvas.FillRect({x1 - thickness, y1 - length, thickness, length}, colour);
+}
+
+inline void DrawCursor(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
+                       const StarboardCtr::TitleOverlayRect& cell, float s, double seconds) {
+    const float pulse = 0.5F + 0.5F * static_cast<float>(std::sin(seconds * 5.0));
+    const float grow = (3.0F + 3.0F * pulse) * s;
+    const StarboardCtr::TitleOverlayRect around{cell.X - grow, cell.Y - grow, cell.W + grow * 2.0F,
+                                                cell.H + grow * 2.0F};
+    const float length = std::min(cell.W, cell.H) * 0.30F;
+    DrawBrackets(canvas, {around.X + 1.5F * s, around.Y + 1.5F * s, around.W, around.H}, palette.PanelShade, length,
+                 5.0F * s);
+    DrawBrackets(canvas, around, palette.Accent, length, 5.0F * s);
+}
+
+// Rupee icon and count, as on the game's own screens.
+inline void DrawRupees(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette, uint16_t rupees,
+                       float x, float cy, float s) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "%u", static_cast<unsigned>(rupees));
+    const bool icon = DrawIcon(canvas, "CIS_Rupee_00", x + 16.0F * s, cy, 34.0F * s);
+    canvas.Text(StarboardCtr::TitleOverlayFont::Title, 26.0F * s, x + (icon ? 38.0F : 0.0F) * s, cy - 16.0F * s,
+                palette.Text, text);
 }
 
 // A Y / X slot box with the item on that button.
 inline void DrawSlotBox(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette, uint32_t button,
                         uint8_t item, const AlbwGuestSnapshot& snapshot, float x, float y, float size,
                         bool available) {
-    const bool filled = available && item != AlbwInv::kNone;
-    canvas.FillRect({x, y, size, size}, filled ? palette.CellOwned : palette.Cell, size * 0.18F);
-    canvas.StrokeRect({x, y, size, size},
-                      filled ? Fade(palette.PanelEdge, 0.9F) : Fade(palette.CellEdge, available ? 1.0F : 0.45F),
-                      size * 0.18F, std::max(1.5F, size * 0.022F));
-    const AlbwMenuItemSpec* spec = item != AlbwInv::kNone ? FindItemSpec(item) : nullptr;
+    canvas.FillRect({x, y, size, size}, Fade(palette.ParchmentCell, available ? 1.0F : 0.40F), size * 0.16F);
+    canvas.StrokeRect({x, y, size, size}, palette.StoneEdge, size * 0.16F, std::max(2.0F, size * 0.035F));
+    const AlbwMenuItemSpec* spec = available && item != AlbwInv::kNone ? FindItemSpec(item) : nullptr;
     if (spec != nullptr) {
         const uint8_t value = item < snapshot.Inventory.size() ? snapshot.Inventory[item] : 2U;
-        (void)DrawIcon(canvas, ItemIcon(*spec, value == 0U ? 2U : value), x + size * 0.52F, y + size * 0.54F,
-                       size * 0.68F);
+        (void)DrawIcon(canvas, ItemIcon(*spec, value == 0U ? 2U : value), x + size * 0.5F, y + size * 0.52F,
+                       size * 0.72F);
     }
-    canvas.ButtonGlyph(button, x + size * 0.19F, y + size * 0.19F, size * 0.32F, available ? 1.0F : 0.35F);
+    canvas.ButtonGlyph(button, x + size * 0.10F, y + size * 0.10F, size * 0.34F, available ? 1.0F : 0.40F);
 }
 
 inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
@@ -845,187 +863,127 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
     namespace B = StarboardCtr::TitleOverlayButton;
     const AlbwMenuState& menu = shared.Menu;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
-    const float gap = 12.0F * s;
-    const float cell = std::floor((body.H - gap * static_cast<float>(kAlbwMenuRows - 1)) /
-                                  static_cast<float>(kAlbwMenuRows));
-    const float gridWidth = cell * static_cast<float>(kAlbwMenuColumns) +
-                            gap * static_cast<float>(kAlbwMenuColumns - 1);
+
+    // Left: the parchment item grid in its stone border.
+    const float columnWidth = 176.0F * s;
+    const StarboardCtr::TitleOverlayRect grid{body.X, body.Y, body.W - columnWidth - 16.0F * s, body.H};
+    canvas.FillRect(grid, palette.Stone, 16.0F * s);
+    canvas.StrokeRect(grid, palette.StoneEdge, 16.0F * s, 2.0F * s);
+    const float inset = 12.0F * s;
+    const StarboardCtr::TitleOverlayRect inner{grid.X + inset, grid.Y + inset, grid.W - inset * 2.0F,
+                                               grid.H - inset * 2.0F};
+    canvas.FillRect(inner, palette.Parchment, 8.0F * s);
+    const float line = 3.0F * s;
+    const float cellW = (inner.W - line * static_cast<float>(kAlbwMenuColumns + 1)) /
+                        static_cast<float>(kAlbwMenuColumns);
+    const float cellH = (inner.H - line * static_cast<float>(kAlbwMenuRows + 1)) / static_cast<float>(kAlbwMenuRows);
+    const float iconSize = std::min(cellW, cellH) * 0.80F;
+    StarboardCtr::TitleOverlayRect cursorCell{};
     for (int index = 0; index < kAlbwMenuCells; ++index) {
         const AlbwMenuItemSpec& spec = kAlbwMenuItems[static_cast<size_t>(index)];
-        const float x = body.X + static_cast<float>(index % kAlbwMenuColumns) * (cell + gap);
-        const float y = body.Y + static_cast<float>(index / kAlbwMenuColumns) * (cell + gap);
+        const float x = inner.X + line + static_cast<float>(index % kAlbwMenuColumns) * (cellW + line);
+        const float y = inner.Y + line + static_cast<float>(index / kAlbwMenuColumns) * (cellH + line);
         const uint8_t value = spec.Item < snapshot.Inventory.size() ? snapshot.Inventory[spec.Item] : 0U;
         const bool owned = spec.Item != AlbwInv::kNone && value != 0U;
-        canvas.FillRect({x, y, cell, cell}, owned ? palette.CellOwned : palette.Cell, cell * 0.16F);
-        canvas.StrokeRect({x, y, cell, cell}, owned ? Fade(palette.PanelEdge, 0.45F) : palette.CellEdge,
-                          cell * 0.16F, 1.5F * s);
+        canvas.FillRect({x, y, cellW, cellH}, palette.ParchmentCell, 5.0F * s);
         if (owned) {
-            if (!DrawIcon(canvas, ItemIcon(spec, value), x + cell * 0.5F, y + cell * 0.5F, cell * 0.70F)) {
-                DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cell * 0.5F, y + cell * 0.40F,
-                                palette.Text, spec.Name);
+            if (!DrawIcon(canvas, ItemIcon(spec, value), x + cellW * 0.5F, y + cellH * 0.5F, iconSize)) {
+                // Only where the game's own picture could not be read.
+                DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cellW * 0.5F, y + cellH * 0.40F,
+                                palette.BarText, value >= 3U ? spec.UpgradedName : spec.Name);
             }
             if (menu.ShownY == spec.Item) {
-                canvas.ButtonGlyph(B::Y, x + cell - 17.0F * s, y + 17.0F * s, 26.0F * s);
+                canvas.ButtonGlyph(B::Y, x + cellW - 17.0F * s, y + 17.0F * s, 26.0F * s);
             } else if (menu.ShownX == spec.Item) {
-                canvas.ButtonGlyph(B::X, x + cell - 17.0F * s, y + 17.0F * s, 26.0F * s);
+                canvas.ButtonGlyph(B::X, x + cellW - 17.0F * s, y + 17.0F * s, 26.0F * s);
             }
         }
         if (index == menu.Cursor) {
-            const float pulse = 0.5F + 0.5F * static_cast<float>(std::sin(seconds * 5.0));
-            const float grow = (2.0F + 2.0F * pulse) * s;
-            canvas.StrokeRect({x - grow, y - grow, cell + grow * 2.0F, cell + grow * 2.0F},
-                              Fade(palette.Accent, 0.80F + 0.20F * pulse), cell * 0.18F, 3.5F * s);
+            cursorCell = {x, y, cellW, cellH};
         }
     }
+    if (cursorCell.W > 0.0F) {
+        DrawCursor(canvas, palette, cursorCell, s, seconds);
+    }
 
-    // Right column: recessed Zelda card holding Y / X slots, item details, and hints.
-    const float cardX = body.X + gridWidth + 28.0F * s;
-    const float cardW = body.X + body.W - cardX;
-    canvas.FillRect({cardX, body.Y, cardW, body.H}, palette.PanelInner, 16.0F * s);
-    canvas.StrokeRect({cardX, body.Y, cardW, body.H}, Fade(palette.PanelEdge, 0.45F), 16.0F * s, 1.5F * s);
-
-    const float innerPad = 24.0F * s;
-    const float columnX = cardX + innerPad;
-    const float columnWidth = cardW - innerPad * 2.0F;
-    const float slot = 92.0F * s;
-    const float slotY = body.Y + 22.0F * s;
-    DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, columnX, slotY, slot, true);
-    DrawSlotBox(canvas, palette, B::X, menu.ShownX, snapshot, columnX + slot + 18.0F * s, slotY, slot,
+    // Right: the wood column with the Rupee count and the Y / X slots.
+    const StarboardCtr::TitleOverlayRect column{body.X + body.W - columnWidth, body.Y, columnWidth, body.H};
+    canvas.FillRect(column, palette.Wood, 14.0F * s);
+    canvas.StrokeRect(column, palette.PanelShade, 14.0F * s, 2.0F * s);
+    DrawRupees(canvas, palette, snapshot.Rupees, column.X + 22.0F * s, column.Y + 36.0F * s, s);
+    const float slot = 108.0F * s;
+    const float slotX = column.X + (column.W - slot) * 0.5F;
+    const float slotY = column.Y + 82.0F * s;
+    DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, slotX, slotY, slot, true);
+    DrawSlotBox(canvas, palette, B::X, menu.ShownX, snapshot, slotX, slotY + slot + 24.0F * s, slot,
                 snapshot.XUnlocked());
-    const float dividerY = slotY + slot + 20.0F * s;
-    canvas.FillRect({columnX, dividerY, columnWidth, 1.5F * s}, palette.Divider);
-
-    const AlbwMenuItemSpec& spec = kAlbwMenuItems[static_cast<size_t>(menu.Cursor)];
-    const uint8_t value = spec.Item < snapshot.Inventory.size() ? snapshot.Inventory[spec.Item] : 0U;
-    float textY = dividerY + 18.0F * s;
-    if (spec.Item != AlbwInv::kNone && value != 0U) {
-        const std::string_view name = value >= 3U ? spec.UpgradedName : spec.Name;
-        canvas.Text(TitleOverlayFont::Title, 32.0F * s, columnX, textY, palette.AccentText, name);
-        textY += 42.0F * s;
-        if (value == 1U || value >= 3U) {
-            const std::string_view tag = value == 1U ? "Rented from Ravio" : "Upgraded";
-            canvas.Text(TitleOverlayFont::Text, 18.0F * s, columnX, textY, palette.Accent, tag);
-            textY += 28.0F * s;
-        }
-        canvas.Text(TitleOverlayFont::Text, 20.0F * s, columnX, textY, palette.Text, spec.Description,
-                    columnWidth);
-    } else {
-        canvas.Text(TitleOverlayFont::Text, 20.0F * s, columnX, textY + 6.0F * s, Fade(palette.TextSoft, 0.72F),
-                    "Nothing here yet.", columnWidth);
-    }
-
-    // Button hints at the bottom of the detail card.
-    const float hintY = body.Y + body.H - 30.0F * s;
-    float hintX = columnX + 14.0F * s;
-    const auto hint = [&](uint32_t button, std::string_view label, bool enabled) {
-        canvas.ButtonGlyph(button, hintX, hintY, 28.0F * s, enabled ? 1.0F : 0.35F);
-        hintX += 22.0F * s;
-        canvas.Text(TitleOverlayFont::Text, 18.0F * s, hintX, hintY - 11.0F * s,
-                    Fade(palette.Text, enabled ? 1.0F : 0.4F), label);
-        hintX += canvas.MeasureText(TitleOverlayFont::Text, 18.0F * s, label).W + 26.0F * s;
-    };
-    hint(B::Y, "Set", true);
-    hint(B::X, "Set", snapshot.XUnlocked());
-    hint(B::B, "Back", true);
 }
 
 inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
                         const AlbwMenuShared& shared, const StarboardCtr::TitleOverlayRect& body, float s,
                         double seconds) {
     using StarboardCtr::TitleOverlayFont;
-    namespace B = StarboardCtr::TitleOverlayButton;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const auto gear = AlbwGearSlots(snapshot);
     const int selected = gear.empty() ? -1 : std::clamp(shared.Menu.GearCursor, 0, static_cast<int>(gear.size()) - 1);
     constexpr int kColumns = kAlbwGearColumns;
+    // The dark red gear board.
+    canvas.FillRect(body, palette.GearRed, 14.0F * s);
+    canvas.StrokeRect(body, Fade(palette.PanelEdge, 0.85F), 14.0F * s, 2.0F * s);
+    const float pad = 18.0F * s;
     const float gap = 12.0F * s;
-    const float cellWidth = std::floor((body.W - gap * static_cast<float>(kColumns - 1)) /
-                                       static_cast<float>(kColumns));
-    const float cellHeight = 112.0F * s;
+    const float footer = 50.0F * s;
+    const int rows = std::max(1, (static_cast<int>(gear.size()) + kColumns - 1) / kColumns);
+    const float cellWidth = (body.W - pad * 2.0F - gap * static_cast<float>(kColumns - 1)) /
+                            static_cast<float>(kColumns);
+    const float cellHeight = (body.H - pad * 2.0F - footer - gap * static_cast<float>(rows - 1)) /
+                             static_cast<float>(rows);
+    const float iconSize = std::min(cellWidth, cellHeight) * 0.84F;
+    StarboardCtr::TitleOverlayRect cursorCell{};
     for (size_t i = 0U; i < gear.size(); ++i) {
-        const float x = body.X + static_cast<float>(i % kColumns) * (cellWidth + gap);
-        const float y = body.Y + static_cast<float>(i / kColumns) * (cellHeight + gap);
-        if (gear[i].Owned) {
-            canvas.FillRect({x, y, cellWidth, cellHeight}, palette.CellOwned, 14.0F * s);
-            canvas.StrokeRect({x, y, cellWidth, cellHeight}, Fade(palette.PanelEdge, 0.45F), 14.0F * s, 1.5F * s);
-            if (!DrawIcon(canvas, gear[i].Spec->Icon, x + cellWidth * 0.5F, y + 42.0F * s, 68.0F * s)) {
-                canvas.FillCircle(x + cellWidth * 0.5F, y + 42.0F * s, 10.0F * s, palette.Accent);
-            }
-            DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cellWidth * 0.5F, y + 84.0F * s,
-                            palette.Text, gear[i].Spec->Name);
-        } else {
-            canvas.FillRect({x, y, cellWidth, cellHeight}, palette.Cell, 14.0F * s);
-            canvas.StrokeRect({x, y, cellWidth, cellHeight}, palette.CellEdge, 14.0F * s, 1.0F * s);
+        const float x = body.X + pad + static_cast<float>(i % kColumns) * (cellWidth + gap);
+        const float y = body.Y + pad + static_cast<float>(i / kColumns) * (cellHeight + gap);
+        canvas.FillRect({x, y, cellWidth, cellHeight}, palette.GearSlot, 12.0F * s);
+        canvas.StrokeRect({x, y, cellWidth, cellHeight}, palette.GearLine, 12.0F * s, 1.5F * s);
+        if (gear[i].Owned &&
+            !DrawIcon(canvas, gear[i].Spec->Icon, x + cellWidth * 0.5F, y + cellHeight * 0.5F, iconSize)) {
+            // Only where the game's own picture could not be read.
+            DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cellWidth * 0.5F,
+                            y + cellHeight * 0.5F - 10.0F * s, palette.Text, gear[i].Spec->Name);
         }
         if (static_cast<int>(i) == selected) {
-            const float pulse = 0.5F + 0.5F * static_cast<float>(std::sin(seconds * 5.0));
-            const float grow = (2.0F + 2.0F * pulse) * s;
-            canvas.StrokeRect({x - grow, y - grow, cellWidth + grow * 2.0F, cellHeight + grow * 2.0F},
-                              Fade(palette.Accent, 0.80F + 0.20F * pulse), 16.0F * s, 3.0F * s);
+            cursorCell = {x, y, cellWidth, cellHeight};
         }
     }
-
-    // Footer bar: selected gear description + Hearts, Rupees, and Back hint.
-    const float footerH = 92.0F * s;
-    const float footerY = body.Y + body.H - footerH;
-    canvas.FillRect({body.X, footerY, body.W, footerH}, palette.PanelInner, 14.0F * s);
-    canvas.StrokeRect({body.X, footerY, body.W, footerH}, Fade(palette.PanelEdge, 0.45F), 14.0F * s, 1.5F * s);
-    if (selected >= 0 && !gear[static_cast<size_t>(selected)].Owned) {
-        canvas.Text(TitleOverlayFont::Text, 18.0F * s, body.X + 20.0F * s, footerY + 15.0F * s,
-                    Fade(palette.TextSoft, 0.72F), "Not found yet.");
-    } else if (selected >= 0 && !gear[static_cast<size_t>(selected)].Spec->Description.empty()) {
-        const AlbwGearSpec* spec = gear[static_cast<size_t>(selected)].Spec;
-        canvas.Text(TitleOverlayFont::Title, 21.0F * s, body.X + 20.0F * s, footerY + 12.0F * s,
-                    palette.AccentText, spec->Name);
-        const float nameW = canvas.MeasureText(TitleOverlayFont::Title, 21.0F * s, spec->Name).W;
-        canvas.Text(TitleOverlayFont::Text, 18.0F * s, body.X + 34.0F * s + nameW, footerY + 15.0F * s,
-                    palette.TextSoft, spec->Description, body.W - nameW - 54.0F * s);
+    if (cursorCell.W > 0.0F) {
+        DrawCursor(canvas, palette, cursorCell, s, seconds);
     }
-    const float statY = footerY + 52.0F * s;
-    char text[48];
-    FormatHeartsText(text, sizeof(text), snapshot.Hp, snapshot.MaxHp);
-    canvas.Text(TitleOverlayFont::Text, 20.0F * s, body.X + 20.0F * s, statY, palette.Text, text);
-    std::snprintf(text, sizeof(text), "%u", static_cast<unsigned>(snapshot.Rupees));
-    const float rupeeX = body.X + 270.0F * s;
-    const bool icon = DrawIcon(canvas, "CIS_Rupee_00", rupeeX, statY + 12.0F * s, 32.0F * s);
-    canvas.Text(TitleOverlayFont::Text, 20.0F * s, rupeeX + (icon ? 22.0F : 0.0F) * s, statY, palette.Text, text);
-
-    const float backX = body.X + body.W - 94.0F * s;
-    canvas.ButtonGlyph(B::B, backX, statY + 12.0F * s, 28.0F * s);
-    canvas.Text(TitleOverlayFont::Text, 18.0F * s, backX + 22.0F * s, statY + 1.0F * s, palette.Text, "Back");
+    DrawRupees(canvas, palette, snapshot.Rupees, body.X + pad + 6.0F * s, body.Y + body.H - pad - footer * 0.5F + 6.0F * s,
+               s);
 }
 
 struct AlbwMapTabLayout {
     AlbwMapCrop Crop{};
     StarboardCtr::TitleOverlayRect MapRect{};
-    StarboardCtr::TitleOverlayRect SideRect{};
-    bool HasSideCard = false;
 };
 
 [[nodiscard]] inline AlbwMapTabLayout ComputeMapTabLayout(int8_t world,
                                                           const StarboardCtr::TitleOverlayRect& body,
                                                           float s) noexcept {
+    (void)s;
     AlbwMapTabLayout layout;
     layout.Crop = AlbwMapTabCropFor(world);
     const float sourceWidth = static_cast<float>(layout.Crop.Right - layout.Crop.Left);
     const float sourceHeight = static_cast<float>(layout.Crop.Bottom - layout.Crop.Top);
-    const float sideWidth = 280.0F * s;
-    const float gap = 28.0F * s;
-    const float maxMapW = body.W - sideWidth - gap;
     const float mapH = body.H;
-    const float mapW = std::min(maxMapW, std::round(mapH * sourceWidth / sourceHeight));
-    const float totalW = mapW + gap + sideWidth;
-    const float originX = std::round(body.X + (body.W - totalW) * 0.5F);
+    const float mapW = std::min(body.W, std::round(mapH * sourceWidth / sourceHeight));
+    const float originX = std::round(body.X + (body.W - mapW) * 0.5F);
     layout.MapRect = {originX, std::round(body.Y), mapW, std::round(mapH)};
-    layout.SideRect = {originX + mapW + gap, std::round(body.Y), sideWidth, std::round(mapH)};
-    layout.HasSideCard = sideWidth >= 140.0F * s;
     return layout;
 }
 
 inline void DrawMapTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
-                       const AlbwMenuShared& shared, const AlbwMapTabLayout& layout, float s) {
-    using StarboardCtr::TitleOverlayFont;
-    namespace B = StarboardCtr::TitleOverlayButton;
+                       const AlbwMapTabLayout& layout, float s) {
     StarboardCtr::TitleOverlayScreenRegion region;
     region.Target = layout.MapRect;
     region.SourceLeft = layout.Crop.Left;
@@ -1033,43 +991,13 @@ inline void DrawMapTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalet
     region.SourceRight = layout.Crop.Right;
     region.SourceBottom = layout.Crop.Bottom;
     canvas.ScreenRegion(region);
-    canvas.StrokeRect({layout.MapRect.X - 2.0F * s, layout.MapRect.Y - 2.0F * s, layout.MapRect.W + 4.0F * s,
-                       layout.MapRect.H + 4.0F * s},
-                      palette.PanelEdge, 0.0F, 3.0F * s);
-
-    if (layout.HasSideCard) {
-        const auto& side = layout.SideRect;
-        canvas.FillRect(side, palette.PanelInner, 16.0F * s);
-        canvas.StrokeRect(side, Fade(palette.PanelEdge, 0.45F), 16.0F * s, 1.5F * s);
-        const float px = side.X + 22.0F * s;
-        const float pw = side.W - 44.0F * s;
-        const int8_t world = shared.Snapshot.World;
-        const std::string_view title = world == 1 ? "Lorule"
-                                       : (world == 0 || world < 0 ? "Hyrule"
-                                                                  : (AlbwIsDungeon(world) ? "Dungeon" : "Area Map"));
-        canvas.Text(TitleOverlayFont::Title, 30.0F * s, px, side.Y + 22.0F * s, palette.AccentText, title);
-        canvas.FillRect({px, side.Y + 66.0F * s, pw, 1.5F * s}, palette.Divider);
-
-        const std::string_view miniState = shared.Menu.MinimapEnabled ? "Corner Minimap: On" : "Corner Minimap: Off";
-        canvas.Text(TitleOverlayFont::Text, 19.0F * s, px, side.Y + 86.0F * s, palette.Text, miniState);
-        canvas.Text(TitleOverlayFont::Text, 17.0F * s, px, side.Y + 120.0F * s, palette.TextSoft,
-                    "Toggle the round corner minimap during exploration.", pw);
-
-        canvas.Text(TitleOverlayFont::Text, 17.0F * s, px, side.Y + 196.0F * s, palette.TextSoft,
-                    "Touch Screen shows the game's own map screen for pins, zoom and the bell.", pw);
-
-        const float hintY2 = side.Y + side.H - 30.0F * s;
-        const float hintY1 = hintY2 - 42.0F * s;
-        const float hintY0 = hintY1 - 42.0F * s;
-        canvas.ButtonGlyph(B::A, px + 14.0F * s, hintY0, 28.0F * s);
-        canvas.Text(TitleOverlayFont::Text, 18.0F * s, px + 36.0F * s, hintY0 - 11.0F * s, palette.Text,
-                    "Touch Screen");
-        canvas.ButtonGlyph(B::X, px + 14.0F * s, hintY1, 28.0F * s);
-        canvas.Text(TitleOverlayFont::Text, 18.0F * s, px + 36.0F * s, hintY1 - 11.0F * s, palette.Text,
-                    shared.Menu.MinimapEnabled ? "Hide Minimap" : "Show Minimap");
-        canvas.ButtonGlyph(B::B, px + 14.0F * s, hintY2, 28.0F * s);
-        canvas.Text(TitleOverlayFont::Text, 18.0F * s, px + 36.0F * s, hintY2 - 11.0F * s, palette.Text, "Back");
-    }
+    // The map's own orange paper edge.
+    canvas.StrokeRect({layout.MapRect.X - 3.0F * s, layout.MapRect.Y - 3.0F * s, layout.MapRect.W + 6.0F * s,
+                       layout.MapRect.H + 6.0F * s},
+                      palette.MapEdge, 0.0F, 6.0F * s);
+    canvas.StrokeRect({layout.MapRect.X - 6.0F * s, layout.MapRect.Y - 6.0F * s, layout.MapRect.W + 12.0F * s,
+                       layout.MapRect.H + 12.0F * s},
+                      palette.PanelShade, 0.0F, 1.5F * s);
 }
 
 inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared, double seconds) {
@@ -1082,15 +1010,17 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
     const float s = height / 720.0F;
     EnsureIconAtlas();
 
-    const float panelWidth = std::min(width - 80.0F * s, 1080.0F * s);
-    const float panelHeight = 600.0F * s;
+    const float panelWidth = std::min(width - 80.0F * s, 960.0F * s);
+    const float panelHeight = 566.0F * s;
     const StarboardCtr::TitleOverlayRect panel{std::round((width - panelWidth) * 0.5F),
-                                               std::round((height - panelHeight) * 0.5F), panelWidth,
+                                               std::round((height - panelHeight) * 0.5F - 26.0F * s), panelWidth,
                                                panelHeight};
-    const float tabsHeight = 76.0F * s;
-    const float pad = 34.0F * s;
-    const StarboardCtr::TitleOverlayRect body{panel.X + pad, panel.Y + tabsHeight + 10.0F * s,
-                                              panel.W - pad * 2.0F, panel.H - tabsHeight - 10.0F * s - pad};
+    const float tabsHeight = 62.0F * s;
+    const float barHeight = 46.0F * s;
+    const float pad = 22.0F * s;
+    const StarboardCtr::TitleOverlayRect body{panel.X + pad, panel.Y + tabsHeight, panel.W - pad * 2.0F,
+                                              panel.H - tabsHeight - barHeight - pad - 10.0F * s};
+    const StarboardCtr::TitleOverlayRect bar{body.X, body.Y + body.H + 10.0F * s, body.W, barHeight};
 
     const AlbwMapTabLayout mapLayout = ComputeMapTabLayout(shared.Snapshot.World, body, s);
     // The Map tab shows the game's own picture, which is presented under
@@ -1106,46 +1036,49 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         canvas.FillRect({mapRight, mapY, width - mapRight, mapLayout.MapRect.H}, palette.Dim);
         // The bands above and below carry the panel's rounded corners.
         namespace Corner = StarboardCtr::TitleOverlayCorner;
-        canvas.FillRectCorners({panel.X, panel.Y, panel.W, mapY - panel.Y}, palette.Panel, 22.0F * s, Corner::Top);
+        canvas.FillRectCorners({panel.X, panel.Y, panel.W, mapY - panel.Y}, palette.Panel, 20.0F * s, Corner::Top);
         canvas.FillRectCorners({panel.X, mapBottom, panel.W, panel.Y + panel.H - mapBottom}, palette.Panel,
-                               22.0F * s, Corner::Bottom);
+                               20.0F * s, Corner::Bottom);
         canvas.FillRect({panel.X, mapY, mapX - panel.X, mapLayout.MapRect.H}, palette.Panel);
         canvas.FillRect({mapRight, mapY, panel.X + panel.W - mapRight, mapLayout.MapRect.H}, palette.Panel);
     } else {
         canvas.FillRect({0.0F, 0.0F, width, height}, palette.Dim);
-        canvas.FillRect(panel, palette.Panel, 22.0F * s);
+        canvas.FillRect(panel, palette.Panel, 20.0F * s);
     }
-    canvas.StrokeRect(panel, palette.PanelEdge, 22.0F * s, 2.5F * s);
-    canvas.FillRect({panel.X + pad, panel.Y + tabsHeight - 2.0F * s, panel.W - pad * 2.0F, 1.5F * s},
-                    palette.Divider);
+    canvas.StrokeRect(panel, palette.PanelEdge, 20.0F * s, 3.0F * s);
+    canvas.StrokeRect({panel.X + 6.0F * s, panel.Y + 6.0F * s, panel.W - 12.0F * s, panel.H - 12.0F * s},
+                      palette.PanelShade, 15.0F * s, 1.5F * s);
 
-    // Tabs.
+    // Tabs: the game's page names on pills, the open one in gold.
     constexpr std::array<std::string_view, 3> kTabs{"Items", "Gear", "Map"};
-    const float tabWidth = 190.0F * s;
-    const float tabsX = panel.X + (panel.W - tabWidth * 3.0F) * 0.5F;
-    const float tabY = panel.Y + 16.0F * s;
+    const float pillWidth = 150.0F * s;
+    const float pillHeight = 36.0F * s;
+    const float pillGap = 12.0F * s;
+    const float tabsWidth = pillWidth * 3.0F + pillGap * 2.0F;
+    const float tabsX = panel.X + (panel.W - tabsWidth) * 0.5F;
+    const float tabY = panel.Y + 14.0F * s;
     for (size_t i = 0U; i < kTabs.size(); ++i) {
         const bool active = static_cast<size_t>(menu.Tab) == i;
-        const float x = tabsX + tabWidth * static_cast<float>(i);
-        if (active) {
-            canvas.FillRect({x + 12.0F * s, tabY, tabWidth - 24.0F * s, 44.0F * s}, Fade(palette.Accent, 0.20F),
-                            22.0F * s);
-            canvas.FillRect({x + 42.0F * s, tabY + 48.0F * s, tabWidth - 84.0F * s, 3.5F * s}, palette.Accent,
-                            2.0F * s);
+        const float x = tabsX + (pillWidth + pillGap) * static_cast<float>(i);
+        canvas.FillRect({x, tabY, pillWidth, pillHeight}, active ? palette.PanelEdge : palette.Wood,
+                        pillHeight * 0.5F);
+        if (!active) {
+            canvas.StrokeRect({x, tabY, pillWidth, pillHeight}, palette.PanelShade, pillHeight * 0.5F, 1.5F * s);
         }
-        DrawCentredText(canvas, TitleOverlayFont::Title, 27.0F * s, x + tabWidth * 0.5F, tabY + 6.0F * s,
-                        active ? palette.AccentText : Fade(palette.TextSoft, 0.82F), kTabs[i]);
+        DrawCentredText(canvas, TitleOverlayFont::Title, 22.0F * s, x + pillWidth * 0.5F, tabY + 5.0F * s,
+                        active ? palette.BarText : palette.TextSoft, kTabs[i]);
     }
-    canvas.ButtonGlyph(B::L, tabsX - 34.0F * s, tabY + 22.0F * s, 32.0F * s);
-    canvas.ButtonGlyph(B::R, tabsX + tabWidth * 3.0F + 34.0F * s, tabY + 22.0F * s, 32.0F * s);
+    canvas.ButtonGlyph(B::L, tabsX - 30.0F * s, tabY + pillHeight * 0.5F, 30.0F * s);
+    canvas.ButtonGlyph(B::R, tabsX + tabsWidth + 30.0F * s, tabY + pillHeight * 0.5F, 30.0F * s);
     {
-        constexpr std::string_view kPauseHint = "Hold: Pause";
-        const float hintSize = 16.0F * s;
-        const float textW = canvas.MeasureText(TitleOverlayFont::Text, hintSize, kPauseHint).W;
-        const float textX = panel.X + panel.W - pad - textW;
-        canvas.Text(TitleOverlayFont::Text, hintSize, textX, tabY + 12.0F * s, Fade(palette.TextSoft, 0.82F),
-                    kPauseHint);
-        canvas.ButtonGlyph(B::Plus, textX - 20.0F * s, tabY + 22.0F * s, 24.0F * s, 0.82F);
+        // The game's own pause screen (Continue / Quit) is one more press of +.
+        constexpr std::string_view kPause = "Pause";
+        const float pauseW = 124.0F * s;
+        const float pauseX = panel.X + panel.W - pad - pauseW;
+        canvas.FillRect({pauseX, tabY, pauseW, pillHeight}, palette.Wood, pillHeight * 0.5F);
+        canvas.StrokeRect({pauseX, tabY, pauseW, pillHeight}, palette.PanelShade, pillHeight * 0.5F, 1.5F * s);
+        canvas.ButtonGlyph(B::Plus, pauseX + 22.0F * s, tabY + pillHeight * 0.5F, 26.0F * s);
+        canvas.Text(TitleOverlayFont::Title, 22.0F * s, pauseX + 42.0F * s, tabY + 5.0F * s, palette.TextSoft, kPause);
     }
 
     switch (menu.Tab) {
@@ -1156,8 +1089,57 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         DrawGearTab(canvas, palette, shared, body, s, seconds);
         break;
     case AlbwMenuTab::Map:
-        DrawMapTab(canvas, palette, shared, mapLayout, s);
+        DrawMapTab(canvas, palette, mapLayout, s);
         break;
+    }
+
+    // The game's "Close" bar.
+    canvas.FillRect(bar, palette.Bar, 10.0F * s);
+    canvas.StrokeRect(bar, palette.BarEdge, 10.0F * s, 2.0F * s);
+    const float barCy = bar.Y + bar.H * 0.5F;
+    {
+        constexpr std::string_view kClose = "Close";
+        const float glyph = 28.0F * s;
+        const float textW = canvas.MeasureText(TitleOverlayFont::Title, 24.0F * s, kClose).W;
+        const float start = bar.X + (bar.W - (glyph + 8.0F * s + textW)) * 0.5F;
+        canvas.ButtonGlyph(B::B, start + glyph * 0.5F, barCy, glyph);
+        canvas.Text(TitleOverlayFont::Title, 24.0F * s, start + glyph + 8.0F * s, barCy - 15.0F * s, palette.BarText,
+                    kClose);
+    }
+    if (menu.Tab == AlbwMenuTab::Map) {
+        // The round minimap's switch (the same one as in the settings).
+        constexpr std::string_view kMinimap = "Minimap";
+        const float x = bar.X + 26.0F * s;
+        canvas.ButtonGlyph(B::X, x, barCy, 26.0F * s);
+        canvas.Text(TitleOverlayFont::Text, 20.0F * s, x + 22.0F * s, barCy - 12.0F * s, palette.BarText, kMinimap);
+        const float dotX = x + 22.0F * s + canvas.MeasureText(TitleOverlayFont::Text, 20.0F * s, kMinimap).W +
+                           16.0F * s;
+        if (menu.MinimapEnabled) {
+            canvas.FillCircle(dotX, barCy, 6.0F * s, palette.BarText);
+        } else {
+            canvas.StrokeCircle(dotX, barCy, 6.0F * s, palette.BarText, 2.0F * s);
+        }
+        // The game's own map page (its zoom and pins), pointed at with the stick.
+        constexpr std::string_view kZoom = "Zoom / Pins";
+        const float zoomW = canvas.MeasureText(TitleOverlayFont::Text, 20.0F * s, kZoom).W;
+        const float zoomX = bar.X + bar.W - 20.0F * s - zoomW;
+        canvas.Text(TitleOverlayFont::Text, 20.0F * s, zoomX, barCy - 12.0F * s, palette.BarText, kZoom);
+        canvas.ButtonGlyph(B::A, zoomX - 22.0F * s, barCy, 26.0F * s);
+    }
+
+    // The game's own line for the open page, on its wood banner.
+    const std::string_view banner = menu.Tab == AlbwMenuTab::Items  ? std::string_view("Equip your items.")
+                                    : menu.Tab == AlbwMenuTab::Gear ? std::string_view("View your gear.")
+                                                                    : std::string_view();
+    if (!banner.empty()) {
+        const float bannerW = 520.0F * s;
+        const float bannerH = 44.0F * s;
+        const StarboardCtr::TitleOverlayRect rect{std::round((width - bannerW) * 0.5F),
+                                                  panel.Y + panel.H + 12.0F * s, bannerW, bannerH};
+        canvas.FillRect(rect, Fade(palette.Wood, 0.94F), 12.0F * s);
+        canvas.StrokeRect(rect, palette.PanelShade, 12.0F * s, 2.0F * s);
+        DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, width * 0.5F, rect.Y + 8.0F * s, palette.Text,
+                        banner);
     }
 }
 
