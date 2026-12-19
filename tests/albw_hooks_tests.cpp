@@ -1383,20 +1383,27 @@ void TestAlbwTitleProfileUiPolish() {
             "Lower HUD Y/X slots must gate on Rupee anchor HUD presence");
     // Subtitle strip must precede AutoModal, require no upper overlay, stay
     // dialogue-sized (0.62x) with no flashing dark backdrop, and cover full width.
-    Require(p.LowerAutoModeRuleCount >= 2U &&
+    Require(p.LowerAutoModeRuleCount >= 3U &&
                 p.LowerAutoModeRules[0].Action == Sm3dlNativeGame::LowerScreenAutoAction::SubtitleStrip &&
-                p.LowerAutoModeRules[1].Action == Sm3dlNativeGame::LowerScreenAutoAction::AutoModal &&
-                p.LowerAutoModeRules[0].RequireNoUpperOverlay &&
-                p.LowerAutoModeRules[0].EnterStreak > p.LowerAutoModeRules[1].EnterStreak,
+                p.LowerAutoModeRules[0].RequireUpperOverlay && !p.LowerAutoModeRules[0].RequireNoUpperOverlay &&
+                p.LowerAutoModeRules[0].SubtitleSpec.MaxDrawHeight <= 30.0F &&
+                p.LowerAutoModeRules[0].SubtitleSpec.MaxDrawWidth <= 110.0F &&
+                !p.LowerAutoModeRules[0].SubtitleSpec.DrawBackdropBar,
+            "The title prompt rule lifts only small prompt glyphs and only under the title logo");
+    Require(p.LowerAutoModeRules[1].Action == Sm3dlNativeGame::LowerScreenAutoAction::SubtitleStrip &&
+                p.LowerAutoModeRules[2].Action == Sm3dlNativeGame::LowerScreenAutoAction::AutoModal &&
+                p.LowerAutoModeRules[1].RequireNoUpperOverlay && !p.LowerAutoModeRules[1].RequireUpperOverlay &&
+                p.LowerAutoModeRules[1].EnterStreak > p.LowerAutoModeRules[2].EnterStreak,
             "SubtitleStrip rule must precede AutoModal, require no upper overlay, and not preempt File Select");
-    const auto& sub = p.LowerAutoModeRules[0].SubtitleSpec;
+    const auto& sub = p.LowerAutoModeRules[1].SubtitleSpec;
     const float twoLineBottom = sub.TargetBottomY + (147.5F - sub.SrcBottom) * sub.Scale;
     const float threeLineBottom = sub.TargetBottomY + (162.0F - sub.SrcBottom) * sub.Scale;
     Require(!sub.DrawBackdropBar && ApproxEqual(sub.Scale, 0.62F) &&
                 sub.SrcLeft <= 2.0F && sub.SrcRight >= 318.0F &&
-                sub.MaxDrawHeight <= 40.0F &&
+                // One glyph batch of a caption can span all three of its lines.
+                sub.MaxDrawHeight >= sub.SrcBottom - sub.SrcTop && sub.OutlinePixels > 0.0F &&
                 twoLineBottom >= 200.0F && threeLineBottom <= 236.0F,
-            "Subtitle strip must be backdrop-free, full-width, dialogue-sized (0.62x) cleanly placed at bottom");
+            "Subtitle strip must be backdrop-free, full-width, outlined, dialogue-sized (0.62x) at the bottom");
 }
 
 // --- Native menu / minimap -------------------------------------------------
@@ -1722,6 +1729,59 @@ void TestNativeMenuLogic() {
     Require(std::string_view(heartBuf) == "Hearts  1.5 / 3", "Half-hearts format cleanly");
 }
 
+void TestNativeMenuPauseHold() {
+    namespace B = StarboardCtr::TitleOverlayButton;
+    AlbwMenuShared shared{};
+    shared.Snapshot.PlayerValid = true;
+    StarboardCtr::TitleOverlayInput in{};
+    in.Seconds = 1.0;
+    in.Pressed = in.Held = B::Plus;
+    auto r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && r.HoldsGuest && (r.SwallowButtons & B::Plus) != 0U && r.ReleaseButtons == 0U,
+            "+ opens the menu and is swallowed");
+    // Still held, below the hold time: the menu stays.
+    in.Pressed = 0U;
+    in.Seconds = 1.0 + kAlbwPauseHoldSeconds * 0.5;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && r.HoldsGuest && r.ReleaseButtons == 0U, "A short + hold keeps the menu");
+    // Held past the hold time: the menu closes and + goes on to the game.
+    in.Seconds = 1.0 + kAlbwPauseHoldSeconds + 0.01;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !r.HoldsGuest && r.ReleaseButtons == B::Plus &&
+                (r.SwallowButtons & B::Plus) == 0U,
+            "A long + hold closes the menu and hands + to the game");
+    in.Seconds += 0.1;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && (r.SwallowButtons & B::Plus) == 0U && (r.SwallowButtons & B::Minus) != 0U,
+            "The handed-on hold stays the game's until released");
+    // Released, then a new tap: the menu's again.
+    in.Held = 0U;
+    in.Seconds += 0.1;
+    r = AlbwMenuHandleInput(shared, in);
+    Require((r.SwallowButtons & B::Plus) != 0U, "After release + is the menu's again");
+    in.Pressed = in.Held = B::Plus;
+    in.Seconds += 0.1;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open, "A new + press opens the menu");
+    // A tap (released before the hold time) never reaches the game.
+    in.Pressed = in.Held = 0U;
+    in.Seconds += kAlbwPauseHoldSeconds + 1.0;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && r.ReleaseButtons == 0U, "A released + never turns into a hold");
+    // Opened with -: holding it does nothing more.
+    AlbwMenuShared other{};
+    other.Snapshot.PlayerValid = true;
+    in = {};
+    in.Seconds = 5.0;
+    in.Pressed = in.Held = B::Minus;
+    r = AlbwMenuHandleInput(other, in);
+    in.Pressed = 0U;
+    in.Seconds = 7.0;
+    r = AlbwMenuHandleInput(other, in);
+    Require(other.Menu.Open && other.Menu.Tab == AlbwMenuTab::Map && r.ReleaseButtons == 0U,
+            "Holding - keeps the map open");
+}
+
 void TestNativeMenuGuestSync() {
     for (size_t buildIndex = 0U; buildIndex < AlbwRuntimeHooks::kKnownBuilds.size(); ++buildIndex) {
         SyntheticAlbw game(buildIndex);
@@ -1918,6 +1978,7 @@ int main() {
     TestProviderBridge();
     TestAlbwTitleProfileUiPolish();
     TestNativeMenuLogic();
+    TestNativeMenuPauseHold();
     TestNativeMenuGuestSync();
 
     if (gFailures == 0) {

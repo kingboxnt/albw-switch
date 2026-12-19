@@ -345,6 +345,34 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
+    // Title screen prompt ("Press A", lower screen [125..194, 114..131]):
+    // lifted under the logo. Only its own small glyph draws, only while the
+    // logo is up, so the file menu that follows never matches.
+    {
+        CtrTitleProfile::LowerScreenAutoModeRule prompt{};
+        prompt.Action = LowerScreenAutoAction::SubtitleStrip;
+        prompt.MinTexturedDraws = 2U;
+        prompt.MaxTexturedDraws = 16U;
+        prompt.RequireNoLowerHudMatch = true;
+        prompt.RequireUpperOverlay = true;
+        prompt.ProbeLeft = 100.0F; prompt.ProbeTop = 104.0F;
+        prompt.ProbeRight = 220.0F; prompt.ProbeBottom = 140.0F;
+        prompt.MaxProbeDrawWidth = 110.0F; prompt.MaxProbeDrawHeight = 30.0F;
+        prompt.SubtitleSpec.SrcLeft = 100.0F;
+        prompt.SubtitleSpec.SrcTop = 104.0F;
+        prompt.SubtitleSpec.SrcRight = 220.0F;
+        prompt.SubtitleSpec.SrcBottom = 140.0F;
+        prompt.SubtitleSpec.MaxDrawWidth = 110.0F;
+        prompt.SubtitleSpec.MaxDrawHeight = 30.0F;
+        prompt.SubtitleSpec.TargetCenterX = 200.0F;
+        prompt.SubtitleSpec.TargetBottomY = 215.6F;
+        prompt.SubtitleSpec.Scale = 0.85F;
+        prompt.SubtitleSpec.DrawBackdropBar = false;
+        prompt.EnterStreak = 3U;
+        prompt.ExitStreak = 12U;
+        p.AddLowerAutoModeRule(prompt);
+    }
+
     // Prologue / story cinema subtitles: keeps the upper painted murals 100%
     // unobstructed with no flashing backdrop box, lifts dialogue-sized caption
     // glyphs (0.62x) across the full lower width (x=2..318), and requires no
@@ -358,13 +386,15 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.RequireNoUpperOverlay = true;
         sub.ProbeLeft = 2.0F; sub.ProbeTop = 48.0F;
         sub.ProbeRight = 318.0F; sub.ProbeBottom = 192.0F;
-        sub.MaxProbeDrawWidth = 316.0F; sub.MaxProbeDrawHeight = 40.0F;
+        sub.MaxProbeDrawWidth = 316.0F; sub.MaxProbeDrawHeight = 144.0F;
         sub.SubtitleSpec.SrcLeft = 2.0F;
         sub.SubtitleSpec.SrcTop = 48.0F;
         sub.SubtitleSpec.SrcRight = 318.0F;
         sub.SubtitleSpec.SrcBottom = 188.0F;
         sub.SubtitleSpec.MaxDrawWidth = 316.0F;
-        sub.SubtitleSpec.MaxDrawHeight = 40.0F;
+        // One glyph batch can run over two or three lines of the caption.
+        sub.SubtitleSpec.MaxDrawHeight = 144.0F;
+        sub.SubtitleSpec.OutlinePixels = 1.7F;
         sub.SubtitleSpec.TargetCenterX = 200.0F;
         sub.SubtitleSpec.TargetBottomY = 232.0F;
         sub.SubtitleSpec.Scale = 0.62F;
