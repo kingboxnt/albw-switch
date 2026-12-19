@@ -1648,9 +1648,22 @@ void TestNativeMenuLogic() {
     Require(canvas.Has("Items") && canvas.Has("Gear") && canvas.Has("Map") && canvas.Images >= 2 &&
                 canvas.Regions.empty(),
             "The Items tab draws the tabs and the icons");
-    Require(canvas.Has("Equip your items.") && canvas.Has("Close") && !canvas.Has("Lamp") &&
+    Require(canvas.Has("Lamp") && !canvas.Has("Equip your items.") && canvas.Has("Close") &&
                 !canvas.Has("Back") && !canvas.Has("Hold: Pause") && !canvas.Has("Rented from Ravio"),
-            "The Items tab carries the game's own words only: no item names, descriptions or tags");
+            "Over an owned item the banner carries the game's name for it, and nothing else of ours is written");
+    {
+        RecordingCanvas emptyCanvas;
+        shared.Menu.Cursor = 14; // empty cell
+        detail::DrawMenu(emptyCanvas, shared, 2.0);
+        Require(emptyCanvas.Has("Equip your items.") && !emptyCanvas.Has("Lamp"),
+                "Over an empty cell the banner carries the game's own line for the page");
+        shared.Menu.Cursor = 2; // Hookshot, not owned
+        RecordingCanvas unownedCanvas;
+        detail::DrawMenu(unownedCanvas, shared, 2.0);
+        Require(unownedCanvas.Has("Equip your items.") && !unownedCanvas.Has("Hookshot"),
+                "An item that is not owned is not named");
+        shared.Menu.Cursor = 9;
+    }
     for (const std::string& text : canvas.Strings) {
         Require(text.size() <= 17U, "No sentence of ours is drawn on the Items tab");
     }
@@ -1673,11 +1686,52 @@ void TestNativeMenuLogic() {
         }
         Require(masterSword && !forgottenSword && tunic, "The Gear tab holds the best owned version of each piece");
     }
-    Require(gearCanvas.Has("345") && gearCanvas.Has("View your gear.") && gearCanvas.Has("Close") &&
-                gearCanvas.Images >= 2 && !gearCanvas.Has("Master Sword") && !gearCanvas.Has("Green Tunic"),
-            "The Gear tab draws icons, the Rupee count and the game's own words, no names or numbers of ours");
+    Require(gearCanvas.Has("345") && gearCanvas.Has("Master Sword") && !gearCanvas.Has("View your gear.") &&
+                gearCanvas.Has("Close") && gearCanvas.Images >= 2 && !gearCanvas.Has("Green Tunic"),
+            "The Gear tab draws icons, the Rupee count and the name of the piece under the cursor only");
+    {
+        const auto slots = AlbwGearSlots(shared.Snapshot);
+        int unowned = -1;
+        for (size_t i = 0U; i < slots.size(); ++i) {
+            if (!slots[i].Owned) {
+                unowned = static_cast<int>(i);
+                break;
+            }
+        }
+        Require(unowned >= 0, "The test snapshot leaves a gear cell empty");
+        const int before = shared.Menu.GearCursor;
+        shared.Menu.GearCursor = unowned;
+        RecordingCanvas emptyGear;
+        detail::DrawMenu(emptyGear, shared, 2.0);
+        Require(emptyGear.Has("View your gear.") && !emptyGear.Has("Master Sword"),
+                "Over an empty gear cell the banner carries the game's own line");
+        shared.Menu.GearCursor = before;
+    }
     for (const std::string& text : gearCanvas.Strings) {
         Require(text.size() <= 15U, "No sentence of ours is drawn on the Gear tab");
+    }
+    {
+        // Bottles show what they hold; the empty bottle keeps its own name.
+        AlbwGuestSnapshot bottles{};
+        bottles.Bottles = {0U, 5U, 3U, 13U, 200U};
+        Require(AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst) == nullptr &&
+                    AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst + 1U)->Name == "Fairy" &&
+                    AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst + 2U)->Icon == "II_BinPurple32_00" &&
+                    AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst + 3U)->Name == "Premium Milk" &&
+                    AlbwBottleContentFor(bottles, AlbwInv::kBottleLast) == nullptr &&
+                    AlbwBottleContentFor(bottles, AlbwInv::kBow) == nullptr,
+                "Bottle contents map to the game's names and icons; unknown numbers fall back to the bottle");
+        // The gear board counts Maiamais and monster parts once there are any.
+        RecordingCanvas countCanvas;
+        shared.Snapshot.Maiamais = 17U;
+        shared.Snapshot.MonsterHorns = 4U;
+        detail::DrawMenu(countCanvas, shared, 2.0);
+        RecordingCanvas noCountCanvas;
+        shared.Snapshot.Maiamais = 0U;
+        shared.Snapshot.MonsterHorns = 0U;
+        detail::DrawMenu(noCountCanvas, shared, 2.0);
+        Require(!noCountCanvas.Has("17") && !noCountCanvas.Has("0"), "A counter at zero is left out");
+        Require(countCanvas.Has("17") == countCanvas.Has("4"), "Counters are drawn together with their pictures");
     }
     RecordingCanvas mapCanvas;
     shared.Menu.Tab = AlbwMenuTab::Map;

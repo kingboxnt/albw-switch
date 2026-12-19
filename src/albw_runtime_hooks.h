@@ -131,6 +131,13 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kPlayerMgrDataOffset = 0x10U;
     static constexpr uint32_t kPlayerMgrActionOffset = 0x14U;
     static constexpr uint32_t kPlayerDataRupeesOffset = 0x4FCU;
+    // Five u32 bottle contents, then the collection counters (u8 each).
+    static constexpr uint32_t kPlayerDataBottlesOffset = 0x4E8U;
+    static constexpr uint32_t kPlayerDataMonsterTailsOffset = 0x505U;
+    static constexpr uint32_t kPlayerDataMonsterGutsOffset = 0x506U;
+    static constexpr uint32_t kPlayerDataMonsterHornsOffset = 0x507U;
+    static constexpr uint32_t kPlayerDataMaiamaisOffset = 0x508U;
+    static constexpr uint32_t kPlayerDataHeartPiecesOffset = 0x59AU;
     static constexpr uint32_t kPlayerDataHpOffset = 0x598U;
     static constexpr uint32_t kPlayerDataMaxHpOffset = 0x599U;
     static constexpr uint32_t kPlayerDataEnergyGaugeOffset = 0x5F8U;
@@ -754,6 +761,23 @@ class AlbwRuntimeHooks {
         ok = ok && ReadU8(memory, slotY + kSlotRecordItemOffset, snapshot.SlotY) &&
              ReadU8(memory, slotX + kSlotRecordItemOffset, snapshot.SlotX) &&
              ReadU16(memory, ctx.PlayerData + kPlayerDataRupeesOffset, snapshot.Rupees);
+        // Extras for the menu's pictures: a failed read leaves them at zero.
+        for (size_t i = 0U; i < snapshot.Bottles.size(); ++i) {
+            uint32_t content = 0U;
+            snapshot.Bottles[i] =
+                ReadU32(memory, ctx.PlayerData + kPlayerDataBottlesOffset + static_cast<uint32_t>(i) * 4U, content)
+                    ? static_cast<uint8_t>(std::min<uint32_t>(content, 255U))
+                    : uint8_t{0U};
+        }
+        const auto readCounter = [&](uint32_t offset, uint8_t& out) {
+            uint8_t value = 0U;
+            out = ReadU8(memory, ctx.PlayerData + offset, value) ? value : uint8_t{0U};
+        };
+        readCounter(kPlayerDataMonsterTailsOffset, snapshot.MonsterTails);
+        readCounter(kPlayerDataMonsterGutsOffset, snapshot.MonsterGuts);
+        readCounter(kPlayerDataMonsterHornsOffset, snapshot.MonsterHorns);
+        readCounter(kPlayerDataMaiamaisOffset, snapshot.Maiamais);
+        readCounter(kPlayerDataHeartPiecesOffset, snapshot.HeartPieces);
         uint32_t position[3]{};
         for (uint32_t i = 0U; i < 3U; ++i) {
             ok = ok && ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + i * 4U, position[i]);

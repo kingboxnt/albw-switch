@@ -83,6 +83,14 @@ struct AlbwGuestSnapshot {
     float PosX = 0.0F;
     float PosY = 0.0F;
     float PosZ = 0.0F;
+    // What each of the five bottles holds (0 = empty), and the collection
+    // counters the gear screen shows.
+    std::array<uint8_t, 5> Bottles{};
+    uint8_t HeartPieces = 0U;
+    uint8_t Maiamais = 0U;
+    uint8_t MonsterTails = 0U;
+    uint8_t MonsterGuts = 0U;
+    uint8_t MonsterHorns = 0U;
 
     [[nodiscard]] constexpr bool Owns(uint8_t item) const noexcept {
         return item < Inventory.size() && Inventory[item] != 0U;
@@ -166,6 +174,41 @@ inline constexpr std::array<AlbwMenuItemSpec, kAlbwMenuCells> kAlbwMenuItems{{
     {21U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
     {22U, "Bottle", "Bottle", "II_Bin32_00", "II_Bin32_00", "II_Bin32_00"},
 }};
+
+// What a bottle can hold, by the game's own content number: name and icon.
+// Content 0 is the empty bottle, which keeps the item's own name and icon.
+struct AlbwBottleContent {
+    std::string_view Name{};
+    std::string_view Icon{};
+};
+
+inline constexpr std::array<AlbwBottleContent, 14> kAlbwBottleContents{{
+    {"Bottle", "II_Bin32_00"},
+    {"Red Potion", "II_BinRed32_00"},
+    {"Blue Potion", "II_BinBlue32_00"},
+    {"Purple Potion", "II_BinPurple32_00"},
+    {"Yellow Potion", "II_BinYellow32_00"},
+    {"Fairy", "II_BinYousei32_00"},
+    {"Bee", "II_BinBee32_00"},
+    {"Golden Bee", "II_BinGoldBee32_00"},
+    {"Heart", "II_BinHeart32_00"},
+    {"Apple", "II_BinRApple32_00"},
+    {"Green Apple", "II_BinGApple32_00"},
+    {"Letter in a Bottle", "II_BinMessage32_00"},
+    {"Milk", "II_BinMilk32_00"},
+    {"Premium Milk", "II_BinJMilk32_00"},
+}};
+
+// The content of the bottle that is inventory item `item`; null for an
+// empty bottle, an unknown content number, or an item that is no bottle.
+[[nodiscard]] constexpr const AlbwBottleContent* AlbwBottleContentFor(const AlbwGuestSnapshot& snapshot,
+                                                                     uint8_t item) noexcept {
+    if (item < AlbwInv::kBottleFirst || item > AlbwInv::kBottleLast) {
+        return nullptr;
+    }
+    const uint8_t content = snapshot.Bottles[static_cast<size_t>(item - AlbwInv::kBottleFirst)];
+    return content != 0U && content < kAlbwBottleContents.size() ? &kAlbwBottleContents[content] : nullptr;
+}
 
 // One piece of gear: shown once the inventory value reaches `MinValue`; the
 // entry with the highest reached MinValue of an item wins.
@@ -719,6 +762,12 @@ inline void EnsureIconAtlas() {
         AddAtlasIcon(atlas, pixels, kItemArchive, spec.RentedIcon);
         AddAtlasIcon(atlas, pixels, kItemArchive, spec.UpgradedIcon);
     }
+    for (const AlbwBottleContent& content : kAlbwBottleContents) {
+        AddAtlasIcon(atlas, pixels, kItemArchive, content.Icon);
+    }
+    for (const std::string_view part : {"II_KimoB32_00", "II_KimoP32_00", "II_KimoY32_00"}) {
+        AddAtlasIcon(atlas, pixels, kItemArchive, part);
+    }
     for (const AlbwGearSpec& spec : kAlbwGear) {
         if (spec.FromItemArchive) {
             AddAtlasIcon(atlas, pixels, kItemArchive, spec.Icon);
@@ -730,6 +779,10 @@ inline void EnsureIconAtlas() {
         }
     }
     AddAtlasIcon(atlas, pixels, kGearArchive, "CIS_Rupee_00");
+    for (const std::string_view icon :
+         {"CIS_Heart_00", "CIS_Heart_01", "CIS_Heart_02", "CIS_Heart_03", "PT_JamiJami32_02"}) {
+        AddAtlasIcon(atlas, pixels, kGearArchive, icon);
+    }
     StarboardCtr::ReleaseTitleLayoutArchive();
     if (!atlas.Entries.empty()) {
         atlas.Texture = StarboardCtr::RegisterTitleOverlayTexture(0U, pixels, width, height);
@@ -855,8 +908,11 @@ inline void DrawSlotBox(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
     const AlbwMenuItemSpec* spec = available && item != AlbwInv::kNone ? FindItemSpec(item) : nullptr;
     if (spec != nullptr) {
         const uint8_t value = item < snapshot.Inventory.size() ? snapshot.Inventory[item] : 2U;
-        (void)DrawIcon(canvas, ItemIcon(*spec, value == 0U ? 2U : value), x + size * 0.5F, y + size * 0.52F,
-                       size * 0.72F);
+        const AlbwBottleContent* bottle = AlbwBottleContentFor(snapshot, item);
+        if (bottle == nullptr || !DrawIcon(canvas, bottle->Icon, x + size * 0.5F, y + size * 0.52F, size * 0.72F)) {
+            (void)DrawIcon(canvas, ItemIcon(*spec, value == 0U ? 2U : value), x + size * 0.5F, y + size * 0.52F,
+                           size * 0.72F);
+        }
     }
     canvas.ButtonGlyph(button, x + size * 0.10F, y + size * 0.10F, size * 0.34F, available ? 1.0F : 0.40F);
 }
@@ -892,7 +948,11 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
         const bool owned = spec.Item != AlbwInv::kNone && value != 0U;
         canvas.FillRect({x, y, cellW, cellH}, palette.ParchmentCell, 5.0F * s);
         if (owned) {
-            if (!DrawIcon(canvas, ItemIcon(spec, value), x + cellW * 0.5F, y + cellH * 0.5F, iconSize)) {
+            // A filled bottle shows what it holds.
+            const AlbwBottleContent* bottle = AlbwBottleContentFor(snapshot, spec.Item);
+            const bool bottleDrawn =
+                bottle != nullptr && DrawIcon(canvas, bottle->Icon, x + cellW * 0.5F, y + cellH * 0.5F, iconSize);
+            if (!bottleDrawn && !DrawIcon(canvas, ItemIcon(spec, value), x + cellW * 0.5F, y + cellH * 0.5F, iconSize)) {
                 // Only where the game's own picture could not be read.
                 DrawCentredText(canvas, TitleOverlayFont::Text, 15.0F * s, x + cellW * 0.5F, y + cellH * 0.40F,
                                 palette.BarText, value >= 3U ? spec.UpgradedName : spec.Name);
@@ -963,8 +1023,34 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
     if (cursorCell.W > 0.0F) {
         DrawCursor(canvas, palette, cursorCell, s, seconds);
     }
-    DrawRupees(canvas, palette, snapshot.Rupees, body.X + pad + 6.0F * s, body.Y + body.H - pad - footer * 0.5F + 6.0F * s,
-               s);
+    const float footerCy = body.Y + body.H - pad - footer * 0.5F + 6.0F * s;
+    DrawRupees(canvas, palette, snapshot.Rupees, body.X + pad + 6.0F * s, footerCy, s);
+    // The collection counters, as pictures with a number: heart pieces (the
+    // picture itself shows how many), Maiamais and monster parts. One that
+    // is still at zero, or whose picture cannot be read, is left out.
+    float counterX = body.X + pad + 190.0F * s;
+    if (snapshot.HeartPieces >= 1U && snapshot.HeartPieces <= 3U) {
+        char name[16];
+        std::snprintf(name, sizeof(name), "CIS_Heart_%02u", static_cast<unsigned>(snapshot.HeartPieces));
+        if (DrawIcon(canvas, name, counterX + 16.0F * s, footerCy, 34.0F * s)) {
+            counterX += 64.0F * s;
+        }
+    }
+    const std::pair<std::string_view, uint8_t> counters[] = {
+        {"PT_JamiJami32_02", snapshot.Maiamais},
+        {"II_KimoB32_00", snapshot.MonsterTails},
+        {"II_KimoP32_00", snapshot.MonsterGuts},
+        {"II_KimoY32_00", snapshot.MonsterHorns},
+    };
+    for (const auto& [icon, count] : counters) {
+        if (count == 0U || !DrawIcon(canvas, icon, counterX + 16.0F * s, footerCy, 34.0F * s)) {
+            continue;
+        }
+        char text[8];
+        std::snprintf(text, sizeof(text), "%u", static_cast<unsigned>(count));
+        canvas.Text(TitleOverlayFont::Title, 26.0F * s, counterX + 38.0F * s, footerCy - 16.0F * s, palette.Text, text);
+        counterX += 104.0F * s;
+    }
 }
 
 struct AlbwMapTabLayout {
@@ -1111,6 +1197,11 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         canvas.Text(TitleOverlayFont::Title, 24.0F * s, start + glyph + 8.0F * s, barCy - 15.0F * s, palette.BarText,
                     kClose);
     }
+    if (menu.Tab == AlbwMenuTab::Items) {
+        // The two buttons an item can go on, without words.
+        canvas.ButtonGlyph(B::Y, bar.X + 30.0F * s, barCy, 26.0F * s);
+        canvas.ButtonGlyph(B::X, bar.X + 62.0F * s, barCy, 26.0F * s);
+    }
     if (menu.Tab == AlbwMenuTab::Map) {
         // The round minimap's switch (the same one as in the settings).
         constexpr std::string_view kMinimap = "Minimap";
@@ -1132,10 +1223,30 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
         canvas.ButtonGlyph(B::A, zoomX - 22.0F * s, barCy, 26.0F * s);
     }
 
-    // The game's own line for the open page, on its wood banner.
-    const std::string_view banner = menu.Tab == AlbwMenuTab::Items  ? std::string_view("Equip your items.")
-                                    : menu.Tab == AlbwMenuTab::Gear ? std::string_view("View your gear.")
-                                                                    : std::string_view();
+    // The wood banner: the game's name for what the cursor is on, or the
+    // game's own line for the page over an empty cell.
+    std::string_view banner{};
+    if (menu.Tab == AlbwMenuTab::Items) {
+        banner = "Equip your items.";
+        if (menu.Cursor >= 0 && menu.Cursor < kAlbwMenuCells) {
+            const AlbwMenuItemSpec& spec = kAlbwMenuItems[static_cast<size_t>(menu.Cursor)];
+            const uint8_t value = spec.Item < shared.Snapshot.Inventory.size() ? shared.Snapshot.Inventory[spec.Item] : 0U;
+            if (spec.Item != AlbwInv::kNone && value != 0U) {
+                const AlbwBottleContent* bottle = AlbwBottleContentFor(shared.Snapshot, spec.Item);
+                banner = bottle != nullptr ? bottle->Name : value >= 3U ? spec.UpgradedName : spec.Name;
+            }
+        }
+    } else if (menu.Tab == AlbwMenuTab::Gear) {
+        banner = "View your gear.";
+        const auto gear = AlbwGearSlots(shared.Snapshot);
+        if (!gear.empty()) {
+            const AlbwGearSlot& slot =
+                gear[static_cast<size_t>(std::clamp(menu.GearCursor, 0, static_cast<int>(gear.size()) - 1))];
+            if (slot.Owned) {
+                banner = slot.Spec->Name;
+            }
+        }
+    }
     if (!banner.empty()) {
         const float bannerW = 520.0F * s;
         const float bannerH = 44.0F * s;
