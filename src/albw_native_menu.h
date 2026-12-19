@@ -351,6 +351,9 @@ enum class AlbwMenuTab : uint8_t {
     Map = 2,
 };
 
+// Holding + this long from gameplay goes on to the game's pause screen.
+inline constexpr double kAlbwPauseHoldSeconds = 0.6;
+
 // The menu's own state (host frame thread).
 struct AlbwMenuState {
     bool Open = false;
@@ -364,7 +367,13 @@ struct AlbwMenuState {
     uint8_t ShownX = AlbwInv::kNone;
     bool DialogVisible = false;
     bool LowerScreenShown = false;
+    bool LowerHudPresent = true;
     bool MinimapEnabled = true;
+    // + is still down from the press that opened the menu.
+    bool PlusHeldSinceOpen = false;
+    // That hold went on to the game (its own pause screen) and lasts until
+    // the button is let go.
+    bool PlusPassThrough = false;
     // The snapshot serial at the last HandleInput, to see the game running.
     uint64_t LastSerial = 0U;
     uint32_t StalledFrames = 0U;
@@ -406,17 +415,25 @@ inline AlbwMenuShared& MenuShared() noexcept {
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     menu.DialogVisible = input.DialogVisible;
     menu.LowerScreenShown = input.LowerScreenShown;
+    menu.LowerHudPresent = input.LowerHudPresent;
 
     StarboardCtr::TitleOverlayInputResult result{};
-    const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown;
+    const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
+                         input.LowerHudPresent;
+    if ((input.Held & B::Plus) == 0U) {
+        menu.PlusHeldSinceOpen = false;
+        menu.PlusPassThrough = false;
+    }
     if (!menu.Open) {
         if (input.Blocked || !canOpen) {
             return result;
         }
-        // In gameplay + and - are the menu's: the game never sees them.
-        result.SwallowButtons = B::Plus | B::Minus;
+        // In gameplay + and - are the menu's: the game never sees them,
+        // except a + hold that was handed on to the game's own pause screen.
+        result.SwallowButtons = menu.PlusPassThrough ? B::Minus : (B::Plus | B::Minus);
         if ((input.Pressed & (B::Plus | B::Minus)) != 0U) {
             menu.Open = true;
+            menu.PlusHeldSinceOpen = (input.Pressed & B::Plus) != 0U;
             menu.Tab = (input.Pressed & B::Minus) != 0U ? AlbwMenuTab::Map : AlbwMenuTab::Items;
             menu.OpenedAt = input.Seconds;
             menu.ChangedAt = input.Seconds;
@@ -454,6 +471,17 @@ inline AlbwMenuShared& MenuShared() noexcept {
     result.HoldsGuest = true;
     result.SwallowButtons = kAllButtons;
     if (input.Blocked) {
+        return result;
+    }
+    if (menu.PlusHeldSinceOpen && input.Seconds - menu.OpenedAt >= kAlbwPauseHoldSeconds) {
+        // + held on: close and let the game see the held button, which opens
+        // its own pause screen (return to title).
+        menu.Open = false;
+        menu.PlusHeldSinceOpen = false;
+        menu.PlusPassThrough = true;
+        result.HoldsGuest = false;
+        result.SwallowButtons = kAllButtons & ~B::Plus;
+        result.ReleaseButtons = B::Plus;
         return result;
     }
     if ((input.Pressed & (B::B | B::Plus | B::Minus)) != 0U) {
@@ -518,7 +546,7 @@ inline AlbwMenuShared& MenuShared() noexcept {
         return true;
     }
     return shared.Menu.MinimapEnabled && shared.Snapshot.InGameplay() && !shared.Menu.DialogVisible &&
-           !shared.Menu.LowerScreenShown;
+           !shared.Menu.LowerScreenShown && shared.Menu.LowerHudPresent;
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,6 +1030,15 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
     }
     canvas.ButtonGlyph(B::L, tabsX - 34.0F * s, tabY + 22.0F * s, 32.0F * s);
     canvas.ButtonGlyph(B::R, tabsX + tabWidth * 3.0F + 34.0F * s, tabY + 22.0F * s, 32.0F * s);
+    {
+        constexpr std::string_view kPauseHint = "Hold: Pause";
+        const float hintSize = 16.0F * s;
+        const float textW = canvas.MeasureText(TitleOverlayFont::Text, hintSize, kPauseHint).W;
+        const float textX = panel.X + panel.W - pad - textW;
+        canvas.Text(TitleOverlayFont::Text, hintSize, textX, tabY + 12.0F * s, Fade(palette.TextSoft, 0.82F),
+                    kPauseHint);
+        canvas.ButtonGlyph(B::Plus, textX - 20.0F * s, tabY + 22.0F * s, 24.0F * s, 0.82F);
+    }
 
     switch (menu.Tab) {
     case AlbwMenuTab::Items:
