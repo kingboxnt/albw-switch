@@ -1782,6 +1782,85 @@ void TestNativeMenuPauseHold() {
             "Holding - keeps the map open");
 }
 
+void TestNativeMenuTouchScreen() {
+    namespace B = StarboardCtr::TitleOverlayButton;
+    AlbwMenuShared shared{};
+    shared.Snapshot.PlayerValid = true;
+    StarboardCtr::TitleOverlayInput in{};
+    in.Seconds = 1.0;
+    in.Pressed = in.Held = B::Minus;
+    auto r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map && !r.ToggleLowerScreen,
+            "- opens the Map tab without the lower screen");
+    in.Pressed = in.Held = 0U;
+    in.Seconds = 1.2;
+    r = AlbwMenuHandleInput(shared, in);
+    // A on the Map tab: the menu closes and asks the host for the game's lower screen.
+    in.Pressed = in.Held = B::A;
+    in.Seconds = 1.4;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && r.ToggleLowerScreen && (r.SwallowButtons & B::A) != 0U,
+            "A on the Map tab asks for the lower screen and keeps the press from the game");
+    Require(!AlbwTouchScreenHintVisible(shared), "No hint before the host shows the lower screen");
+    // The host shows it: the game gets every button but + and -, and the hint is up.
+    in.Pressed = 0U;
+    in.Held = B::A;
+    in.LowerScreenShown = true;
+    in.Seconds = 1.5;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.HoldsGuest && !r.ToggleLowerScreen && r.SwallowButtons == (B::B | B::Plus | B::Minus),
+            "With the lower screen up the game runs and only B, + and - are kept");
+    {
+        AlbwMenuShared viaB = shared;
+        auto bIn = in;
+        bIn.Pressed = bIn.Held = B::B;
+        const auto bResult = AlbwMenuHandleInput(viaB, bIn);
+        Require(bResult.ToggleLowerScreen && (bResult.SwallowButtons & B::B) != 0U,
+                "B closes the lower screen and never reaches the game");
+    }
+    Require(AlbwTouchScreenHintVisible(shared) && AlbwOverlayVisible(shared), "The hint shows with the lower screen");
+    // - puts it away again.
+    in.Pressed = in.Held = B::Minus;
+    in.Seconds = 2.0;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.ToggleLowerScreen && !shared.Menu.Open, "- closes the lower screen instead of opening the menu");
+    in.Pressed = in.Held = 0U;
+    in.LowerScreenShown = false;
+    in.Seconds = 2.1;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.TouchScreen && !AlbwTouchScreenHintVisible(shared) && !r.ToggleLowerScreen &&
+                (r.SwallowButtons & (B::Plus | B::Minus)) == (B::Plus | B::Minus),
+            "Once the lower screen is gone + and - are the menu's again");
+    in.Pressed = in.Held = B::Plus;
+    in.Seconds = 2.2;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && !r.ToggleLowerScreen, "+ opens the menu again afterwards");
+    // A lower screen the game opened by itself is never toggled.
+    AlbwMenuShared other{};
+    other.Snapshot.PlayerValid = true;
+    in = {};
+    in.Seconds = 5.0;
+    in.LowerScreenShown = true;
+    in.Pressed = in.Held = B::Minus;
+    r = AlbwMenuHandleInput(other, in);
+    Require(!r.ToggleLowerScreen && r.SwallowButtons == 0U && !other.Menu.Open,
+            "The game's own lower screen is left alone");
+    // A request the host never honoured lapses.
+    AlbwMenuShared lapsed{};
+    lapsed.Snapshot.PlayerValid = true;
+    lapsed.Menu.Open = true;
+    lapsed.Menu.Tab = AlbwMenuTab::Map;
+    in = {};
+    in.Seconds = 10.0;
+    in.Pressed = in.Held = B::A;
+    r = AlbwMenuHandleInput(lapsed, in);
+    Require(lapsed.Menu.TouchScreen && r.ToggleLowerScreen, "The request is made");
+    in.Pressed = in.Held = 0U;
+    in.Seconds = 11.5;
+    r = AlbwMenuHandleInput(lapsed, in);
+    Require(!lapsed.Menu.TouchScreen, "A request that was never shown lapses");
+}
+
 void TestNativeMenuGuestSync() {
     for (size_t buildIndex = 0U; buildIndex < AlbwRuntimeHooks::kKnownBuilds.size(); ++buildIndex) {
         SyntheticAlbw game(buildIndex);
@@ -1979,6 +2058,7 @@ int main() {
     TestAlbwTitleProfileUiPolish();
     TestNativeMenuLogic();
     TestNativeMenuPauseHold();
+    TestNativeMenuTouchScreen();
     TestNativeMenuGuestSync();
 
     if (gFailures == 0) {

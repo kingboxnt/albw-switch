@@ -374,6 +374,12 @@ struct AlbwMenuState {
     // That hold went on to the game (its own pause screen) and lasts until
     // the button is let go.
     bool PlusPassThrough = false;
+    // The player opened the game's own lower screen from the Map tab (its
+    // touch-only buttons: map pins, zoom, the bell). TouchScreenSeen once the
+    // host shows it.
+    bool TouchScreen = false;
+    bool TouchScreenSeen = false;
+    double TouchScreenAt = 0.0;
     // The snapshot serial at the last HandleInput, to see the game running.
     uint64_t LastSerial = 0U;
     uint32_t StalledFrames = 0U;
@@ -423,6 +429,23 @@ inline AlbwMenuShared& MenuShared() noexcept {
     if ((input.Held & B::Plus) == 0U) {
         menu.PlusHeldSinceOpen = false;
         menu.PlusPassThrough = false;
+    }
+    if (menu.TouchScreen) {
+        if (input.LowerScreenShown) {
+            menu.TouchScreenSeen = true;
+        } else if (menu.TouchScreenSeen || input.Seconds - menu.TouchScreenAt > 1.0) {
+            menu.TouchScreen = false;
+        }
+    }
+    if (!menu.Open && menu.TouchScreen && menu.TouchScreenSeen) {
+        // The lower screen is up at the player's request: the game runs and
+        // gets every button except B, + and -, which put the screen away.
+        constexpr uint32_t kCloseButtons = B::B | B::Plus | B::Minus;
+        result.SwallowButtons = kCloseButtons;
+        if (!input.Blocked && (input.Pressed & kCloseButtons) != 0U) {
+            result.ToggleLowerScreen = true;
+        }
+        return result;
     }
     if (!menu.Open) {
         if (input.Blocked || !canOpen) {
@@ -537,12 +560,26 @@ inline AlbwMenuShared& MenuShared() noexcept {
             menu.MinimapEnabled = !menu.MinimapEnabled;
             menu.ChangedAt = input.Seconds;
         }
+        if ((input.Pressed & B::A) != 0U) {
+            // The game's own lower screen, for what only it can do. The
+            // player points and presses there; nothing is pressed for them.
+            menu.Open = false;
+            menu.TouchScreen = true;
+            menu.TouchScreenSeen = false;
+            menu.TouchScreenAt = input.Seconds;
+            result.ToggleLowerScreen = true;
+        }
     }
     return result;
 }
 
+[[nodiscard]] inline bool AlbwTouchScreenHintVisible(const AlbwMenuShared& shared) noexcept {
+    return !shared.Menu.Open && shared.Menu.TouchScreen && shared.Menu.TouchScreenSeen &&
+           shared.Menu.LowerScreenShown;
+}
+
 [[nodiscard]] inline bool AlbwOverlayVisible(const AlbwMenuShared& shared) noexcept {
-    if (shared.Menu.Open) {
+    if (shared.Menu.Open || AlbwTouchScreenHintVisible(shared)) {
         return true;
     }
     return shared.Menu.MinimapEnabled && shared.Snapshot.InGameplay() && !shared.Menu.DialogVisible &&
@@ -948,7 +985,7 @@ inline void DrawMapTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalet
         const float px = side.X + 22.0F * s;
         const float pw = side.W - 44.0F * s;
         const int8_t world = shared.Snapshot.World;
-        const std::string_view title = world == 1 ? "Lorule" : (world == 0 || world < 0 ? "Hyrule" : "Dungeon");
+        const std::string_view title = world == 1 ? "Lorule" : (world == 0 || world < 0 ? "Hyrule" : "Area Map");
         canvas.Text(TitleOverlayFont::Title, 30.0F * s, px, side.Y + 22.0F * s, palette.AccentText, title);
         canvas.FillRect({px, side.Y + 66.0F * s, pw, 1.5F * s}, palette.Divider);
 
@@ -957,8 +994,15 @@ inline void DrawMapTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalet
         canvas.Text(TitleOverlayFont::Text, 17.0F * s, px, side.Y + 120.0F * s, palette.TextSoft,
                     "Toggle the round corner minimap during exploration.", pw);
 
+        canvas.Text(TitleOverlayFont::Text, 17.0F * s, px, side.Y + 196.0F * s, palette.TextSoft,
+                    "Touch Screen shows the game's own map screen for pins, zoom and the bell.", pw);
+
         const float hintY2 = side.Y + side.H - 30.0F * s;
         const float hintY1 = hintY2 - 42.0F * s;
+        const float hintY0 = hintY1 - 42.0F * s;
+        canvas.ButtonGlyph(B::A, px + 14.0F * s, hintY0, 28.0F * s);
+        canvas.Text(TitleOverlayFont::Text, 18.0F * s, px + 36.0F * s, hintY0 - 11.0F * s, palette.Text,
+                    "Touch Screen");
         canvas.ButtonGlyph(B::X, px + 14.0F * s, hintY1, 28.0F * s);
         canvas.Text(TitleOverlayFont::Text, 18.0F * s, px + 36.0F * s, hintY1 - 11.0F * s, palette.Text,
                     shared.Menu.MinimapEnabled ? "Hide Minimap" : "Show Minimap");
@@ -1056,6 +1100,44 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
 // The circular minimap, bottom-left (BOTW/TOTK style): a square of the game's
 // own map picture around the player, shown through a circle, with a gold bezel
 // and north compass pip drawn over its edge.
+// The hint under the game's lower screen while the player has it open.
+inline void DrawTouchScreenHint(StarboardCtr::TitleOverlayCanvas& canvas) {
+    using StarboardCtr::TitleOverlayFont;
+    namespace B = StarboardCtr::TitleOverlayButton;
+    const MenuPalette palette{};
+    const float width = canvas.Width();
+    const float height = canvas.Height();
+    const float s = height / 720.0F;
+    const float size = 18.0F * s;
+    const std::string_view point = "Right Stick: Point";
+    const std::string_view touch = "Touch";
+    const std::string_view close = "Close";
+    const float glyph = 28.0F * s;
+    const float gap = 26.0F * s;
+    const float wPoint = canvas.MeasureText(TitleOverlayFont::Text, size, point).W;
+    const float wTouch = canvas.MeasureText(TitleOverlayFont::Text, size, touch).W;
+    const float wClose = canvas.MeasureText(TitleOverlayFont::Text, size, close).W;
+    const float inner = wPoint + gap + glyph + 6.0F * s + wTouch + gap + glyph + 6.0F * s + wClose;
+    const float barW = inner + 44.0F * s;
+    const float barH = 44.0F * s;
+    const float barX = std::round((width - barW) * 0.5F);
+    const float barY = std::round(height - barH - height * 0.035F);
+    canvas.FillRect({barX, barY, barW, barH}, Fade(palette.Panel, 0.92F), barH * 0.5F);
+    canvas.StrokeRect({barX, barY, barW, barH}, Fade(palette.PanelEdge, 0.7F), barH * 0.5F, 1.5F * s);
+    const float cy = barY + barH * 0.5F;
+    const float ty = cy - 11.0F * s;
+    float x = barX + 22.0F * s;
+    canvas.Text(TitleOverlayFont::Text, size, x, ty, palette.Text, point);
+    x += wPoint + gap;
+    canvas.ButtonGlyph(B::A, x + glyph * 0.5F, cy, glyph);
+    x += glyph + 6.0F * s;
+    canvas.Text(TitleOverlayFont::Text, size, x, ty, palette.Text, touch);
+    x += wTouch + gap;
+    canvas.ButtonGlyph(B::B, x + glyph * 0.5F, cy, glyph);
+    x += glyph + 6.0F * s;
+    canvas.Text(TitleOverlayFont::Text, size, x, ty, palette.Text, close);
+}
+
 inline void DrawMinimap(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared) {
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const float width = canvas.Width();
@@ -1111,6 +1193,8 @@ inline void DrawMinimap(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         const AlbwMenuShared& shared = detail::MenuShared();
         if (shared.Menu.Open) {
             detail::DrawMenu(canvas, shared, seconds);
+        } else if (AlbwTouchScreenHintVisible(shared)) {
+            detail::DrawTouchScreenHint(canvas);
         } else if (AlbwOverlayVisible(shared)) {
             detail::DrawMinimap(canvas, shared);
         }
