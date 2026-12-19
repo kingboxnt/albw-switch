@@ -93,9 +93,10 @@ static_assert([]() constexpr {
 inline constexpr uint32_t kAlbwHidA = 1U << 0U;
 inline constexpr uint32_t kAlbwHidStart = 1U << 3U;
 
-inline constexpr std::array<StarboardCtr::TitleSettingRowSpec, 4> kAlbwSettingsRows{{
+inline constexpr std::array<StarboardCtr::TitleSettingRowSpec, 5> kAlbwSettingsRows{{
     kAlbwDisplayControlSettingRows[0],
     kAlbwDisplayControlSettingRows[1],
+    kAlbwDisplayControlSettingRows[2],
     kAlbwCosmeticSettingRows[0],
     kAlbwCosmeticSettingRows[1],
 }};
@@ -127,10 +128,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     //  - Top-right safe area (3.75% margin): compact [X] / [Y] slots + Rupees
     //    (Rupees aligns flush top-right when [X]/[Y] are not yet equipped)
     //  - Bottom-right safe area: compact context [A] prompt (Touch/Pick up/Throw)
-    //  - Bottom-right (optional): cropped corner minimap (auto-hides during
-    //    dialogue, cinema subtitles, and blank/empty lower screens)
-    //  - Centered Switch single-screen modals: Minus = Map, L/ZL = Gear,
-    //    R/ZR = Items (no dual-screen split-shrinking, no R-Stick touch legend)
+    //  - Bottom-left: round native minimap (hidden during dialogue, events
+    //    and non-gameplay screens)
+    //  - + / - open the native Items / Gear / Map menu (albw_native_menu.h)
     //  - Full-screen BotW/Wind Waker-style cinema subtitles for story murals
     //  - Link's Awakening (Switch)-proportioned dialogue boxes (0.80x centered)
     p.WidescreenUpperScreen = true;
@@ -147,28 +147,15 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // File Preview Bar (File N | Weather Vane | Location | Sword/Tunic/Shield |
     // Rupees, y=67.5..100%) stays 100% unobstructed and full brightness beneath it.
     p.OverlayBootLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.72F, true, 0.05F, 0.325F};
-    p.OverlayZlTab = {
-        80U, 224U, "Gear", 160U, 224U, true,
-        UiOverlayLayoutSpec{UiOverlayAnchor::Center, 0.62F, 0.028F, 0.020F, 0.68F, true, 0.50F, 0.0F},
-        0U, 212U, 159U, 240U,
-        100U, 212U, 220U, 240U,
-        true,
-    };
-    p.OverlayZrTab = {
-        240U, 224U, "Items", 160U, 224U, true,
-        UiOverlayLayoutSpec{UiOverlayAnchor::Center, 0.62F, 0.028F, 0.020F, 0.68F, true, 0.50F, 0.0F},
-        161U, 212U, 320U, 240U,
-        100U, 212U, 220U, 240U,
-        true,
-    };
+    // Items / Gear / Map are the native menu's (albw_native_menu.h): no
+    // lower-screen tab is opened by hand and nothing is tapped for the player.
     p.OverlayStartOpensModal = false;
     p.OverlayStyledModalChrome = true;
     p.OverlayHideTouchCursorHint = true;
     p.FilterSkipsRightEye = true;
-    // Cropped corner minimap excludes the bottom [216..240] Gear/Items tab bar
-    // and auto-hides cleanly when dialogue is active or the lower screen is blank
-    // (Title, Opening Story, Cucco Rush, loading fades).
-    p.CornerMinimap = {2U, 2U, 318U, 215U, 0.27F, true, true, 8U, true};
+    // The minimap is the native round one (albw_native_menu.h); the corner
+    // picture-in-picture of the lower screen stays off.
+    p.CornerMinimap = {};
 
     // Link's Awakening (Switch)-proportioned dialogue boxes: compact centered
     // lower/upper dialogue box (0.80x) including outer glow, speaker nameplate,
@@ -351,26 +338,6 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
-    // Cutscene Skip quick-tap pill: keeps the black lower screen hidden while
-    // surfacing a Switch-style "[+ / A] Skip" pill whenever the skip button appears,
-    // with Start waking it cleanly on blank-lower cutscenes.
-    {
-        CtrTitleProfile::LowerQuickTapRule qt{};
-        qt.ProbeLeft = 76.0F; qt.ProbeTop = 80.0F; qt.ProbeRight = 244.0F; qt.ProbeBottom = 160.0F;
-        qt.MaxDrawWidth = 160.0F; qt.MaxDrawHeight = 72.0F;
-        qt.MinTotalDraws = 2U; qt.MaxTotalDraws = 8U;
-        qt.RequireNoLowerHudMatch = true;
-        qt.TriggerButtonMask = kAlbwHidStart | kAlbwHidA;
-        qt.ConsumeTriggerButtons = true;
-        qt.TapX = 160U; qt.TapY = 120U;
-        qt.HintKeyLabel = "+ / A";
-        qt.HintLabel = "Skip";
-        qt.WakeButtonMask = kAlbwHidStart;
-        qt.WakeTapX = 160U; qt.WakeTapY = 120U;
-        qt.EnterStreak = 2U; qt.ExitStreak = 3U;
-        p.AddLowerQuickTapRule(qt);
-    }
-
     // Prologue / story cinema subtitles (BotW / Wind Waker style): keeps the
     // upper painted murals 100% unobstructed and lifts ONLY the centered lower-
     // screen caption glyphs cleanly onto the bottom of the 16:9 frame. Placed
@@ -488,6 +455,7 @@ inline void RegisterTitleHooks() noexcept {
     h.ShowMiiSettings = false;
     h.Settings = MakeAlbwSettingsProvider();
     h.Cheats = MakeAlbwCheatsProvider();
+    h.NativeOverlay = MakeAlbwNativeOverlayProvider();
     h.DspHaptics = kAlbwDspHaptics;
     h.TextureHashAliases = kAlbwTextureHashAliases;
     h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();

@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -1314,15 +1316,11 @@ void TestAlbwTitleProfileUiPolish() {
                 p.OverlayBootLayout.UnDimBottomFraction >= 0.32F &&
                 p.OverlayBootLayout.HideFooterLegend,
             "File Select boot modal must sit top-aligned above the unobstructed bottom Save Preview bar");
-    Require(p.OverlayZlTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
-                p.OverlayZlTab.DockLeftWhenUpperPanelActive &&
-                p.OverlayZlTab.Layout.HideFooterLegend &&
-                p.OverlayZlTab.Layout.HeightFraction <= 0.65F &&
-                p.OverlayZrTab.Layout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
-                p.OverlayZrTab.DockLeftWhenUpperPanelActive &&
-                p.OverlayZrTab.Layout.HideFooterLegend &&
-                p.OverlayZrTab.Layout.HeightFraction <= 0.65F,
-            "Gear and Items modals must center when empty and adaptively dock left beside the upper description card");
+    Require(!p.OverlayZlTab.Enabled() && !p.OverlayZrTab.Enabled() && !p.HasLowerQuickTapRules() &&
+                !p.OverlayStartOpensModal,
+            "No lower-screen tab or button may be tapped for the player: Items / Gear / Map are the native menu");
+    Require(!p.CornerMinimap.HasCrop(),
+            "The corner picture-in-picture minimap must stay off (the native round minimap replaces it)");
     Require(p.ModalPanelTransform.Valid() && p.ModalPanelTransform.HasCutout() &&
                 p.ModalPanelTransform.HasSuppressRect() &&
                 p.ModalPanelTransform.SuppressExitGracePasses > 0U &&
@@ -1358,7 +1356,509 @@ void TestAlbwTitleProfileUiPolish() {
             "Subtitle strip must enable upper-overlay-aware behind-text cinema scrim and place 2- and 3-line captions cleanly");
 }
 
+// --- Native menu / minimap -------------------------------------------------
+
+struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
+    float W = 1280.0F;
+    float H = 720.0F;
+    int Fills = 0;
+    int Texts = 0;
+    int Images = 0;
+    int Glyphs = 0;
+    std::vector<StarboardCtr::TitleOverlayScreenRegion> Regions;
+    std::vector<std::string> Strings;
+
+    [[nodiscard]] float Width() const noexcept override { return W; }
+    [[nodiscard]] float Height() const noexcept override { return H; }
+    void FillRect(const StarboardCtr::TitleOverlayRect&, uint32_t, float) override { ++Fills; }
+    void StrokeRect(const StarboardCtr::TitleOverlayRect&, uint32_t, float, float) override {}
+    void FillCircle(float, float, float, uint32_t) override {}
+    void StrokeCircle(float, float, float, uint32_t, float) override {}
+    void FillTriangle(float, float, float, float, float, float, uint32_t) override {}
+    [[nodiscard]] StarboardCtr::TitleOverlaySize MeasureText(StarboardCtr::TitleOverlayFont, float size,
+                                                             std::string_view text) override {
+        return {static_cast<float>(text.size()) * size * 0.5F, size};
+    }
+    void Text(StarboardCtr::TitleOverlayFont, float, float, float, uint32_t, std::string_view text,
+              float) override {
+        ++Texts;
+        Strings.emplace_back(text);
+    }
+    void Image(uint32_t, const StarboardCtr::TitleOverlayRect&, float, float, float, float, uint32_t) override {
+        ++Images;
+    }
+    void ButtonGlyph(uint32_t, float, float, float, float) override { ++Glyphs; }
+    void ScreenRegion(const StarboardCtr::TitleOverlayScreenRegion& region) override {
+        Regions.push_back(region);
+    }
+    [[nodiscard]] bool Has(std::string_view text) const {
+        for (const auto& s : Strings) {
+            if (s == text) return true;
+        }
+        return false;
+    }
+};
+
+void GiveItem(SyntheticAlbw& game, uint8_t item, uint32_t value) {
+    game.Mem.PutU32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataInventoryOffset +
+                        static_cast<uint32_t>(item) * 4U,
+                    value);
+}
+
+[[nodiscard]] uint32_t SlotRecord(uint32_t slot) {
+    return SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataSlotRecordsOffset +
+           slot * AlbwRuntimeHooks::kSlotRecordSize;
+}
+
+void MapPlayerData(SyntheticAlbw& game) {
+    game.Mem.MapRange(SyntheticAlbw::kPlayerData, 0x800U);
+    game.Mem.MapRange(SyntheticAlbw::kPlayerAction, 0x100U);
+    for (uint32_t slot = 0U; slot < 3U; ++slot) {
+        game.Mem.PutU8(SlotRecord(slot) + AlbwRuntimeHooks::kSlotRecordItemOffset, 0xFFU);
+        game.Mem.PutU8(SlotRecord(slot) + AlbwRuntimeHooks::kSlotRecordRequestOffset, 0xFEU);
+    }
+    game.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -10.5F);
+    game.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 43.25F);
+}
+
+// What the game's own slot update does with a request on the next frame.
+void RunGameSlotUpdate(SyntheticAlbw& game) {
+    for (uint32_t slot = 1U; slot < 3U; ++slot) {
+        const uint8_t request = game.Mem.GetU8(SlotRecord(slot) + AlbwRuntimeHooks::kSlotRecordRequestOffset);
+        if (request == 0xFEU) continue;
+        game.Mem.PutU8(SlotRecord(slot) + AlbwRuntimeHooks::kSlotRecordItemOffset, request);
+        game.Mem.PutU8(SlotRecord(slot) + AlbwRuntimeHooks::kSlotRecordRequestOffset, 0xFEU);
+    }
+}
+
+void TestNativeMenuLogic() {
+    namespace B = StarboardCtr::TitleOverlayButton;
+    // Assign / swap.
+    uint8_t y = AlbwInv::kNone;
+    uint8_t x = AlbwInv::kNone;
+    Require(AlbwAssignSlot(AlbwInv::kBow, false, y, x) && y == AlbwInv::kBow && x == AlbwInv::kNone,
+            "Y on an item puts it on Y");
+    Require(!AlbwAssignSlot(AlbwInv::kBow, false, y, x), "Y on the item already on Y changes nothing");
+    Require(AlbwAssignSlot(AlbwInv::kLamp, true, y, x) && x == AlbwInv::kLamp, "X on an item puts it on X");
+    Require(AlbwAssignSlot(AlbwInv::kLamp, false, y, x) && y == AlbwInv::kLamp && x == AlbwInv::kBow,
+            "Y on the item on X swaps the two buttons");
+    Require(AlbwInv::Assignable(AlbwInv::kBombs) && AlbwInv::Assignable(AlbwInv::kBottleLast) &&
+                !AlbwInv::Assignable(AlbwInv::kSword) && !AlbwInv::Assignable(AlbwInv::kShield) &&
+                !AlbwInv::Assignable(AlbwInv::kBell) && !AlbwInv::Assignable(AlbwInv::kBracelet) &&
+                !AlbwInv::Assignable(AlbwInv::kNone),
+            "Only the game's Y / X items are assignable");
+
+    // Cursor wraps on both axes.
+    Require(AlbwMoveCursor(0, B::Left) == 4 && AlbwMoveCursor(4, B::Right) == 0 &&
+                AlbwMoveCursor(0, B::Up) == 15 && AlbwMoveCursor(17, B::Down) == 2 &&
+                AlbwMoveCursor(7, 0U) == 7,
+            "Item cursor moves one cell and wraps");
+
+    // The grid lists every item once and only assignable ones.
+    for (size_t i = 0U; i < kAlbwMenuItems.size(); ++i) {
+        const auto& spec = kAlbwMenuItems[i];
+        if (spec.Item == AlbwInv::kNone) continue;
+        Require(AlbwInv::Assignable(spec.Item) && !spec.Name.empty() && !spec.Icon.empty(),
+                "Every grid item is assignable and named");
+        for (size_t j = i + 1U; j < kAlbwMenuItems.size(); ++j) {
+            Require(kAlbwMenuItems[j].Item != spec.Item, "No item appears twice in the grid");
+        }
+    }
+
+    AlbwMenuShared shared{};
+    StarboardCtr::TitleOverlayInput in{};
+    in.Seconds = 1.0;
+    // Not in gameplay: nothing is taken from the game.
+    in.Pressed = in.Held = B::Plus;
+    auto r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !r.HoldsGuest && r.SwallowButtons == 0U,
+            "Outside gameplay + stays the game's");
+    Require(!AlbwOverlayVisible(shared), "Nothing is drawn outside gameplay");
+
+    shared.Snapshot.PlayerValid = true;
+    shared.Snapshot.Inventory[AlbwInv::kBow] = 1U;
+    shared.Snapshot.Inventory[AlbwInv::kLamp] = 2U;
+    shared.Snapshot.SlotY = AlbwInv::kBow;
+    Require(AlbwOverlayVisible(shared), "The minimap shows during play");
+    shared.Menu.MinimapEnabled = false;
+    Require(!AlbwOverlayVisible(shared), "The minimap setting hides it");
+    shared.Menu.MinimapEnabled = true;
+
+    // Dialogue, events and the lower-screen panel keep the menu shut.
+    in.DialogVisible = true;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && r.SwallowButtons == 0U && !AlbwOverlayVisible(shared),
+            "Dialogue keeps the menu shut and hides the minimap");
+    in.DialogVisible = false;
+    in.LowerScreenShown = true;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !AlbwOverlayVisible(shared), "A lower-screen panel keeps the menu shut");
+    in.LowerScreenShown = false;
+    shared.Snapshot.EventActive = true;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && r.SwallowButtons == 0U, "An event keeps the menu shut");
+    shared.Snapshot.EventActive = false;
+    shared.Snapshot.MaxHp = 12U;
+    shared.Snapshot.Hp = 0U;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !AlbwOverlayVisible(shared), "Zero HP (death animation) hides minimap and menu");
+    shared.Snapshot.Hp = 12U;
+    in.Blocked = true;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open, "Another host interface keeps the menu shut");
+    in.Blocked = false;
+
+    // In gameplay without a press: + and - are hidden from the game, nothing else.
+    in.Pressed = 0U;
+    in.Held = B::A;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !r.HoldsGuest && r.SwallowButtons == (B::Plus | B::Minus),
+            "In gameplay only + and - are taken from the game");
+
+    // + opens on Items and holds the game.
+    in.Pressed = in.Held = B::Plus;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest &&
+                (r.SwallowButtons & (B::A | B::B | B::Y | B::Plus)) == (B::A | B::B | B::Y | B::Plus),
+            "+ opens the Items tab, holds the game and takes the pad");
+    Require(shared.Menu.ShownY == AlbwInv::kBow && shared.Menu.ShownX == AlbwInv::kNone,
+            "The menu opens showing the game's Y / X");
+
+    // R / L cycle tabs; ZR counts as R.
+    in.Pressed = in.Held = B::R;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Tab == AlbwMenuTab::Gear, "R goes to Gear");
+    in.Pressed = in.Held = B::R | B::ZR;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Tab == AlbwMenuTab::Map, "ZR + R is one step, to Map");
+    in.Pressed = in.Held = B::R;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Tab == AlbwMenuTab::Items, "R wraps to Items");
+    in.Pressed = in.Held = B::L;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Tab == AlbwMenuTab::Map, "L wraps to Map");
+    // Y on the Map tab assigns nothing.
+    in.Pressed = in.Held = B::Y;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Request.Pending, "Y / X do nothing outside the Items tab");
+    in.Pressed = in.Held = B::R;
+    (void)AlbwMenuHandleInput(shared, in);
+
+    // Move to the Lamp (cell 9) and press Y: one press, one request.
+    shared.Menu.Cursor = 8;
+    in.Pressed = 0U;
+    in.Held = in.Repeated = B::Right;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Cursor == 9 && kAlbwMenuItems[9].Item == AlbwInv::kLamp, "Right moves to the Lamp");
+    in.Repeated = 0U;
+    in.Pressed = in.Held = B::Y;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Request.Pending && shared.Request.Y == AlbwInv::kLamp &&
+                shared.Request.X == AlbwInv::kNone && shared.Menu.ShownY == AlbwInv::kLamp,
+            "One press of Y asks for the Lamp on Y");
+    // X is locked without the pouch.
+    shared.Request = {};
+    shared.Menu.Cursor = 0;
+    in.Pressed = in.Held = B::X;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Request.Pending && shared.Menu.ShownX == AlbwInv::kNone, "X is not offered before it is unlocked");
+    shared.Snapshot.Inventory[AlbwInv::kPouch] = 2U;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Request.Pending && shared.Request.X == AlbwInv::kBow, "X assigns once unlocked");
+    // An item the player does not own cannot be assigned.
+    shared.Request = {};
+    shared.Menu.Cursor = 2; // Hookshot, not owned
+    in.Pressed = in.Held = B::Y;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Request.Pending, "An item that is not owned cannot be assigned");
+    shared.Menu.Cursor = 14; // empty cell
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Request.Pending, "An empty cell assigns nothing");
+
+    // Drawing: the menu and the minimap.
+    RecordingCanvas canvas;
+    shared.Menu.Tab = AlbwMenuTab::Items;
+    shared.Menu.Cursor = 9;
+    detail::DrawMenu(canvas, shared, 2.0);
+    Require(canvas.Has("Items") && canvas.Has("Gear") && canvas.Has("Map") && canvas.Has("Lamp") &&
+                canvas.Images >= 2 && canvas.Regions.empty(),
+            "The Items tab draws the tabs, the icons and the highlighted item's name");
+    RecordingCanvas gearCanvas;
+    shared.Menu.Tab = AlbwMenuTab::Gear;
+    shared.Snapshot.Inventory[AlbwInv::kSword] = 3U;
+    shared.Snapshot.Inventory[AlbwInv::kTunic] = 2U;
+    shared.Snapshot.Hp = 20U;
+    shared.Snapshot.MaxHp = 24U;
+    shared.Snapshot.Rupees = 345U;
+    detail::DrawMenu(gearCanvas, shared, 2.0);
+    Require(gearCanvas.Has("Master Sword") && !gearCanvas.Has("Forgotten Sword") &&
+                gearCanvas.Has("Green Tunic") && gearCanvas.Has("Pouch") && gearCanvas.Has("Hearts  5 / 6") &&
+                gearCanvas.Has("345"),
+            "The Gear tab shows the best owned version of each piece, hearts and Rupees");
+    RecordingCanvas mapCanvas;
+    shared.Menu.Tab = AlbwMenuTab::Map;
+    detail::DrawMenu(mapCanvas, shared, 2.0);
+    Require(mapCanvas.Regions.size() == 1U && mapCanvas.Regions[0].Valid() && !mapCanvas.Regions[0].Round &&
+                mapCanvas.Regions[0].SourceBottom <= 216U,
+            "The Map tab shows the game's own map picture without its touch tab bar");
+    RecordingCanvas miniCanvas;
+    detail::DrawMinimap(miniCanvas, shared);
+    Require(miniCanvas.Regions.size() == 1U && miniCanvas.Regions[0].Valid() && miniCanvas.Regions[0].Round &&
+                miniCanvas.Regions[0].Target.X < 100.0F &&
+                miniCanvas.Regions[0].Target.Y + miniCanvas.Regions[0].Target.H < 720.0F &&
+                miniCanvas.Regions[0].Target.Y > 360.0F &&
+                ApproxEqual(miniCanvas.Regions[0].Target.W, miniCanvas.Regions[0].Target.H) &&
+                miniCanvas.Texts == 0,
+            "The minimap is one round region in the bottom-left corner");
+
+    // B closes; the game stays held for that frame and the pad stays taken.
+    in.Pressed = in.Held = B::B;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && r.HoldsGuest && (r.SwallowButtons & B::B) != 0U,
+            "B closes the menu without reaching the game");
+    in.Pressed = 0U;
+    in.Held = B::B;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.HoldsGuest && r.SwallowButtons == (B::Plus | B::Minus), "After closing the game runs again");
+    // - opens on the Map.
+    in.Pressed = in.Held = B::Minus;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map, "- opens the Map tab");
+    in.Pressed = in.Held = B::Minus;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open, "- closes it again");
+
+    // Minimap source: whole map when the scene is not placed, a square
+    // around the player (kept inside the map) when it is.
+    AlbwMapPlacement map;
+    map.Left = 42U; map.Top = 12U; map.Right = 240U; map.Bottom = 212U;
+    auto source = AlbwMinimapSourceFor(map, 5.0F, 5.0F, 38.0F);
+    Require(source.Left >= 42U && source.Right <= 240U && source.Top >= 12U && source.Bottom <= 212U &&
+                source.Right - source.Left == source.Bottom - source.Top && source.Right - source.Left >= 190,
+            "Unplaced scenes show the whole map as a square");
+    map.OriginX = 141.0F; map.OriginY = 112.0F; map.Scale = 1.0F;
+    source = AlbwMinimapSourceFor(map, 10.0F, -20.0F, 38.0F);
+    Require(source.Left == 113U && source.Right == 189U && source.Top == 54U && source.Bottom == 130U,
+            "Placed scenes centre the minimap on the player");
+    source = AlbwMinimapSourceFor(map, -500.0F, 900.0F, 38.0F);
+    Require(source.Left == 42U && source.Right == 118U && source.Bottom == 212U && source.Top == 136U,
+            "The minimap source stays inside the map picture");
+
+    // Hyrule / Lorule overworld calibration centres on Link and zooms in;
+    // dungeons fall back to the full map square.
+    const auto hyruleMap = AlbwMapPlacementFor(0);
+    const auto loruleMap = AlbwMapPlacementFor(1);
+    const auto dungeonMap = AlbwMapPlacementFor(2);
+    Require(hyruleMap.Scale > 0.5F && loruleMap.Scale == hyruleMap.Scale && dungeonMap.Scale == 0.0F,
+            "Overworld scenes carry calibrated tracking scale while dungeons show whole map");
+    const auto linkHouse = AlbwMinimapSourceFor(hyruleMap, 12.0F, 50.5F, 42.0F);
+    const float linkHouseCx = 0.5F * static_cast<float>(linkHouse.Left + linkHouse.Right);
+    const float linkHouseCy = 0.5F * static_cast<float>(linkHouse.Top + linkHouse.Bottom);
+    Require(std::fabs(linkHouseCx - 154.0F) <= 1.5F && std::fabs(linkHouseCy - 138.6F) <= 1.5F,
+            "Link's House minimap crop centres directly on Link's map icon");
+
+    // Map tab X button toggles corner minimap; Gear tab D-pad moves GearCursor;
+    // fractional hearts format cleanly.
+    shared.Menu.Open = true;
+    shared.Menu.Tab = AlbwMenuTab::Map;
+    shared.Menu.MinimapEnabled = true;
+    in.Pressed = in.Held = B::X;
+    in.Repeated = 0U;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap off");
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.MinimapEnabled, "X on Map tab toggles corner minimap back on");
+    shared.Menu.Tab = AlbwMenuTab::Gear;
+    shared.Menu.GearCursor = 0;
+    in.Pressed = 0U;
+    in.Held = in.Repeated = B::Right;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.GearCursor == 1, "Right navigates Gear tab cursor");
+    char heartBuf[48];
+    detail::FormatHeartsText(heartBuf, sizeof(heartBuf), 6U, 12U);
+    Require(std::string_view(heartBuf) == "Hearts  1.5 / 3", "Half-hearts format cleanly");
+}
+
+void TestNativeMenuGuestSync() {
+    for (size_t buildIndex = 0U; buildIndex < AlbwRuntimeHooks::kKnownBuilds.size(); ++buildIndex) {
+        SyntheticAlbw game(buildIndex);
+        MapPlayerData(game);
+        AlbwRuntimeHooks hooks;
+        AlbwRuntimeConfig config{};
+        AlbwMenuShared& shared = detail::MenuShared();
+        shared = {};
+        Require(hooks.ShouldUpdate(config), "A build that is not yet checked always updates");
+
+        GiveItem(game, AlbwInv::kBow, 1U);
+        GiveItem(game, AlbwInv::kLamp, 2U);
+        GiveItem(game, AlbwInv::kSword, 3U);
+        game.Mem.PutU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordItemOffset, AlbwInv::kBow);
+        game.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 4U);
+        game.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17);
+        const uint64_t serial = shared.Serial;
+        hooks.Update(game.Mem, config);
+        const AlbwGuestSnapshot& snap = shared.Snapshot;
+        Require(shared.Serial == serial + 1U && snap.PlayerValid && !snap.EventActive && snap.InGameplay(),
+                "Update fills a gameplay snapshot");
+        Require(snap.Inventory[AlbwInv::kBow] == 1U && snap.Inventory[AlbwInv::kLamp] == 2U &&
+                    snap.Inventory[AlbwInv::kSword] == 3U && snap.SlotY == AlbwInv::kBow &&
+                    snap.SlotX == AlbwInv::kNone && snap.Rupees == 123U && snap.Hp == 24U && snap.MaxHp == 24U &&
+                    snap.World == 4 && snap.Area == 17 && ApproxEqual(snap.PosX, -10.5F) &&
+                    ApproxEqual(snap.PosZ, 43.25F) && !snap.XUnlocked(),
+                "The snapshot carries inventory, Y / X, Rupees, hearts, scene and position");
+        Require(hooks.ShouldUpdate(config), "A verified build keeps updating with every feature off");
+
+        // A Y request is written as the game's own request and applied by the game.
+        const uint64_t writesBefore = game.Mem.Writes;
+        shared.Request = {true, AlbwInv::kLamp, AlbwInv::kNone, 0U};
+        hooks.Update(game.Mem, config);
+        Require(game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kLamp &&
+                    game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordForceOffset) == 1U &&
+                    game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordAllowSwapOffset) == 0U &&
+                    game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordItemOffset) == AlbwInv::kBow &&
+                    game.Mem.GetU8(SlotRecord(2U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == 0xFEU &&
+                    game.Mem.GetU8(SlotRecord(0U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == 0xFEU &&
+                    game.Mem.Writes > writesBefore && shared.Request.Pending,
+                "A request is queued on the Y record only; the item byte is the game's to change");
+        RunGameSlotUpdate(game);
+        hooks.Update(game.Mem, config);
+        Require(shared.Snapshot.SlotY == AlbwInv::kLamp && !shared.Request.Pending,
+                "Once the game applied it the request is done");
+        const uint64_t writesSettled = game.Mem.Writes;
+        hooks.Update(game.Mem, config);
+        Require(game.Mem.Writes == writesSettled, "No request, no writes");
+
+        // Swap: X unlocked, bow to X and lamp stays on Y, then swap both.
+        GiveItem(game, AlbwInv::kPouch, 2U);
+        hooks.Update(game.Mem, config);
+        shared.Request = {true, AlbwInv::kBow, AlbwInv::kLamp, 0U};
+        hooks.Update(game.Mem, config);
+        Require(game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kBow &&
+                    game.Mem.GetU8(SlotRecord(2U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kLamp,
+                "A swap asks both records");
+        RunGameSlotUpdate(game);
+        hooks.Update(game.Mem, config);
+        Require(shared.Snapshot.SlotY == AlbwInv::kBow && shared.Snapshot.SlotX == AlbwInv::kLamp &&
+                    !shared.Request.Pending,
+                "The swap lands on both buttons");
+
+        // Guards: not owned, X locked, sword, a blocking action, an unanswered request.
+        const auto writesFor = [&](AlbwSlotRequest request) {
+            const uint64_t before = game.Mem.Writes;
+            shared.Request = request;
+            hooks.Update(game.Mem, config);
+            return game.Mem.Writes - before;
+        };
+        Require(writesFor({true, AlbwInv::kHookshot, AlbwInv::kLamp, 0U}) == 0U && !shared.Request.Pending,
+                "An item that is not owned is refused");
+        Require(writesFor({true, AlbwInv::kSword, AlbwInv::kLamp, 0U}) == 0U && !shared.Request.Pending,
+                "The sword is never put on Y / X");
+        GiveItem(game, AlbwInv::kPouch, 0U);
+        hooks.Update(game.Mem, config);
+        Require(writesFor({true, AlbwInv::kLamp, AlbwInv::kBow, 0U}) == 0U && !shared.Request.Pending,
+                "X is refused while it is locked");
+        game.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 78);
+        Require(writesFor({true, AlbwInv::kLamp, AlbwInv::kNone, 0U}) == 0U && shared.Request.Pending,
+                "A request waits while the game would refuse it");
+        game.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+        hooks.Update(game.Mem, config);
+        Require(game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kLamp,
+                "and goes through once the action ends");
+        // The game never answers: the request is not repeated over its own
+        // pending byte and is dropped after the attempt limit.
+        const uint64_t stuckWrites = game.Mem.Writes;
+        for (uint32_t i = 0U; i < AlbwRuntimeHooks::kSlotRequestMaxAttempts + 2U; ++i) {
+            hooks.Update(game.Mem, config);
+        }
+        Require(game.Mem.Writes == stuckWrites && !shared.Request.Pending,
+                "An unanswered request is not rewritten and is dropped");
+        RunGameSlotUpdate(game);
+
+        // An event hides gameplay; an invalid player clears everything.
+        game.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
+        hooks.Update(game.Mem, config);
+        Require(shared.Snapshot.PlayerValid && shared.Snapshot.EventActive && !shared.Snapshot.InGameplay(),
+                "A running event is not gameplay");
+        game.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+        game.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 0U);
+        shared.Request = {true, AlbwInv::kLamp, AlbwInv::kNone, 0U};
+        hooks.Update(game.Mem, config);
+        Require(!shared.Snapshot.PlayerValid && !shared.Request.Pending,
+                "Without a valid player nothing is shown and nothing stays queued");
+        game.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
+        hooks.Update(game.Mem, config);
+        shared.Menu.Open = true;
+        shared.Request = {true, AlbwInv::kLamp, AlbwInv::kNone, 0U};
+        hooks.NoteStateRestored();
+        Require(!shared.Menu.Open && !shared.Request.Pending && !shared.Snapshot.PlayerValid,
+                "A restored state closes the menu and drops what was queued");
+        shared = {};
+    }
+
+    // The provider is registered and its minimap setting works.
+    const auto overlay = MakeAlbwNativeOverlayProvider();
+    Require(overlay.Enabled() && overlay.Visible != nullptr, "The title provides its native overlay");
+    detail::MenuShared() = {};
+    Require(!overlay.Visible(), "Nothing to draw before the game runs");
+    {
+        // Through the provider: a snapshot that stops being refreshed while
+        // the menu is closed stops being shown.
+        AlbwMenuShared& shared = detail::MenuShared();
+        shared.Snapshot.PlayerValid = true;
+        shared.Serial = 5U;
+        StarboardCtr::TitleOverlayInput idle{};
+        (void)overlay.HandleInput(idle);
+        Require(overlay.Visible(), "A fresh gameplay snapshot shows the minimap");
+        for (int i = 0; i < 100; ++i) {
+            (void)overlay.HandleInput(idle);
+        }
+        Require(!overlay.Visible(), "A stale snapshot is not shown");
+        RecordingCanvas canvas;
+        overlay.Draw(canvas, 1.0);
+        Require(canvas.Regions.empty() && canvas.Fills == 0, "and nothing is drawn for it");
+        shared.Snapshot.PlayerValid = true;
+        ++shared.Serial;
+        (void)overlay.HandleInput(idle);
+        overlay.Draw(canvas, 1.0);
+        Require(canvas.Regions.size() == 1U && canvas.Regions[0].Round, "The provider draws the minimap in play");
+    }
+    Require(kAlbwDisplayControlSettingRows[2].Key == "minimap" &&
+                kAlbwDisplayControlSettingRows[2].Category == "Display" &&
+                kAlbwDisplayControlSettingRows[2].Options.size() == 2U &&
+                kAlbwDisplayControlSettingRows[2].Options[0].Name == "On" &&
+                !kAlbwDisplayControlSettingRows[2].Options[0].FileValue.has_value(),
+            "Settings -> Display -> Minimap exists and defaults to On");
+    bool listed = false;
+    for (const auto& row : MakeAlbwSettingsProvider().Rows) {
+        listed = listed || row.Key == "minimap";
+    }
+    Require(listed, "The Minimap row is in the title's settings");
+    detail::MenuShared() = {};
+    Require(detail::MenuShared().Menu.MinimapEnabled, "The minimap is on by default");
+    OnAlbwSettingChanged("minimap", 1);
+    Require(!detail::MenuShared().Menu.MinimapEnabled, "Minimap Off hides it");
+    OnAlbwSettingChanged("minimap", 0);
+    Require(detail::MenuShared().Menu.MinimapEnabled, "Minimap On shows it");
+    detail::MenuShared() = {};
+}
+
 } // namespace
+
+// The host runtime's side of starboard_title_overlay.h, for a test build
+// that links no runtime.
+namespace StarboardCtr {
+uint32_t RegisterTitleOverlayTexture(uint32_t, std::span<const uint8_t>, uint32_t, uint32_t) { return 7U; }
+void UnregisterTitleOverlayTexture(uint32_t) {}
+std::optional<std::vector<uint8_t>> ReadTitleGameFile(std::string_view) { return std::nullopt; }
+std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::string_view) {
+    TitleOverlayPixels pixels;
+    pixels.Width = 32U;
+    pixels.Height = 32U;
+    pixels.Rgba8.assign(32U * 32U * 4U, 0xFFU);
+    return pixels;
+}
+void ReleaseTitleLayoutArchive() {}
+} // namespace StarboardCtr
 
 int main() {
     TestSignaturesAndRegionDetection();
@@ -1368,6 +1868,8 @@ int main() {
     TestHybridHdRumble();
     TestProviderBridge();
     TestAlbwTitleProfileUiPolish();
+    TestNativeMenuLogic();
+    TestNativeMenuGuestSync();
 
     if (gFailures == 0) {
         std::printf("albw_hooks_tests: all passed\n");

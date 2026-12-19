@@ -14,6 +14,7 @@
 //   - North America v0 (CTR-P-BZLE, title 00040000000EC300)
 //   - Japan v0         (CTR-P-BZLJ, title 00040000000EC200)
 
+#include "albw_native_menu.h"
 #include "starboard_hd_rumble.h"
 #include "starboard_title_hooks.h"
 
@@ -39,6 +40,7 @@ enum class AlbwBuildRegion : uint8_t {
 
 struct AlbwRuntimeConfig {
     bool WidescreenFrustumEnabled = true;
+    bool MinimapEnabled = true;
     // 0 = Normal (1.00x), 1 = Close (1.15x), 2 = Far (0.88x), 3 = Very far (0.80x).
     int CameraDistanceIndex = 0;
     bool LowHpRumble = false;
@@ -127,6 +129,19 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kEnergyGaugeValueOffset = 0x10U;
     static constexpr uint32_t kEnergyGaugeDelayOffset = 0x20U;
     static constexpr uint32_t kEnergyGaugeHasScrollOffset = 0x38U;
+    // Item stock (one u32 per inventory index), world position, and the
+    // three button slot records {owner; s8 slot; u8 item; s8 request; u8 held;
+    // u8 allowSwap; u8 force} (sword, Y, X) the native menu reads and requests.
+    static constexpr uint32_t kPlayerDataPositionOffset = 0x3D0U;
+    static constexpr uint32_t kPlayerDataInventoryOffset = 0x434U;
+    static constexpr uint32_t kPlayerDataSlotRecordsOffset = 0x694U;
+    static constexpr uint32_t kSlotRecordSize = 12U;
+    static constexpr uint32_t kSlotRecordItemOffset = 5U;
+    static constexpr uint32_t kSlotRecordRequestOffset = 6U;
+    static constexpr uint32_t kSlotRecordAllowSwapOffset = 8U;
+    static constexpr uint32_t kSlotRecordForceOffset = 9U;
+    static constexpr uint8_t kSlotRequestNone = 0xFEU;
+    static constexpr uint32_t kSlotRequestMaxAttempts = 180U;
     static constexpr uint32_t kPlayerActionIdOffset = 0x42U;
     static constexpr uint32_t kPlayerActionInvincibleOffset = 0xB0U;
 
@@ -337,15 +352,10 @@ class AlbwRuntimeHooks {
         if (mStats.SignatureChecked && !mStats.SignatureMatches) {
             return false;
         }
-        return !mStats.SignatureChecked ||
-               config.WidescreenFrustumEnabled ||
-               config.CameraDistanceIndex != 0 ||
-               config.AnyCheatEnabled() ||
-               HasPatchedHooks() ||
-               mFrustumSaved.Active ||
-               mInvincibleWasApplied ||
-               !IsZoomSettledAtNormal() ||
-               IsRumbleEnabled();
+        // A verified build always updates: the native menu and minimap read
+        // their state here every guest frame.
+        (void)config;
+        return true;
     }
 
     [[nodiscard]] static constexpr uint8_t LowHealthThreshold(uint8_t maxHp) noexcept {
@@ -362,6 +372,9 @@ class AlbwRuntimeHooks {
     }
 
     void NoteStateRestored() noexcept {
+        detail::MenuShared().Snapshot = {};
+        detail::MenuShared().Request = {};
+        detail::MenuShared().Menu.Open = false;
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.Region = AlbwBuildRegion::Unknown;
@@ -380,6 +393,8 @@ class AlbwRuntimeHooks {
         mActiveTargetZoom = config.TargetCameraZoom();
 
         if (!EnsureSignatureChecked(memory) || mBuild == nullptr) {
+            detail::MenuShared().Snapshot.PlayerValid = false;
+            ++detail::MenuShared().Serial;
             return;
         }
 
@@ -410,7 +425,12 @@ class AlbwRuntimeHooks {
             config.AnyCheatEnabled() || mInvincibleWasApplied || rumbleOn;
 
         PlayerContext playerCtx{};
-        const bool hasPlayerCtx = needPlayerCtx && ReadValidPlayerContext(memory, playerCtx);
+        const bool playerCtxValid = ReadValidPlayerContext(memory, playerCtx);
+        const bool hasPlayerCtx = needPlayerCtx && playerCtxValid;
+
+        // 0. Native menu / minimap: read what they show, apply a queued Y / X
+        //    request the way the game's own item screen does.
+        SyncNativeMenu(memory, playerCtxValid, playerCtx, detail::MenuShared());
 
         // 3. Built-in RAM-only cheats (strictly guarded by valid in-game PlayerContext).
         if (hasPlayerCtx) {
@@ -424,6 +444,12 @@ class AlbwRuntimeHooks {
         } else {
             ResetRumbleState();
         }
+    }
+
+    // The game refuses a slot request while one of these actions runs (its
+    // own request function checks the same ids).
+    [[nodiscard]] static constexpr bool ActionBlocksSlotRequest(int16_t actionId) noexcept {
+        return (actionId >= 77 && actionId <= 80) || actionId == 82;
     }
 
     template <typename GuestState, typename Memory>
@@ -696,6 +722,87 @@ class AlbwRuntimeHooks {
             ++mStats.FrustumPassthroughCalls;
         }
         return branchOrig();
+    }
+
+    template <typename Memory>
+    void SyncNativeMenu(Memory& memory, bool playerCtxValid, const PlayerContext& ctx,
+                        AlbwMenuShared& shared) const noexcept {
+        AlbwGuestSnapshot snapshot{};
+        ++shared.Serial;
+        if (!playerCtxValid) {
+            shared.Snapshot = snapshot;
+            shared.Request = {};
+            return;
+        }
+        const uint32_t slotY = ctx.PlayerData + kPlayerDataSlotRecordsOffset + kSlotRecordSize;
+        const uint32_t slotX = slotY + kSlotRecordSize;
+        bool ok = true;
+        for (size_t i = 0U; i < snapshot.Inventory.size(); ++i) {
+            uint32_t value = 0U;
+            ok = ok && ReadU32(memory, ctx.PlayerData + kPlayerDataInventoryOffset +
+                                           static_cast<uint32_t>(i) * 4U, value);
+            snapshot.Inventory[i] = static_cast<uint8_t>(std::min<uint32_t>(value, 255U));
+        }
+        ok = ok && ReadU8(memory, slotY + kSlotRecordItemOffset, snapshot.SlotY) &&
+             ReadU8(memory, slotX + kSlotRecordItemOffset, snapshot.SlotX) &&
+             ReadU16(memory, ctx.PlayerData + kPlayerDataRupeesOffset, snapshot.Rupees);
+        uint32_t position[3]{};
+        for (uint32_t i = 0U; i < 3U; ++i) {
+            ok = ok && ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + i * 4U, position[i]);
+        }
+        if (!ok) {
+            shared.Snapshot = {};
+            shared.Request = {};
+            return;
+        }
+        snapshot.PosX = std::bit_cast<float>(position[0]);
+        snapshot.PosY = std::bit_cast<float>(position[1]);
+        snapshot.PosZ = std::bit_cast<float>(position[2]);
+        snapshot.Hp = ctx.Hp;
+        snapshot.MaxHp = ctx.MaxHp;
+        snapshot.PlayerValid = true;
+        snapshot.EventActive = IsCutsceneOrEventActive(memory);
+        uint32_t stageMgr = 0U;
+        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr)) {
+            uint8_t world = 0U;
+            int32_t area = 0;
+            if (ReadU8(memory, stageMgr + kStageMgrWorldOffset, world) &&
+                ReadS32(memory, stageMgr + kStageMgrAreaOffset, area)) {
+                snapshot.World = static_cast<int8_t>(world);
+                snapshot.Area = area;
+            }
+        }
+
+        AlbwSlotRequest& request = shared.Request;
+        if (request.Pending) {
+            const auto valid = [&snapshot](uint8_t item) noexcept {
+                return item == AlbwInv::kNone || (AlbwInv::Assignable(item) && snapshot.Owns(item));
+            };
+            int16_t actionId = 0;
+            const bool settled = snapshot.SlotY == request.Y && snapshot.SlotX == request.X;
+            if (settled || !valid(request.Y) || !valid(request.X) ||
+                (request.X != AlbwInv::kNone && !snapshot.XUnlocked()) ||
+                ++request.Attempts > kSlotRequestMaxAttempts) {
+                request = {};
+            } else if (ReadS16(memory, ctx.PlayerAction + kPlayerActionIdOffset, actionId) &&
+                       !ActionBlocksSlotRequest(actionId)) {
+                // The game's own request: {request = item, allowSwap = 0,
+                // force = 1}; its slot update applies it on the next frame.
+                const auto ask = [&](uint32_t record, uint8_t current, uint8_t wanted) noexcept {
+                    uint8_t queued = kSlotRequestNone;
+                    if (current == wanted || !ReadU8(memory, record + kSlotRecordRequestOffset, queued) ||
+                        queued != kSlotRequestNone) {
+                        return;
+                    }
+                    (void)WriteHostU8(memory, record + kSlotRecordAllowSwapOffset, 0U);
+                    (void)WriteHostU8(memory, record + kSlotRecordForceOffset, 1U);
+                    (void)WriteHostU8(memory, record + kSlotRecordRequestOffset, wanted);
+                };
+                ask(slotY, snapshot.SlotY, request.Y);
+                ask(slotX, snapshot.SlotX, request.X);
+            }
+        }
+        shared.Snapshot = snapshot;
     }
 
     template <typename Memory>
@@ -1219,12 +1326,19 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 4> kAlbwCameraDistan
     {"Very far", std::string_view("very_far")},
 }};
 
-inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 2> kAlbwDisplayControlSettingRows{{
+inline constexpr std::array<StarboardCtr::TitleCheatOption, 2> kAlbwMinimapOptions{{
+    {"On", std::nullopt},
+    {"Off", std::string_view("off")},
+}};
+
+inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwDisplayControlSettingRows{{
     {"camera_distance", "camera_distance", "ALBW_CAMERA_DISTANCE", "Camera distance",
      "Adjust camera zoom distance during gameplay (auto-resets in cutscenes)",
      kAlbwCameraDistanceOptions, "Camera"},
     {"low_hp_rumble", "low_hp_rumble", "ALBW_LOW_HP_RUMBLE", "Low-health heartbeat",
      "Subtle HD Rumble heartbeat pulse when health is critically low", {}, "Controls"},
+    {"minimap", "minimap", "ALBW_MINIMAP", "Minimap",
+     "Round minimap in the bottom-left corner during play", kAlbwMinimapOptions, "Display"},
 }};
 
 inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwCheatRows{{
@@ -1239,6 +1353,10 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwCheatRows{{
 [[nodiscard]] inline bool ApplyAlbwRuntimeSetting(AlbwRuntimeConfig& config,
                                                   std::string_view key,
                                                   int valueIndex) noexcept {
+    if (key == "minimap") {
+        config.MinimapEnabled = (valueIndex != 1);
+        return true;
+    }
     if (key == "camera_distance") {
         config.CameraDistanceIndex = std::clamp(valueIndex, 0, 3);
         return true;
@@ -1287,6 +1405,7 @@ inline void DefaultTriggerAlbwRumble(StarboardCtr::HdRumblePreset preset,
 
 inline void OnAlbwRuntimeSettingChanged(std::string_view key, int valueIndex) noexcept {
     (void)ApplyAlbwRuntimeSetting(detail::RuntimeState().Config, key, valueIndex);
+    detail::MenuShared().Menu.MinimapEnabled = detail::RuntimeState().Config.MinimapEnabled;
 }
 
 [[nodiscard]] inline StarboardCtr::TitleCheatsProvider MakeAlbwCheatsProvider(
