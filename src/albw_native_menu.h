@@ -305,7 +305,8 @@ inline constexpr uint16_t kAlbwDungeonRoomMapRight = 242U;
 inline constexpr uint16_t kAlbwDungeonRoomMapBottom = 195U;
 
 [[nodiscard]] constexpr AlbwMapCrop AlbwMapTabCropFor(int8_t world) noexcept {
-    if (AlbwIsOverworld(world) || world < 0) {
+    // A house (scene group 2) keeps the overworld map on its lower screen.
+    if (!AlbwIsDungeon(world)) {
         return {kAlbwMapPageLeft, kAlbwMapPageTop, kAlbwMapPageRight, kAlbwMapPageBottom};
     }
     return {kAlbwDungeonMapPageLeft, kAlbwDungeonMapPageTop,
@@ -791,7 +792,8 @@ struct MenuPalette {
     uint32_t Bar = Rgba(208, 162, 64, 255);
     uint32_t BarEdge = Rgba(126, 86, 30, 255);
     uint32_t BarText = Rgba(84, 54, 18, 255);
-    uint32_t Accent = Rgba(255, 246, 204);
+    uint32_t Accent = Rgba(255, 214, 64);
+    uint32_t AccentEdge = Rgba(72, 40, 14);
     uint32_t Text = Rgba(250, 240, 212);
     uint32_t TextSoft = Rgba(214, 196, 160);
 };
@@ -826,8 +828,11 @@ inline void DrawCursor(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalet
     const StarboardCtr::TitleOverlayRect around{cell.X - grow, cell.Y - grow, cell.W + grow * 2.0F,
                                                 cell.H + grow * 2.0F};
     const float length = std::min(cell.W, cell.H) * 0.30F;
-    DrawBrackets(canvas, {around.X + 1.5F * s, around.Y + 1.5F * s, around.W, around.H}, palette.PanelShade, length,
-                 5.0F * s);
+    // Gold brackets with a dark edge, like the game's own cursor: they read
+    // on the parchment as well as on the red gear board.
+    const float edge = 2.0F * s;
+    DrawBrackets(canvas, {around.X - edge, around.Y - edge, around.W + edge * 2.0F, around.H + edge * 2.0F},
+                 palette.AccentEdge, length + edge * 2.0F, 5.0F * s + edge * 2.0F);
     DrawBrackets(canvas, around, palette.Accent, length, 5.0F * s);
 }
 

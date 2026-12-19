@@ -15,7 +15,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | | |
 | --- | --- |
 | **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, and adjustable Camera Distance |
-| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD & compact dialogue boxes, full-screen cinema subtitles with gradient backdrop for story murals, optional auto-hiding corner minimap, unobstructed File Select save preview bar, and native single-screen Map / side-by-side Gear & Items modals |
+| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD & compact dialogue boxes, full-screen story subtitles in outlined text, an optional round corner minimap, unobstructed File Select save preview bar, and a native single-screen **Items / Gear / Map** menu drawn in the game's own style |
 | **Controls & Haptics** | Joy-Con and Pro Controller, custom button mapping, HD Rumble (including optional low-health heartbeat), Switch keyboard (`swkbd`), and handheld touchscreen |
 | **In-Game Menu** | Hold **L3 + R3** for Display, Appearance (Tunic & Cap colours), Controls, Camera, Audio, Cheats, Save States, and System settings |
 | **Texture Packs** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra packs into subfolders under `textures/` and toggle or reorder priority live in **Display > Texture packs** |
@@ -51,11 +51,12 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | Input | Action |
 | --- | --- |
-| **Minus (`-`)** | Toggle centred Hyrule Map modal (press **B** or **Minus** to close) |
-| **L** | Open or close **Gear** modal with side-by-side item descriptions (press **R** for Items, **Minus** for Map, or **B** to close) |
-| **R** | Open or close **Items** modal with side-by-side item descriptions (navigate with Stick / D-pad, assign with **X** / **Y**, press **L** for Gear or **B** to close) |
-| **ZL / ZR** | 3DS **L** (Pegasus Boots) and **R** (Shield) on the Switch triggers (customisable in **Controls > Button mapping**) |
-| **Touchscreen** | Direct 1:1 touch input on any open modal (handheld) |
+| **Plus (`+`)** | Open the menu on **Items** (**L** / **R** switch between Items, Gear and Map, **B** closes) |
+| **Minus (`-`)** | Open the menu on **Map** |
+| **Plus** again in the menu, or hold **Plus** during play | The game's own **Pause** screen (Continue / Quit) |
+| **Y / X** on Items | Put the highlighted item on that button in one press |
+| **X** on Map | Show or hide the corner minimap (**A** opens the game's own map page for zoom and pins) |
+| **L / R** during play | 3DS **L** (Pegasus Boots) and **R** (Shield) (customisable in **Controls > Button mapping**) |
 | **Hold L3 + R3** | Open the Starboard Settings menu (Display, Appearance, Controls, Camera, Audio, Cheats, Save States, and System) |
 
 ## SD card layout

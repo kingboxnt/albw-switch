@@ -1744,6 +1744,16 @@ void TestNativeMenuLogic() {
             "Scene group 9 is the first dungeon; houses and overworlds are not dungeons");
     Require(houseMap.Scale == 0.0F && houseMap.Left == hyruleMap.Left && houseMap.Top == hyruleMap.Top,
             "A house keeps the overworld map picture");
+    {
+        const auto houseTab = AlbwMapTabCropFor(2);
+        const auto hyruleTab = AlbwMapTabCropFor(0);
+        const auto dungeonTab = AlbwMapTabCropFor(9);
+        Require(houseTab.Left == hyruleTab.Left && houseTab.Top == hyruleTab.Top &&
+                    houseTab.Right == hyruleTab.Right && houseTab.Bottom == hyruleTab.Bottom,
+                "The Map tab in a house crops the overworld map page");
+        Require(dungeonTab.Left != hyruleTab.Left || dungeonTab.Bottom != hyruleTab.Bottom,
+                "Only a dungeon uses the dungeon map page");
+    }
     Require(dungeonMap.Top >= 29U && dungeonMap.Left >= 72U && dungeonMap.Right <= 249U &&
                 dungeonMap.Bottom <= 197U &&
                 dungeonMap.Right - dungeonMap.Left == dungeonMap.Bottom - dungeonMap.Top,
