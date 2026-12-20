@@ -565,6 +565,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.ProbeLeft = 2.0F; sub.ProbeTop = 48.0F;
         sub.ProbeRight = 318.0F; sub.ProbeBottom = 192.0F;
         sub.MaxProbeDrawWidth = 316.0F; sub.MaxProbeDrawHeight = 144.0F;
+        sub.RequiredTextureWidth = 512U;
+        sub.RequiredTextureHeight = 1024U;
         sub.SubtitleSpec.SrcLeft = 2.0F;
         sub.SubtitleSpec.SrcTop = 48.0F;
         sub.SubtitleSpec.SrcRight = 318.0F;

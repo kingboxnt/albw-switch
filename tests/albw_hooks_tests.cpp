@@ -1435,8 +1435,10 @@ void TestAlbwTitleProfileUiPolish() {
                 sub.SrcLeft <= 2.0F && sub.SrcRight >= 318.0F &&
                 sub.MaxDrawHeight >= sub.SrcBottom - sub.SrcTop && sub.OutlinePixels > 0.0F &&
                 sub.AlignBottomToContent && sub.RequiredTextureWidth == 512U && sub.RequiredTextureHeight == 1024U &&
+                p.LowerAutoModeRules[1].RequiredTextureWidth == 512U &&
+                p.LowerAutoModeRules[1].RequiredTextureHeight == 1024U &&
                 sub.TargetBottomY >= 234.0F && sub.TargetBottomY <= 238.0F,
-            "Subtitle strip must be backdrop-free, content-bottom-aligned, font-sheet-filtered, and slightly lower");
+            "Subtitle strip must be backdrop-free, content-bottom-aligned, font-sheet-filtered on both probe and lift, and slightly lower");
 }
 
 // --- Native menu / minimap -------------------------------------------------
