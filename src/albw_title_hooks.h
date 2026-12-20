@@ -1,6 +1,8 @@
 #pragma once
 
 #include "albw_runtime_hooks.h"
+#include "albw_text_patches.h"
+#include "albw_hud_sharpen.h"
 #include "albw_texture_cosmetics.h"
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
@@ -141,6 +143,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenCenteredOverlay = true;
     p.BottomScreenAutoHideAfterBoot = true;
     p.BottomScreenOverlayMinBootDraws = 10U;
+    // The file menu builds up over its first frames (a bare panel, then its
+    // contents): it opens once it has been there for six frames.
+    p.BottomScreenOverlayBootEnterFrames = 6U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
     // Keep base and boot modal layouts identical (top-aligned 61% height) so
@@ -152,6 +157,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // lower-screen tab is opened by hand and nothing is tapped for the player.
     p.OverlayStartOpensModal = false;
     p.OverlayStyledModalChrome = true;
+    // The file menu and the prompts fade to black with the game: their
+    // frame is the dark one, so no bright outline is left standing.
+    p.OverlayModalDarkRim = true;
     p.OverlayHideTouchCursorHint = true;
     // The overworld streams the next area's data on a loader thread during
     // play: the host reads it from the card on a worker so the game loop
@@ -537,7 +545,8 @@ inline void RegisterTitleHooks() noexcept {
     h.NativeOverlay = MakeAlbwNativeOverlayProvider();
     h.DspHaptics = kAlbwDspHaptics;
     h.TextureHashAliases = kAlbwTextureHashAliases;
-    h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();
+    h.TextureColorTransform = MakeAlbwTextureHooks();
+    h.PatchDecompressedData = &AlbwPatchMessageText;
     StarboardCtr::SetTitleHooks(h);
 }
 

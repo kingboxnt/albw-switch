@@ -372,6 +372,12 @@ inline constexpr double kAlbwMapCloseSeconds = 0.24;
 inline constexpr double kAlbwMinimapGraceSeconds = 1.5;
 // Host frames without the game's map picture before the minimap goes.
 inline constexpr uint8_t kAlbwMinimapMissingFrames = 4U;
+// The lower screen's picture is kept (AlbwMenuState::PictureHeld) for at
+// most this long, and, once the game's lower screen was off its map, until
+// the map has been back and bright for this many host frames (the game
+// fades it back in over a few).
+inline constexpr double kAlbwPictureHoldSeconds = 12.0;
+inline constexpr uint8_t kAlbwPictureHoldCleanFrames = 10U;
 // The time the minimap takes to come up out of the dark.
 inline constexpr double kAlbwMinimapFadeSeconds = 0.22;
 
@@ -748,6 +754,20 @@ struct AlbwMenuState {
     // The game has its shade over the lower screen: the minimap waits for
     // the map to be bright again instead of showing it dark.
     bool LowerShaded = false;
+    // The lower screen's last bright map picture is kept on screen
+    // (TitleNativeOverlayProvider::HoldLowerPicture) from the moment the
+    // game shades its lower screen or shows something else there: a new
+    // item flies into the item screen for a few seconds after a talk, and
+    // the minimap goes on showing the map as it was. HeldMapGone: the lower
+    // screen was off its map in this hold, so the minimap's view is kept
+    // with the picture. LowerClean: last frame's lower screen was a bright
+    // map.
+    bool PictureHeld = false;
+    bool HeldMapGone = false;
+    bool LowerClean = false;
+    double HeldAt = 0.0;
+    int HeldWorld = 0;
+    uint8_t HeldCleanFrames = 0U;
     // When the minimap last came up, to bring it in gently.
     bool MinimapWasUp = false;
     double MinimapUpAt = -1000.0;
@@ -919,6 +939,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     menu.LowerScreenShown = input.LowerScreenShown;
     menu.LowerHudPresent = input.LowerHudPresent;
     menu.HideHud = input.HideHud;
+    const AlbwMapPoint playerBefore = menu.Player;
+    const AlbwMapView viewBefore = menu.MapView;
+    const auto objectiveBefore = menu.Objective;
     {
         const AlbwMapPlacement placement = AlbwMapPlacementFor(snapshot.World);
         if (!snapshot.PlayerValid || AlbwIsDungeon(snapshot.World) || snapshot.World < 0) {
@@ -951,7 +974,38 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     }
     // Outdoors and in houses the game's lower screen is its map, until it
     // shows something else there; a dungeon's is its own.
-    if (menu.MapView.Seen || AlbwIsDungeon(snapshot.World) || snapshot.World < 0) {
+    const bool mapShown = menu.MapView.Seen || AlbwIsDungeon(snapshot.World) || snapshot.World < 0;
+    {
+        // The picture from before is kept while the lower screen is shaded
+        // or off its map (see PictureHeld).
+        const bool clean = mapShown && !menu.LowerShaded && snapshot.PlayerValid;
+        const bool free = !menu.Open && !menu.CloseToMinimap && !input.LowerScreenShown && snapshot.PlayerValid &&
+                          menu.MinimapEnabled && !menu.HideHud;
+        if (menu.PictureHeld) {
+            menu.HeldMapGone = menu.HeldMapGone || !mapShown;
+            menu.HeldCleanFrames = clean ? static_cast<uint8_t>(std::min<int>(menu.HeldCleanFrames + 1, 255)) : 0U;
+            if (!free || snapshot.World != menu.HeldWorld || input.Seconds - menu.HeldAt > kAlbwPictureHoldSeconds ||
+                (clean && (!menu.HeldMapGone || menu.HeldCleanFrames >= kAlbwPictureHoldCleanFrames))) {
+                menu.PictureHeld = false;
+                menu.HeldMapGone = false;
+            }
+        } else if (free && menu.LowerClean && !clean) {
+            menu.PictureHeld = true;
+            menu.HeldMapGone = !mapShown;
+            menu.HeldAt = input.Seconds;
+            menu.HeldWorld = snapshot.World;
+            menu.HeldCleanFrames = 0U;
+        }
+        menu.LowerClean = clean;
+    }
+    if (menu.PictureHeld && menu.HeldMapGone) {
+        // The kept picture goes with the view it was taken in.
+        menu.Player = playerBefore;
+        menu.MapView = viewBefore;
+        menu.Objective = objectiveBefore;
+        menu.MapMissingFrames = 0U;
+        menu.MapOnLower = true;
+    } else if (mapShown) {
         menu.MapMissingFrames = 0U;
         menu.MapOnLower = true;
     } else if (menu.MapMissingFrames < kAlbwMinimapMissingFrames) {
@@ -1213,6 +1267,19 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     return menu.MinimapEnabled && !menu.HideHud && snapshot.PlayerValid && alive &&
            (!snapshot.EventActive || menu.EventGrace) && !menu.DialogVisible && !menu.LowerScreenShown &&
            menu.LowerHudPresent && menu.MapOnLower && !menu.LowerShaded;
+}
+
+// What the runtime does with the lower screen's picture: kept as it was
+// while PictureHeld, and otherwise kept up to date all through play, shown
+// or not, so that a hold that starts during a talk has the map from before.
+[[nodiscard]] inline StarboardCtr::TitleOverlayLowerPicture AlbwLowerPictureMode(
+    const AlbwMenuShared& shared) noexcept {
+    using Mode = StarboardCtr::TitleOverlayLowerPicture;
+    const AlbwMenuState& menu = shared.Menu;
+    if (menu.PictureHeld) {
+        return Mode::Held;
+    }
+    return shared.Snapshot.PlayerValid && menu.MinimapEnabled && !menu.HideHud ? Mode::Fresh : Mode::AsShown;
 }
 
 [[nodiscard]] inline bool AlbwOverlayVisible(const AlbwMenuShared& shared) noexcept {
@@ -2234,6 +2301,7 @@ inline void DrawMenuFlight(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwM
         return AlbwMenuHandleInput(shared, input);
     };
     provider.Visible = []() noexcept -> bool { return AlbwOverlayVisible(detail::MenuShared()); };
+    provider.LowerPicture = []() noexcept { return AlbwLowerPictureMode(detail::MenuShared()); };
     provider.Draw = [](StarboardCtr::TitleOverlayCanvas& canvas, double seconds) noexcept {
         AlbwMenuShared& shared = detail::MenuShared();
         if (canvas.Height() > 0.0F) {

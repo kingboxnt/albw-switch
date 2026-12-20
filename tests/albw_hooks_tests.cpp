@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -1345,6 +1346,9 @@ void TestAlbwTitleProfileUiPolish() {
                 p.OverlayBootLayout.UnDimBottomFraction >= 0.32F &&
                 p.OverlayBootLayout.HideFooterLegend,
             "File Select boot modal must sit top-aligned above the unobstructed bottom Save Preview bar");
+    Require(p.BottomScreenOverlayBootEnterFrames >= 4U && p.BottomScreenOverlayBootEnterFrames <= 10U &&
+                p.OverlayModalDarkRim,
+            "The file menu opens once it is complete, in a frame that leaves nothing bright on a fade to black");
     Require(!p.OverlayZlTab.Enabled() && !p.OverlayZrTab.Enabled() && !p.HasLowerQuickTapRules() &&
                 !p.OverlayStartOpensModal,
             "No lower-screen tab or button may be tapped for the player: Items / Gear / Map are the native menu");
@@ -2472,22 +2476,67 @@ void TestNativeMenuMapPointer() {
         step.Seconds = 82.0;
         (void)AlbwMenuHandleInput(walk, step);
         Require(AlbwMinimapUp(walk), "and it is back with the play");
-        // The game's lower screen shows something else (a new item): the
-        // minimap goes rather than show that, and comes back with the map.
+        // The game's lower screen shows something else (a new item flies
+        // into the item screen): the map's last picture is kept and the
+        // minimap stays, with the view it had.
+        const AlbwMapView keptView = walk.Menu.MapView;
+        Require(!walk.Menu.PictureHeld && keptView.Seen, "Nothing is kept while the map is on the lower screen");
+        Require(AlbwLowerPictureMode(walk) == StarboardCtr::TitleOverlayLowerPicture::Fresh,
+                "In play the lower screen's picture is kept up to date");
         step.LowerMarkCount = 0U;
-        for (int i = 0; i < kAlbwMinimapMissingFrames; ++i) {
+        for (int i = 0; i < 3 * 60; ++i) {
             step.Seconds += 1.0 / 60.0;
             (void)AlbwMenuHandleInput(walk, step);
-            Require(AlbwMinimapUp(walk), "A few frames without the map's picture change nothing");
+            Require(AlbwLowerPictureMode(walk) == StarboardCtr::TitleOverlayLowerPicture::Held,
+                    "The runtime is told to keep the picture");
+            Require(walk.Menu.PictureHeld && AlbwMinimapUp(walk) && walk.Menu.MapView.Seen &&
+                        walk.Menu.MapView.Left == keptView.Left && walk.Menu.MapView.Top == keptView.Top,
+                    "With the game's lower screen off its map the minimap keeps the map as it was");
+        }
+        // The map fades back in: the kept picture stays a few frames more.
+        step.LowerMarkCount = 1U;
+        for (int i = 0; i + 1 < kAlbwPictureHoldCleanFrames; ++i) {
+            step.Seconds += 1.0 / 60.0;
+            (void)AlbwMenuHandleInput(walk, step);
+            Require(walk.Menu.PictureHeld && AlbwMinimapUp(walk), "The kept picture outlasts the map's fade back in");
         }
         step.Seconds += 1.0 / 60.0;
         (void)AlbwMenuHandleInput(walk, step);
-        Require(!AlbwMinimapUp(walk) && !AlbwOverlayVisible(walk),
-                "With the game's lower screen off its map there is no minimap");
+        Require(!walk.Menu.PictureHeld && AlbwMinimapUp(walk), "and then the minimap is live again");
+        // A picture is not kept for ever: after its time the minimap goes
+        // until the map is back.
+        step.LowerMarkCount = 0U;
+        step.Seconds += 1.0 / 60.0;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(walk.Menu.PictureHeld, "Kept again");
+        step.Seconds += kAlbwPictureHoldSeconds + 0.1;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(!walk.Menu.PictureHeld, "A kept picture has its time");
+        for (int i = 0; i <= kAlbwMinimapMissingFrames; ++i) {
+            step.Seconds += 1.0 / 60.0;
+            (void)AlbwMenuHandleInput(walk, step);
+        }
+        Require(!walk.Menu.PictureHeld && !AlbwMinimapUp(walk) && !AlbwOverlayVisible(walk),
+                "After it, with the lower screen still off its map, there is no minimap");
         step.LowerMarkCount = 1U;
         step.Seconds += 1.0 / 60.0;
         (void)AlbwMenuHandleInput(walk, step);
         Require(AlbwMinimapUp(walk), "The minimap is back as soon as the map is");
+        // Nothing is kept under the menu (its map is live), and opening it
+        // lets a kept picture go.
+        step.LowerMarkCount = 0U;
+        step.Seconds += 1.0 / 60.0;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(walk.Menu.PictureHeld, "Kept once more");
+        walk.Menu.Open = true;
+        step.Seconds += 1.0 / 60.0;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(!walk.Menu.PictureHeld, "The menu's map is never a kept picture");
+        walk.Menu.Open = false;
+        step.LowerMarkCount = 1U;
+        step.Seconds += 1.0 / 60.0;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(!walk.Menu.PictureHeld && AlbwMinimapUp(walk), "Back to the live map");
         // A dungeon's lower screen is its own map: no picture to wait for.
         walk.Snapshot.World = kAlbwFirstDungeonWorld;
         step.LowerMarkCount = 0U;
@@ -2514,9 +2563,31 @@ void TestNativeMenuMapPointer() {
         step.LowerMarkCount = 2U;
         (void)AlbwMenuHandleInput(walk, step);
         Require(!AlbwMinimapUp(walk), "The minimap is not shown dark under the game's shade");
+        Require(walk.Menu.PictureHeld && !walk.Menu.HeldMapGone,
+                "The bright picture from before the shade is kept from its first frame");
         step.LowerMarkCount = 1U;
         (void)AlbwMenuHandleInput(walk, step);
-        Require(AlbwMinimapUp(walk), "and is back when the shade is off");
+        Require(AlbwMinimapUp(walk) && !walk.Menu.PictureHeld,
+                "and the minimap is back, live, when the shade is off");
+        // Shade, then the item screen under it, then the item screen alone:
+        // the minimap comes back on the kept map, not on the item screen.
+        step.LowerMarkCount = 2U;
+        (void)AlbwMenuHandleInput(walk, step);
+        step.LowerMarks[0] = {kAlbwProbeLowerShade, 0.0F, 0.0F, 320.0F, 240.0F};
+        step.LowerMarkCount = 1U;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(walk.Menu.PictureHeld && walk.Menu.HeldMapGone && !AlbwMinimapUp(walk),
+                "Under the shade the lower screen leaves its map: still kept, still hidden");
+        step.LowerMarkCount = 0U;
+        (void)AlbwMenuHandleInput(walk, step);
+        Require(walk.Menu.PictureHeld && AlbwMinimapUp(walk) && walk.Menu.MapView.Seen,
+                "With the shade off and the item screen up the minimap shows the kept map");
+        step.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        step.LowerMarkCount = 1U;
+        for (int i = 0; i < kAlbwPictureHoldCleanFrames; ++i) {
+            (void)AlbwMenuHandleInput(walk, step);
+        }
+        Require(!walk.Menu.PictureHeld && AlbwMinimapUp(walk), "and goes live once the map is back");
     }
     {
         // Indoors (scene group 2) the overworld map stays on the lower
@@ -2782,7 +2853,79 @@ std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::st
 void ReleaseTitleLayoutArchive() {}
 } // namespace StarboardCtr
 
+void TestMessageRewording() {
+    using namespace StarboardTitle;
+    const auto bytesOf = [](std::u16string_view text) {
+        std::vector<uint8_t> bytes;
+        for (const char16_t unit : text) {
+            bytes.push_back(static_cast<uint8_t>(static_cast<uint16_t>(unit) & 0xFFU));
+            bytes.push_back(static_cast<uint8_t>(static_cast<uint16_t>(unit) >> 8U));
+        }
+        return bytes;
+    };
+    for (const AlbwTextReplacement& entry : kAlbwTextReplacements) {
+        Require(entry.Find.size() == entry.Replace.size() && entry.Find != entry.Replace,
+                "A replacement is exactly as long as the wording it replaces");
+        Require(entry.Replace.find(u"Touch Screen") == std::u16string_view::npos, "No replacement names the touch screen");
+    }
+    using namespace std::string_view_literals;
+    // An archive: bytes that are not text, then messages with their ends.
+    std::vector<uint8_t> archive(301U, 0x6EU);
+    const auto lamp = bytesOf(u"You got the lamp! Equip it\non the Touch Screen.\0You got"sv);
+    const auto name = bytesOf(u"@\0Type on the Touch Screen.\0The name"sv);
+    const auto other = bytesOf(u"Just go on and touch it.\0"sv);
+    archive.insert(archive.end(), lamp.begin(), lamp.end());
+    archive.insert(archive.end(), other.begin(), other.end());
+    archive.insert(archive.end(), name.begin(), name.end());
+    archive.insert(archive.end(), lamp.begin(), lamp.end());
+    const std::vector<uint8_t> before = archive;
+    Require(AlbwPatchMessageText(archive) && archive.size() == before.size(), "Messages are reworded in place");
+    const auto lampNew = bytesOf(u"You got the lamp! Equip it\nfrom the Items menu.\0You got"sv);
+    const auto nameNew = bytesOf(u"@\0Type with the keys shown.\0The name"sv);
+    Require(std::equal(lampNew.begin(), lampNew.end(), archive.begin() + 301) &&
+                std::equal(lampNew.begin(), lampNew.end(), archive.end() - static_cast<std::ptrdiff_t>(lampNew.size())),
+            "Every copy of the lamp message sends the player to the Items menu");
+    Require(std::search(archive.begin(), archive.end(), nameNew.begin(), nameNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), other.begin(), other.end()) != archive.end() &&
+                std::equal(before.begin(), before.begin() + 301, archive.begin()),
+            "The name prompt is reworded and everything else is left alone");
+    std::vector<uint8_t> plain = bytesOf(u"Touch Screen\0on the Touch Screen\0"sv);
+    const std::vector<uint8_t> plainBefore = plain;
+    Require(!AlbwPatchMessageText(plain) && plain == plainBefore, "Wording that is not one of the messages is not touched");
+    std::vector<uint8_t> tiny{0x45U};
+    Require(!AlbwPatchMessageText(tiny) && !AlbwPatchMessageText({}), "A buffer shorter than the wording is safe");
+    static_assert(std::is_same_v<decltype(&AlbwPatchMessageText), decltype(StarboardCtr::TitleHooks{}.PatchDecompressedData)>,
+                  "The rewording fits the runtime's hook");
+}
+
+void TestFontSheetRim() {
+    using namespace StarboardTitle;
+    const auto curve = AlbwGlyphEdgeCurve();
+    Require(curve[0] == 0U && curve[255] == 255U, "The edge curve keeps black and white");
+    // The faint rim goes; the edge stays a ramp and half strength stays
+    // near half, so letters keep their weight and no edge turns hard.
+    Require(curve[70] == 0U && curve[235] == 255U && curve[153] >= 110U && curve[153] <= 146U &&
+                curve[115] > 0U && curve[115] < 60U && curve[200] > 200U && curve[200] < 255U,
+            "The rim is taken off and the edge stays soft");
+    for (size_t i = 1U; i < curve.size(); ++i) {
+        Require(curve[i] >= curve[i - 1U] && curve[i] - curve[i - 1U] <= 4, "The edge curve rises gently");
+    }
+    std::array<uint8_t, 8> pixels{60U, 60U, 60U, 255U, 245U, 245U, 245U, 90U};
+    AlbwSharpenGlyphsRgba8(2U, 1U, pixels.data());
+    Require(pixels[0] == 0U && pixels[3] == 255U && pixels[4] == 255U && pixels[7] < 90U,
+            "Every channel of the sheet is pushed towards its nearer end");
+    const auto hooks = MakeAlbwTextureHooks();
+    Require(hooks.Active() && hooks.HasActiveTransform() && hooks.MatchesTexture(kAlbwHudDigitsTextureHash, 0U) &&
+                !hooks.MatchesTexture(0x1234U, 0U),
+            "The texture hooks take the font sheet and leave other textures alone");
+    std::array<uint8_t, 4> other{60U, 60U, 60U, 60U};
+    hooks.TransformRgba8(0x1234U, 0U, 1U, 1U, other.data());
+    Require(other[0] == 60U && other[3] == 60U, "A texture that is neither the sheet nor a tunic is not touched");
+}
+
 int main() {
+    TestFontSheetRim();
+    TestMessageRewording();
     TestSignaturesAndRegionDetection();
     TestFrustumCullingAllRegions();
     TestCameraZoomAndAutoReset();
