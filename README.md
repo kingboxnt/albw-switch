@@ -15,7 +15,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | | |
 | --- | --- |
 | **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, and adjustable Camera Distance |
-| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD & compact dialogue boxes, full-screen story subtitles in outlined text, an optional round corner minimap that keeps pins and the next destination on its rim, unobstructed File Select save preview bar, a dedicated live **Full Map** (`-` or tap minimap), and a paused single-screen **Items / Gear / System** menu with authentic item & gear descriptions and HD/4x icons |
+| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees) & compact dialogue boxes, full-screen story subtitles in outlined text, an optional round corner minimap that keeps pins and the next destination on its rim, unobstructed File Select save preview bar, a dedicated live **Full Map** (`-` or tap minimap) with native pin editing and Fast Travel, and a paused single-screen **Items / Gear / System** menu with authentic item & gear descriptions and HD/4x icons |
 | **Controls & Haptics** | Joy-Con and Pro Controller, custom button mapping, HD Rumble (including optional low-health heartbeat), Switch keyboard (`swkbd`), and handheld touchscreen |
 | **In-Game Menu** | Hold **L3 + R3** for Display, Link (Tunic & Cap colours), Controls, Camera, Audio, Cheats, Save States, and System settings |
 | **Texture Packs** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra packs into subfolders under `textures/` and toggle or reorder priority live in **Display > Texture packs** |
@@ -56,10 +56,10 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **Y / X** on Items | Assign the highlighted item to **Y** or **X** in one press |
 | **Minus (`-`)** or tap corner minimap | Open the live **Full Map** without pausing (**-** or **B** closes back into the minimap; **+** switches to the paused menu) |
 | **Left stick / D-pad** on Map | Move the pointer over the map |
-| **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map) |
-| **X** on Map | Place a map pin directly at the pointer |
-| **R / L** on Map | Zoom in at the pointer (**R**) and zoom back out (**L** / **R**) (customisable in **Controls > Button mapping**) |
-| **Y** on Map (outdoors) | Open **Fast Travel** (Irene's Bell) directly inside the Map UI once unlocked |
+| **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map, open the native **Edit Pin** popup on a placed pin, or select dungeon floors) |
+| **X** on Map | Place a map pin directly at the pointer (or remove it immediately inside **Edit Pin**) |
+| **R / L** on Map | Zoom in at the pointer (**R**) and zoom back out (**L**) (customisable in **Controls > Button mapping**) |
+| **Y** on Map (outdoors) | Open **Fast Travel** (Irene's Bell) directly inside the Map UI once unlocked (**A** to select a Weather Vane, **A** again to fly, **B** to cancel) |
 | Touchscreen in menus | Tap the corner minimap to open the Full Map; tap tabs, pills, and cards, or touch and drag the map directly |
 | **ZL / ZR** during play | **Pegasus Boots** (3DS **L**) and **Shield** (3DS **R**) (customisable in **Controls > Button mapping**) |
 | **R / L** during play | Zoom the corner minimap in (**R**) and back out (**L**) live outdoors |

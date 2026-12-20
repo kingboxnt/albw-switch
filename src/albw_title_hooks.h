@@ -440,6 +440,20 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
     }
+    // 13. Suppress the buried bottom-left upper-screen dungeon key icons
+    //     (L_Key_00..04, 32x32 textures) now rendered cleanly underneath
+    //     Rupees at top-right by the native Switch HUD overlay.
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 24.0F; r.SrcTop = 180.0F; r.SrcRight = 145.0F; r.SrcBottom = 226.0F;
+        r.MinDrawWidth = 26.0F; r.MaxDrawWidth = 38.0F;
+        r.MinDrawHeight = 26.0F; r.MaxDrawHeight = 38.0F;
+        r.RequiredTextureWidth = 32U; r.RequiredTextureHeight = 32U;
+        r.Action = UpperHudAction::Suppress;
+        r.RequireLowerHudPresent = true;
+        r.SuppressDuringWideOverlay = false;
+        p.AddUpperHudRegion(r);
+    }
 
     // Native single-screen HUD extraction (Link's Awakening Switch style):
     // compact [Y] [X] assignable item circles snugly side-by-side at top-right
@@ -620,7 +634,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.BackdropHeightFrac = 0.0F;
         sub.SubtitleSpec.Backdrop2dOnly = false;
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
-        sub.EnterStreak = 5U;
+        sub.EnterStreak = 10U;
         sub.ExitStreak = 24U;
         // Between two captions of the story the lower screen can fit the
         // modal rule below for a few frames: it stays out.
@@ -642,14 +656,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         // ExitStreak=24 glides through 15-frame File Select sub-menu fades on B
         // while fast-exiting in 1 frame the moment gameplay HUD returns.
         modal.ModalLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.0F, true, 0.05F, 0.0F};
-        modal.EnterStreak = 4U;
+        modal.EnterStreak = 8U;
         modal.ExitStreak = 24U;
         p.AddLowerAutoModeRule(modal);
     }
     return p;
 }
 
-inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 46> kAlbwBootPrewarmTextures{{
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 60> kAlbwBootPrewarmTextures{{
     {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U},
     {0x03ffc198cade288aULL, true, 64U, 64U, 13U},
     {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U},
@@ -696,6 +710,20 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 46> kAlbwBootP
     {0x4405e3be18b50935ULL, true, 256U, 256U, 13U},
     {0xcab9a783e8ff000dULL, true, 64U, 256U, 13U},
     {0xea7a6a91d99e5bdcULL, true, 128U, 128U, 13U},
+    {0x406e2186c0676ad5ULL, true, 32U, 32U, 9U},
+    {0x1b9dd59d55a22beaULL, true, 16U, 16U, 9U},
+    {0xdc4e75f4a0bc7f2bULL, true, 32U, 32U, 9U},
+    {0x154d973a412fec77ULL, true, 32U, 32U, 9U},
+    {0x15edee7943c0bc40ULL, true, 64U, 64U, 13U},
+    {0x2e281d6ac09832a2ULL, true, 128U, 128U, 13U},
+    {0xba495cfae846cee2ULL, true, 128U, 32U, 13U},
+    {0x47d3f3f2d6f1eb5dULL, true, 64U, 64U, 13U},
+    {0x068471cfa027336eULL, true, 64U, 64U, 13U},
+    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U},
+    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U},
+    {0x2a841253ab3111edULL, true, 32U, 16U, 9U},
+    {0x55d948afeef2a7cbULL, true, 32U, 16U, 9U},
+    {0x792229b01217b9f1ULL, true, 32U, 16U, 9U},
 }};
 
 inline void RegisterTitleHooks() noexcept {

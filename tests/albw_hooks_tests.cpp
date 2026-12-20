@@ -1385,8 +1385,8 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[4].OffscreenSlideMargin >= 48.0F,
             "Bottom-right A-prompt region must stay anchored through dialogue exit");
     // Currency probes (3) + Energy Gauge tutorial arrow probe (1) + multi-currency
-    // upper regions (indices 5..9) + off-bottom catch (indices 10, 11).
-    Require(p.UpperDrawProbeCount == 4U && p.UpperHudRegionCount == 12U &&
+    // upper regions (indices 5..9) + off-bottom catch (indices 10, 11) + dungeon keys suppressor (12).
+    Require(p.UpperDrawProbeCount == 4U && p.UpperHudRegionCount == 13U &&
                 p.UpperHudRegions[0].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[1].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[5].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
@@ -1409,8 +1409,12 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[11].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
                 p.UpperHudRegions[11].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[11].SuppressDuringWideOverlay &&
-                p.UpperHudRegions[11].SrcBottom >= 340.0F,
-            "Currency/tutorial probes, regions, and off-bottom sliding HUD catch regions must be configured");
+                p.UpperHudRegions[11].SrcBottom >= 340.0F &&
+                p.UpperHudRegions[12].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[12].RequireLowerHudPresent &&
+                p.UpperHudRegions[12].RequiredTextureWidth == 32U &&
+                p.UpperHudRegions[12].RequiredTextureHeight == 32U,
+            "Currency/tutorial probes, regions, off-bottom catch, and dungeon key suppressor must be configured");
     Require(p.PopupTransform.Valid() && p.PopupTransform.Scale < 0.70F &&
                 p.PopupTransform.ClampRight <= 250.0F && p.PopupTransform.ChildPadLeft >= 50.0F,
             "Compact LowerPopupTransform must scale the pin picker including left D-cap and clamp inside map scroll");
@@ -2083,11 +2087,13 @@ void TestNativeMenuPauseHold() {
                 shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm,
             "Return to Title holds System menu while queuing direct guest OpenQuitConfirm action");
     shared.Snapshot.QuitCautionActive = true;
-    in.Seconds = 3.13;
     in.Pressed = in.Held = 0U;
-    (void)AlbwMenuHandleInput(shared, in);
+    for (int qf = 0; qf < 3; ++qf) {
+        in.Seconds = 3.13 + qf * 0.02;
+        (void)AlbwMenuHandleInput(shared, in);
+    }
     Require(!shared.Menu.Open && !shared.Menu.ClosingToQuitConfirm,
-            "System menu closes cleanly once QuitCautionActive becomes true");
+            "System menu closes cleanly after 2-frame zero-glimpse hold once QuitCautionActive becomes true");
     shared.Snapshot.QuitCautionActive = false;
     shared.Action = {};
 
@@ -2201,23 +2207,16 @@ void TestNativeMenuMapMarks() {
         Require(plainCanvas.Triangles == 0, "A minimap without marks draws none");
         return plainCanvas.Discs.size();
     }();
-    Require(canvas.Regions.size() == 2U && canvas.Regions[1].Valid() && canvas.Regions[1].Round &&
-                canvas.Discs.size() == plainDiscs,
-            "The cross past the rim is the game's own, in a lens; the pin inside is left to the game's picture");
+    Require(canvas.Regions.size() == 1U && canvas.Discs.size() == plainDiscs + 1U,
+            "The zoomed-out cross past the rim gets a solid parchment medallion with red X (never a hollow lens crop)");
     {
         const auto& mini = canvas.Regions[0];
-        const auto& glass = canvas.Regions[1];
+        const auto& disc = canvas.Discs[plainDiscs - 1U];
         const float cx = mini.Target.X + mini.Target.W * 0.5F;
         const float cy = mini.Target.Y + mini.Target.H * 0.5F;
-        const float gx = glass.Target.X + glass.Target.W * 0.5F;
-        const float gy = glass.Target.Y + glass.Target.H * 0.5F;
-        Require(gx > cx && gy < cy && std::fabs(std::hypot(gx - cx, gy - cy) - mini.Target.W * 0.5F) < 0.5F,
-                "The lens sits on the rim towards the cross");
-        Require(ApproxEqual(0.5F * (glass.SourceLeft + glass.SourceRight), 225.0F) &&
-                    ApproxEqual(0.5F * (glass.SourceTop + glass.SourceBottom), 89.0F) &&
-                    ApproxEqual(glass.SourceRight - glass.SourceLeft, 2.0F * detail::kAlbwMinimapLensHalf),
-                "The lens shows the cross where the game drew it");
-        Require(canvas.Triangles > 0, "The rim leaves room for the lens");
+        Require(disc.X > cx && disc.Y < cy && std::fabs(std::hypot(disc.X - cx, disc.Y - cy) - mini.Target.W * 0.5F) < 0.5F,
+                "The medallion sits on the rim towards the cross");
+        Require(canvas.Triangles > 0, "The rim leaves room for the medallion and draws the X");
     }
     {
         // A cross the rim only begins to cut: the lens is exactly over it,
@@ -2249,8 +2248,8 @@ void TestNativeMenuMapMarks() {
     (void)AlbwMenuHandleInput(shared, in);
     RecordingCanvas withPin;
     detail::DrawMinimap(withPin, shared);
-    Require(withPin.Discs.size() == plainDiscs + 4U && withPin.Regions.size() == 2U,
-            "A pin past the rim is drawn as a pin head on it");
+    Require(withPin.Discs.size() == plainDiscs + 5U && withPin.Regions.size() == 1U,
+            "A pin past the rim is drawn as a pin head on it alongside the objective medallion");
     {
         const auto& head = withPin.Discs[plainDiscs];
         const auto& region = withPin.Regions[0];
@@ -2781,8 +2780,9 @@ void TestNativeMenuMapPointer() {
                 "Zoomed in without the cross in sight, the cross is remembered");
         RecordingCanvas village;
         detail::DrawMinimap(village, house);
-        Require(village.Regions.size() == 1U && village.Triangles > 8,
-                "and drawn on the rim, with no lens to look through");
+        Require(village.Regions.size() == 1U && (village.Images >= 1 || village.Triangles == 8) &&
+                    village.Discs.size() == 3U,
+                "and drawn on the rim as a bare X with no lens or backing circle");
         // Back on the whole map with no cross on it, it is forgotten.
         look.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
         (void)AlbwMenuHandleInput(house, look);
@@ -3349,7 +3349,7 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.MapRange(kMain, 0x200U);
         hookGame.Mem.MapRange(kFMap, 0x300U);
         hookGame.Mem.MapRange(kPause, 0x200U);
-        hookGame.Mem.MapRange(kWarp, 0x100U);
+        hookGame.Mem.MapRange(kWarp, 0x200U);
         hookGame.Mem.MapRange(kStack, 0x1000U);
         hookGame.Mem.MapRange(kTrigA, 0x500U);
         hookGame.Mem.MapRange(kTrigB, 0x500U);
@@ -3358,7 +3358,10 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU32(b.UiMgrStaticPtr, kUi);
         hookGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMain);
         hookGame.Mem.PutU32(kMain + AlbwRuntimeHooks::kMainSystemFieldMapOffset, kFMap);
-        hookGame.Mem.PutU32(kMain + AlbwRuntimeHooks::kMainSystemWarpObjOffset, kWarp);
+        hookGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrDynamicWidgetOffset, kWarp);
+        hookGame.Mem.PutU16(kUi + AlbwRuntimeHooks::kUiMgrDynamicWidgetTypeOffset,
+                            AlbwRuntimeHooks::kUiMgrDynamicWidgetWarpMap);
+        hookGame.Mem.PutU8(kWarp + AlbwRuntimeHooks::kWarpMapStateCurOffset, 1U);
         hookGame.Mem.PutU32(kFMap, b.FieldMapVtable);
         hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset, AlbwRuntimeHooks::kFieldMapZoomOutState);
 
@@ -3765,10 +3768,11 @@ void TestMsbtParserAndWave1Extras() {
                     hooksReg.ButtonMapActionLabels[5] == "R (Shield)" &&
                     hooksReg.ButtonMapActionLabels[6] == "ZL (Map Out)" &&
                     hooksReg.ButtonMapActionLabels[7] == "ZR (Map In)" &&
-                    hooksReg.BootPrewarmTextures.size() == 46U &&
+                    hooksReg.BootPrewarmTextures.size() == 60U &&
                     hooksReg.MenuTheme.UseGameTitleFont &&
+                    !hooksReg.MenuTheme.UseGameOverlayTitleFont &&
                     !hooksReg.MenuTheme.PreferGameBodyFont,
-                "RC5 TitleHooks configure triggers, button labels, 46 boot prewarm seeds, and title-only game font");
+                "TitleHooks configure triggers, button labels, 60 boot prewarm seeds, and Settings-only game title font");
 
         // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
         //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
@@ -3796,8 +3800,9 @@ void TestMsbtParserAndWave1Extras() {
             Require(multi.Menu.ObjectiveCount == 2U, "Both overworld objective X markers are tracked simultaneously");
             RecordingCanvas multiOutCanvas;
             detail::DrawMinimap(multiOutCanvas, multi, 100.0);
-            Require(multiOutCanvas.Regions.size() == 3U,
-                    "Zoomed-out minimap draws both off-circle objective X lenses on the rim");
+            Require(multiOutCanvas.Regions.size() == 1U && multiOutCanvas.Discs.size() >= 5U &&
+                        multiOutCanvas.Triangles > 16,
+                    "Zoomed-out minimap draws both off-circle objective X parchment medallions on the rim");
 
             // Now enter ZoomIn frame 1 (MapZoomState == 1, picture still 256px, Xs gone) ->
             // objectives must NOT be cleared, and zoomed-in minimap stays dead-centred on Link!
@@ -3822,9 +3827,9 @@ void TestMsbtParserAndWave1Extras() {
                     "Zoomed-in minimap locks exact FieldMap->mapPane centre dead onto Link");
             RecordingCanvas multiInCanvas;
             detail::DrawMinimap(multiInCanvas, multi, 100.5);
-            Require(multiInCanvas.Regions.size() == 1U && multiInCanvas.Discs.size() >= 5U &&
-                        multiInCanvas.Triangles > 16,
-                    "Zoomed-in minimap draws BOTH pulsing red X medallions on the rim");
+            Require(multiInCanvas.Regions.size() == 1U && multiInCanvas.Discs.size() == 3U &&
+                        multiInCanvas.Triangles >= 16,
+                    "Zoomed-in minimap draws BOTH bare red X markers on the rim with no backing circles");
         }
 
         // 7s. Live Button Mapping via GuestPressed / GlyphForGuest* + Gear description token formatting.
@@ -3879,21 +3884,135 @@ void TestMsbtParserAndWave1Extras() {
                     "Y on Map enters Fast Travel right inside Native Map and suppresses AutoModal");
             ft.Action = {};
             ft.Snapshot.WarpActive = true;
+            ft.Snapshot.WarpMapState = 1U; // cState_Wait ("Where do you want to go?")
+            ft.Snapshot.WarpConfirmActive = false;
+            fi.Seconds = 200.05;
+            fi.DialogVisible = true; // "Where do you want to go?" stays INSIDE Native Fast Travel Map
+            fi.Pressed = 0U;
+            const auto ftPick = AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && AlbwOverlayVisible(ft) && ftPick.SuppressAutoModal,
+                    "During WarpMap cState_Wait (1), Native Fast Travel Map stays visible");
+            // Selecting a Weather Vane enters cState_Selected (2): pressing A with
+            // cursor still on the chosen vane passes native A through to fly.
+            ft.Snapshot.WarpMapState = 2U;
+            fi.Seconds = 200.08;
+            fi.Held = B::A;
+            fi.Pressed = B::A;
+            const auto ftConfirmA = AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && AlbwOverlayVisible(ft) && !ftConfirmA.GuestTouch &&
+                        (ftConfirmA.SwallowButtons & B::A) == 0U && (ftConfirmA.SwallowButtons & B::B) == 0U,
+                    "In WarpMap cState_Selected (2) with cursor on vane, A passes directly through to fly");
+            // Once WarpMap transitions to cState_Pushed/Decided (3..5), overlay
+            // hides immediately, passes all input, and latches hidden until warp ends.
+            ft.Snapshot.WarpMapState = 3U;
+            ft.Snapshot.WarpConfirmActive = true;
             fi.Seconds = 200.1;
-            fi.DialogVisible = true; // Upper-screen "Where do you want to go?" banner
+            fi.DialogVisible = true;
+            fi.Held = 0U;
             fi.Pressed = B::B;
             const auto ftCancel = AlbwMenuHandleInput(ft, fi);
-            Require(ft.Menu.Open && ftCancel.SuppressAutoModal && (ftCancel.SwallowButtons & B::B) == 0U,
-                    "During Fast Travel, Native Map stays open over Warp banner and passes B through to cancel");
+            Require(ft.Menu.Open && !AlbwOverlayVisible(ft) && ftCancel.SuppressAutoModal &&
+                        ftCancel.SwallowButtons == 0U && !ftCancel.SwallowSticks && !ftCancel.SwallowPointer,
+                    "Once WarpMap confirms (state >= 3), overlay hides and passes all input");
+            // Ending after confirmed flight closes cleanly back to gameplay.
             ft.Snapshot.WarpActive = false;
+            ft.Snapshot.WarpMapState = 0U;
+            ft.Snapshot.WarpConfirmActive = false;
             fi.Seconds = 200.2;
             fi.DialogVisible = false;
             fi.Pressed = 0U;
             (void)AlbwMenuHandleInput(ft, fi);
-            Require(ft.Menu.Open && ft.Menu.Tab == AlbwMenuTab::Map,
+            Require(!ft.Menu.Open,
+                    "Finishing a confirmed Fast Travel flight closes cleanly back to gameplay");
+            // Cancelling Fast Travel without confirming (WarpMap state 1 -> exit)
+            // returns seamlessly to Native Map.
+            ft.Menu.Open = true;
+            ft.Menu.Tab = AlbwMenuTab::Map;
+            ft.Menu.WarpOpenedFromMap = true;
+            ft.Snapshot.WarpActive = true;
+            ft.Snapshot.WarpMapState = 1U;
+            fi.Seconds = 200.3;
+            (void)AlbwMenuHandleInput(ft, fi);
+            ft.Snapshot.WarpActive = false;
+            ft.Snapshot.WarpMapState = 0U;
+            fi.Seconds = 200.4;
+            (void)AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && ft.Menu.Tab == AlbwMenuTab::Map && AlbwOverlayVisible(ft),
                     "Cancelling Fast Travel opened from Map returns seamlessly to Native Map");
 
-            // Return to Title zero-glimpse handoff:
+            // Custom Map UI zoom: R (ZR) zooms in ONLY, L (ZL) zooms out ONLY.
+            AlbwMenuShared zm{};
+            zm.Snapshot.PlayerValid = true;
+            zm.Snapshot.World = 0;
+            zm.Snapshot.MapPaneValid = true;
+            zm.Snapshot.MapZoomState = 0U;
+            zm.Menu.Open = true;
+            zm.Menu.Tab = AlbwMenuTab::Map;
+            zm.Menu.MapCursorX = 145.0F;
+            zm.Menu.MapCursorY = 104.0F;
+            StarboardCtr::TitleOverlayInput zi{};
+            zi.Seconds = 205.0;
+            zi.GuestPadValid = true;
+            zi.GuestPressed = B::ZR;
+            (void)AlbwMenuHandleInput(zm, zi);
+            Require(zm.Action.Pending && zm.Action.Kind == AlbwMenuActionKind::ZoomInAt,
+                    "Map UI R (3DS ZR) triggers ZoomInAt when zoomed out");
+            zm.Action = {};
+            zm.Snapshot.MapZoomState = 2U;
+            zi.Seconds = 205.1;
+            zi.GuestPressed = B::ZR;
+            (void)AlbwMenuHandleInput(zm, zi);
+            Require(!zm.Action.Pending,
+                    "Map UI R (3DS ZR) does NOT zoom out when already zoomed in");
+            zi.Seconds = 205.2;
+            zi.GuestPressed = B::ZL;
+            (void)AlbwMenuHandleInput(zm, zi);
+            Require(zm.Action.Pending && zm.Action.Kind == AlbwMenuActionKind::ZoomOut,
+                    "Map UI L (3DS ZL) triggers ZoomOut when zoomed in");
+
+            // Native Switch Pin Edit/Remove popup: direct guest actions with zero timed injection.
+            AlbwMenuShared pm{};
+            pm.Snapshot.PlayerValid = true;
+            pm.Snapshot.World = 0;
+            pm.Snapshot.PinMenuOpen = true;
+            pm.Snapshot.PinMenuColor = 2U;
+            pm.Menu.Open = true;
+            pm.Menu.Tab = AlbwMenuTab::Map;
+            StarboardCtr::TitleOverlayInput pi{};
+            pi.Seconds = 206.0;
+            const auto pRes0 = AlbwMenuHandleInput(pm, pi);
+            Require(pRes0.SuppressLowerPopupTransform && pm.Menu.PinPopupCursor == 2,
+                    "Native Pin Edit popup syncs initial cursor to active pin colour and suppresses 3DS popup");
+            pi.Seconds = 206.1;
+            pi.Repeated = B::Right;
+            (void)AlbwMenuHandleInput(pm, pi);
+            Require(pm.Menu.PinPopupCursor == 3, "Pin Edit popup D-pad Right advances cursor to Yellow");
+            pi.Seconds = 206.2;
+            pi.Repeated = 0U;
+            pi.Pressed = B::A;
+            (void)AlbwMenuHandleInput(pm, pi);
+            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::SetPinColor && pm.Action.PinColor == 3U,
+                    "Pin Edit popup A queues direct SetPinColor action");
+            pm.Action = {};
+            pi.Seconds = 206.3;
+            pi.Pressed = B::X;
+            (void)AlbwMenuHandleInput(pm, pi);
+            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::DeletePin,
+                    "Pin Edit popup X queues direct DeletePin action");
+
+            // Dungeon Keys HUD visibility under Rupees in dungeons only.
+            AlbwMenuShared dk{};
+            dk.Snapshot.PlayerValid = true;
+            dk.Snapshot.World = kAlbwFirstDungeonWorld; // Dungeon
+            dk.Snapshot.SmallKeys = 2U;
+            dk.Menu.LowerHudPresent = true;
+            Require(AlbwDungeonKeysHudVisible(dk) && AlbwOverlayVisible(dk),
+                    "Dungeon Keys HUD is visible in dungeons when holding small keys");
+            dk.Snapshot.World = 0; // Overworld
+            Require(!AlbwDungeonKeysHudVisible(dk),
+                    "Dungeon Keys HUD stays hidden on the overworld");
+
+            // Return to Title zero-glimpse handoff (holds 2 frames after state 5 QuitCautionActive):
             AlbwMenuShared qm{};
             qm.Snapshot.PlayerValid = true;
             qm.Snapshot.World = 0;
@@ -3908,11 +4027,25 @@ void TestMsbtParserAndWave1Extras() {
                         qm.Action.Pending && qm.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm,
                     "Return to Title keeps Native System menu up while guest ticks to caution dialog");
             qm.Snapshot.QuitCautionActive = true;
-            qi.Seconds = 210.03;
             qi.Pressed = 0U;
+            qi.Seconds = 210.02;
+            (void)AlbwMenuHandleInput(qm, qi);
+            Require(qm.Menu.Open && qm.Menu.ClosingToQuitConfirm,
+                    "Native System menu holds frame 1 after QuitCautionActive");
+            qi.Seconds = 210.04;
+            (void)AlbwMenuHandleInput(qm, qi);
+            Require(qm.Menu.Open && qm.Menu.ClosingToQuitConfirm,
+                    "Native System menu holds frame 2 after QuitCautionActive");
+            qi.Seconds = 210.06;
             (void)AlbwMenuHandleInput(qm, qi);
             Require(!qm.Menu.Open && !qm.Menu.ClosingToQuitConfirm,
-                    "Native System menu drops the exact frame QuitCautionActive turns true");
+                    "Native System menu drops cleanly after 2 presented caution frames");
+            qm.ReopenSystemMenu = true;
+            qi.DialogVisible = true;
+            qi.Seconds = 210.08;
+            (void)AlbwMenuHandleInput(qm, qi);
+            Require(qm.Menu.Open && qm.Menu.Tab == AlbwMenuTab::System,
+                    "Cancelling Return to Title reopens System menu immediately even while dialog fades");
         }
     }
 }
