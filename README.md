@@ -57,7 +57,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **Minus (`-`)** or tap corner minimap | Open the live **Full Map** without pausing (**-** or **B** closes back into the minimap; **+** switches to the paused menu) |
 | **Left stick / D-pad** on Map | Move the pointer over the map |
 | **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map) |
-| **X** on Map | Drop a map pin directly at the pointer (hold to reposition before dropping) |
+| **X** on Map | Place a map pin directly at the pointer |
 | **ZR / ZL** on Map | Zoom in at the pointer (**ZR**) and zoom back out (**ZL** / **ZR**) |
 | **Y** on Map (outdoors) | Ring Irene's Bell for Fast Travel once unlocked |
 | Touchscreen in menus | Tap the corner minimap to open the Full Map; tap tabs, pills, and cards, or touch and drag the map directly |
