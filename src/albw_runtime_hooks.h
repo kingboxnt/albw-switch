@@ -92,14 +92,14 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kPreloadHookPc = 0xFFFF0140U;
 
     // 16:9 widescreen frustum widening factors:
-    //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy safety margin -> 1.45x
-    //   vert:  1.08x normal, 1.14x when camera is zoomed out
-    //   far:   1.12x normal, 1.20x when camera is zoomed out
-    static constexpr float kFrustumHorizFactor = 1.45F;
-    static constexpr float kFrustumVertFactorNormal = 1.08F;
-    static constexpr float kFrustumVertFactorZoomedOut = 1.14F;
-    static constexpr float kFrustumFarFactorNormal = 1.12F;
-    static constexpr float kFrustumFarFactorZoomedOut = 1.20F;
+    //   horiz: (16/9)/(5/3) = 1.0667 + clean edge-canopy safety margin -> 1.22x
+    //   vert:  1.04x normal, 1.10x when camera is zoomed out
+    //   far:   1.06x normal, 1.14x when camera is zoomed out
+    static constexpr float kFrustumHorizFactor = 1.22F;
+    static constexpr float kFrustumVertFactorNormal = 1.04F;
+    static constexpr float kFrustumVertFactorZoomedOut = 1.10F;
+    static constexpr float kFrustumFarFactorNormal = 1.06F;
+    static constexpr float kFrustumFarFactorZoomedOut = 1.14F;
 
     // RenderCameraStereo / RenderCameraMgr frustum field offsets.
     // Note: RenderCamMgr+0x2C04 holds a VRAM PICA command buffer pointer and must never be modified.
@@ -831,12 +831,22 @@ class AlbwRuntimeHooks {
                 zoomCur != kFieldMapZoomOutState) {
                 return branchOrig();
             }
-            const float cx = req.ScreenX - 160.0F;
-            const float cy = 120.0F - req.ScreenY;
-            const float panX = std::floor(std::clamp((kFieldMapCenterX - cx) * kFieldMapZoomRatio,
-                                                     -kFieldMapPanLimit, kFieldMapPanLimit));
-            const float panY = std::floor(std::clamp((kFieldMapCenterY - cy) * kFieldMapZoomRatio,
-                                                     -kFieldMapPanLimit, kFieldMapPanLimit));
+            float panX = 0.0F;
+            float panY = 0.0F;
+            if (req.PinColor == 99U && shared.Snapshot.PlayerValid &&
+                std::isfinite(shared.Snapshot.PosX) && std::isfinite(shared.Snapshot.PosZ)) {
+                panX = std::floor(std::clamp(shared.Snapshot.PosX * -kFieldMapWorldToPanScale,
+                                             -kFieldMapPanLimit, kFieldMapPanLimit));
+                panY = std::floor(std::clamp(shared.Snapshot.PosZ * kFieldMapWorldToPanScale,
+                                             -kFieldMapPanLimit, kFieldMapPanLimit));
+            } else {
+                const float cx = req.ScreenX - 160.0F;
+                const float cy = 120.0F - req.ScreenY;
+                panX = std::floor(std::clamp((kFieldMapCenterX - cx) * kFieldMapZoomRatio,
+                                             -kFieldMapPanLimit, kFieldMapPanLimit));
+                panY = std::floor(std::clamp((kFieldMapCenterY - cy) * kFieldMapZoomRatio,
+                                             -kFieldMapPanLimit, kFieldMapPanLimit));
+            }
             uint32_t curXBits = 0U;
             uint32_t curYBits = 0U;
             (void)ReadU32(memory, fieldMap + kFieldMapPanCurXOffset, curXBits);
@@ -1542,8 +1552,13 @@ class AlbwRuntimeHooks {
         uint8_t zoomCur = 0U;
         uint8_t zoomTarget = 0U;
         if (!ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
-            !ReadU8(memory, fieldMap + kFieldMapZoomTargetOffset, zoomTarget) ||
-            zoomCur != kFieldMapZoomedState || zoomTarget != kFieldMapZoomedState) {
+            !ReadU8(memory, fieldMap + kFieldMapZoomTargetOffset, zoomTarget)) {
+            return;
+        }
+        const bool zoomingIn = (zoomCur == kFieldMapZoomingInState);
+        const bool zoomedSteady =
+            (zoomCur == kFieldMapZoomedState && zoomTarget == kFieldMapZoomedState);
+        if (!zoomingIn && !zoomedSteady) {
             return;
         }
         uint32_t curXBits = 0U;
@@ -1562,6 +1577,12 @@ class AlbwRuntimeHooks {
                                                     -kFieldMapPanLimit, kFieldMapPanLimit));
         const float targetY = std::floor(std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
                                                     -kFieldMapPanLimit, kFieldMapPanLimit));
+        if (zoomingIn) {
+            // Keep zoom-in pan destination locked onto Link while running.
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, std::bit_cast<uint32_t>(targetX));
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, std::bit_cast<uint32_t>(targetY));
+            return;
+        }
         if (std::fabs(targetX - curX) < 0.5F && std::fabs(targetY - curY) < 0.5F) {
             return;
         }

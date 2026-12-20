@@ -677,8 +677,9 @@ inline constexpr std::array<std::pair<float, float>, kAlbwCollectSlotCount> kAlb
             continue;
         }
         const float perp = std::fabs(vx * dy - vy * dx);
-        // Prefer slots cleanly aligned along the requested axis.
-        const float score = proj + perp * 2.15F;
+        // Prefer slots cleanly aligned along the requested axis while keeping
+        // the inner Pendant triangle easily reachable from the Sage ring.
+        const float score = proj + perp * 1.05F;
         if (score < bestScore) {
             bestScore = score;
             best = i;
@@ -1124,6 +1125,7 @@ struct AlbwMenuState {
     bool MinimapWasUp = false;
     double MinimapUpAt = -1000.0;
     bool CloseToMinimap = false;
+    bool ClosingToSettings = false;
     double ClosedAt = 0.0;
     AlbwMapView MapView{};
     AlbwMapPoint Player{};
@@ -1455,9 +1457,6 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     } else if (menu.DialogVisible || menu.LowerShaded) {
         menu.EventDialogLatched = true;
     }
-    if (snapshot.EventActive || menu.DialogVisible || menu.LowerShaded) {
-        menu.MinimapReenterGuard = true;
-    }
     menu.EventGrace = snapshot.EventActive && !menu.EventDialogLatched &&
                       (input.Seconds - menu.SteadyAt < kAlbwMinimapGraceSeconds);
     // Track minimap visibility transitions on every host frame (including hidden
@@ -1483,6 +1482,10 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     menu.MinimapWasUp = menu.Open || menu.CloseToMinimap || minimapOnlyNow;
 
     StarboardCtr::TitleOverlayInputResult result{};
+    // Only let LowerPopupTransform touch the lower screen when ALBW's actual
+    // pin colour/delete popup (UiMgr+0xA0) is open, preventing false matches
+    // on normal map panels or pins.
+    result.SuppressLowerPopupTransform = !snapshot.PinMenuOpen;
 
     const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
                          input.LowerHudPresent;
@@ -1559,7 +1562,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 const AlbwMapPoint player = AlbwPlayerOnMap(menu, snapshot);
                 const float zx = player.Known ? std::clamp(player.X, 58.0F, 231.0F) : 145.0F;
                 const float zy = player.Known ? std::clamp(player.Y, 16.0F, 189.0F) : 102.0F;
-                shared.Action = {true, AlbwMenuActionKind::ZoomInAt, zx, zy, 0U};
+                // PinColor=99 signals exact world-space Link centering in ZoomInAt.
+                shared.Action = {true, AlbwMenuActionKind::ZoomInAt, zx, zy, 99U};
                 result.SwallowButtons |= B::ZR;
             } else if (menu.MapView.Zoomed() && (input.Pressed & B::ZL) != 0U) {
                 shared.Action = {true, AlbwMenuActionKind::ZoomOut, 0.0F, 0.0F, 0U};
@@ -1577,6 +1581,19 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     menu.LastSeconds = input.Seconds;
     menu.MapTouching = false;
     if (input.Blocked) {
+        if (menu.ClosingToSettings) {
+            menu.ClosingToSettings = false;
+            menu.Open = false;
+            menu.CloseToMinimap = false;
+            AlbwLeaveMapTab(menu);
+            result.HoldsGuest = false;
+        }
+        return result;
+    }
+    if (menu.ClosingToSettings) {
+        // Hold the native menu visually through the 1-frame handoff until
+        // Starboard Settings becomes active (input.Blocked == true).
+        result.HoldsGuest = true;
         return result;
     }
 
@@ -1586,10 +1603,11 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const float fingerY = input.PointerY * layout.Height;
 
     auto closeMenu = [&](bool allowMinimapFlight) noexcept {
-        if (menu.Tab == AlbwMenuTab::Map && (snapshot.PinMenuOpen || input.LowerPopupActive)) {
+        if (menu.Tab == AlbwMenuTab::Map && snapshot.PinMenuOpen) {
             shared.Action = {true, AlbwMenuActionKind::ClosePinMenu, 0.0F, 0.0F, 0U};
         }
         menu.Open = false;
+        menu.ClosingToSettings = false;
         menu.CloseToMinimap = allowMinimapFlight && (menu.Tab == AlbwMenuTab::Map) &&
                               menu.MinimapEnabled && !menu.HideHud;
         menu.ClosedAt = input.Seconds;
@@ -1604,7 +1622,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     //   - On Full Map: - closes back to minimap; + switches to Paused Menu.
     //   - On Paused Menu: + closes back to game; - switches to live Full Map.
     if ((input.Pressed & B::B) != 0U) {
-        if (menu.Tab == AlbwMenuTab::Map && (snapshot.PinMenuOpen || input.LowerPopupActive)) {
+        if (menu.Tab == AlbwMenuTab::Map && snapshot.PinMenuOpen) {
             shared.Action = {true, AlbwMenuActionKind::ClosePinMenu, 0.0F, 0.0F, 0U};
             return result;
         }
@@ -1715,8 +1733,10 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 // Continue
                 closeMenu(false);
             } else if (menu.SystemCursor == 1) {
-                // Starboard Settings
-                closeMenu(false);
+                // Starboard Settings: keep the native menu visible until
+                // Settings draws on the next frame (zero 1-frame gameplay flash).
+                menu.ClosingToSettings = true;
+                result.HoldsGuest = true;
                 result.OpenSettingsMenu = true;
             } else if (menu.SystemCursor == 2) {
                 // Return to Title directly via ALBW's native save-loss
@@ -1760,7 +1780,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             AlbwMapPointFromPicture(layout, fingerX, fingerY, &menu.MapCursorX, &menu.MapCursorY);
             touchX = menu.MapCursorX;
             touchY = menu.MapCursorY;
-            AlbwInvertLowerPopupTouch(input, &touchX, &touchY);
+            if (snapshot.PinMenuOpen) {
+                AlbwInvertLowerPopupTouch(input, &touchX, &touchY);
+            }
             touching = true;
         }
 
@@ -1784,7 +1806,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         }
 
         if (!touching && (input.Held & B::A) != 0U) {
-            AlbwInvertLowerPopupTouch(input, &touchX, &touchY);
+            if (snapshot.PinMenuOpen) {
+                AlbwInvertLowerPopupTouch(input, &touchX, &touchY);
+            }
             touching = true;
         }
         menu.MapTouching = touching;
@@ -2512,26 +2536,40 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
             w = std::round(40.0F * px);
             h = std::round(44.0F * px);
         } else {
-            w = std::round((i == 19 ? 46.0F : 38.0F) * px);
-            h = std::round(42.0F * px);
+            w = std::round((i == 19 ? 46.0F : 40.0F) * px);
+            h = std::round((i == 19 ? 42.0F : 24.0F) * px);
         }
         const StarboardCtr::TitleOverlayRect cell{std::round(cx - w * 0.5F), std::round(cy - h * 0.5F), w, h};
         const bool isSel = (i == selected);
 
         if (slot.Visible) {
             if (slot.Zone == AlbwCollectZone::Counter) {
-                const float iconSz = std::round(20.0F * px);
-                (void)DrawIcon(canvas, slot.Icon, cx, cy - 7.5F * px, iconSz);
                 char num[16];
                 if (i == 19) {
+                    const float iconSz = std::round(20.0F * px);
+                    (void)DrawIcon(canvas, slot.Icon, cx, cy - 7.5F * px, iconSz);
                     std::snprintf(num, sizeof(num), "%u/4", static_cast<unsigned>(slot.CounterValue));
+                    const float numSz = std::max(13.5F * s, 10.5F * px);
+                    DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx + 1.0F * s, cy + 4.0F * px,
+                                    Rgba(22, 8, 6, 210), num);
+                    DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx, cy + 3.0F * px, palette.Text, num);
                 } else {
+                    // Fit Rupees and material counters neatly inside the horizontal
+                    // capsule wells on CIS_Base_00 (compact icon beside digits).
                     std::snprintf(num, sizeof(num), "%u", static_cast<unsigned>(slot.CounterValue));
-                }
-                const float numSz = std::max(13.5F * s, 10.5F * px);
-                DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx + 1.0F * s, cy + 4.0F * px,
+                    const float iconSz = std::round(13.5F * px);
+                    const float numSz = std::max(12.0F * s, 9.2F * px);
+                    const float textW = canvas.MeasureText(TitleOverlayFont::Title, numSz, num).W;
+                    const float gap = 2.0F * px;
+                    const float totalW = iconSz + gap + textW;
+                    const float startX = cx - totalW * 0.5F;
+                    const float textX = startX + iconSz + gap;
+                    const float textY = cy - numSz * 0.50F;
+                    (void)DrawIcon(canvas, slot.Icon, startX + iconSz * 0.5F, cy, iconSz);
+                    canvas.Text(TitleOverlayFont::Title, numSz, textX + 1.0F * s, textY + 1.0F * s,
                                 Rgba(22, 8, 6, 210), num);
-                DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx, cy + 3.0F * px, palette.Text, num);
+                    canvas.Text(TitleOverlayFont::Title, numSz, textX, textY, palette.Text, num);
+                }
             } else {
                 const float iconSz = (slot.Zone == AlbwCollectZone::GearGrid)
                                          ? (i < 3 ? 40.0F * px : 35.0F * px)
@@ -3092,8 +3130,8 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     const AlbwMapView& view = shared.Menu.MapView;
     const AlbwMapPoint player = AlbwPlayerOnMap(shared.Menu, snapshot);
     AlbwMinimapSource source = AlbwMinimapSourceAround(placement, player.Known, player.X, player.Y, 42.0F, view);
-    // Smoothly damp crop and zoom-span changes (e.g. entering/leaving Kakariko)
-    // so 256px <-> 512px map transitions glide smoothly without a 1-frame snap.
+    // Smoothly damp crop span changes during zoom transitions while keeping
+    // Link dead-centred inside the circular minimap at every step of ZR/ZL zoom.
     if (shared.Menu.SmoothSourceValid) {
         const float prevSpan = shared.Menu.SmoothSource.Right - shared.Menu.SmoothSource.Left;
         const float nextSpan = source.Right - source.Left;
@@ -3104,11 +3142,19 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         const float jump = std::hypot(nextCx - prevCx, nextCy - prevCy);
         if (jump < 48.0F) {
             const bool zooming = view.IsZoomTransition() || std::fabs(nextSpan - prevSpan) > 0.75F;
-            const float alpha = zooming ? 0.18F : 0.36F;
-            source.Left = shared.Menu.SmoothSource.Left + (source.Left - shared.Menu.SmoothSource.Left) * alpha;
-            source.Top = shared.Menu.SmoothSource.Top + (source.Top - shared.Menu.SmoothSource.Top) * alpha;
-            source.Right = shared.Menu.SmoothSource.Right + (source.Right - shared.Menu.SmoothSource.Right) * alpha;
-            source.Bottom = shared.Menu.SmoothSource.Bottom + (source.Bottom - shared.Menu.SmoothSource.Bottom) * alpha;
+            const float spanAlpha = zooming ? 0.22F : 0.36F;
+            const float centreAlpha = zooming ? 1.0F : 0.45F;
+            const float smoothSpan = prevSpan + (nextSpan - prevSpan) * spanAlpha;
+            const float smoothCx = prevCx + (nextCx - prevCx) * centreAlpha;
+            const float smoothCy = prevCy + (nextCy - prevCy) * centreAlpha;
+            const float minLeft = static_cast<float>(placement.Left);
+            const float maxLeft = std::max(minLeft, static_cast<float>(placement.Right) - smoothSpan);
+            const float minTop = static_cast<float>(placement.Top);
+            const float maxTop = std::max(minTop, static_cast<float>(placement.Bottom) - smoothSpan);
+            source.Left = std::clamp(smoothCx - smoothSpan * 0.5F, minLeft, maxLeft);
+            source.Top = std::clamp(smoothCy - smoothSpan * 0.5F, minTop, maxTop);
+            source.Right = source.Left + smoothSpan;
+            source.Bottom = source.Top + smoothSpan;
         }
     }
     shared.Menu.SmoothSource = source;

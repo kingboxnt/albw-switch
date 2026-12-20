@@ -1409,12 +1409,16 @@ void TestAlbwTitleProfileUiPolish() {
             "Currency probes/regions and off-bottom sliding HUD catch regions must be configured");
     Require(p.PopupTransform.Valid() && p.PopupTransform.Scale < 0.70F && p.PopupTransform.ClampRight <= 250.0F,
             "Compact LowerPopupTransform must scale the pin picker and clamp inside map scroll");
-    // Y/X slots require Rupees anchor HUD presence so wide story subtitles never leak top-right.
+    // Rupees anchor comes FIRST (ahead of Y/X slots) so its 1px drop shadow
+    // is never stolen by the adjacent X-item slot region; Y/X gate on Rupees presence.
     Require(p.LowerHudRegionCount == 3U &&
-                !p.LowerHudRegions[0].CountsForHudPresence && p.LowerHudRegions[0].RequireHudPresence &&
+                p.LowerHudRegions[0].CountsForHudPresence && !p.LowerHudRegions[0].RequireHudPresence &&
                 !p.LowerHudRegions[1].CountsForHudPresence && p.LowerHudRegions[1].RequireHudPresence &&
-                p.LowerHudRegions[2].CountsForHudPresence && !p.LowerHudRegions[2].RequireHudPresence,
-            "Lower HUD Y/X slots must gate on Rupee anchor HUD presence");
+                !p.LowerHudRegions[2].CountsForHudPresence && p.LowerHudRegions[2].RequireHudPresence &&
+                p.LowerHudRequiresUpper3dScene &&
+                p.DialogTransform.SrcTop <= 28.0F &&
+                p.UpperDimModalScale > 0.70F && p.UpperDimModalScale < 0.85F,
+            "Lower HUD Rupees-first ordering, 3D scene gate, 4-choice dialog SrcTop, and dim modal scale must be configured");
     // Subtitle strip must precede AutoModal, require no upper overlay, stay
     // dialogue-sized (0.62x) with no flashing dark backdrop, and cover full width.
     Require(p.LowerAutoModeRuleCount >= 3U &&
@@ -2002,8 +2006,56 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 2.3;
     in.Pressed = in.Held = B::A;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !r.HoldsGuest && r.OpenSettingsMenu,
-            "Selecting Settings closes the menu and requests Starboard Settings");
+    Require(shared.Menu.Open && shared.Menu.ClosingToSettings && r.HoldsGuest && r.OpenSettingsMenu,
+            "Selecting Settings holds native menu through handoff frame and requests Starboard Settings");
+    // Next frame: Starboard Settings takes focus (input.Blocked = true) -> native menu closes with zero flash.
+    in.Seconds = 2.32;
+    in.Pressed = in.Held = 0U;
+    in.Blocked = true;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !shared.Menu.ClosingToSettings && !r.HoldsGuest,
+            "Native menu closes cleanly once Starboard Settings blocks input");
+    in.Blocked = false;
+
+    // Gear tab cursor graph: all 26 slots (including all 3 inner Pendants 9..11) must be reachable.
+    {
+        std::array<bool, kAlbwCollectSlotCount> seen{};
+        std::vector<int> q{0};
+        seen[0] = true;
+        const std::array<uint32_t, 4> dirs{B::Left, B::Right, B::Up, B::Down};
+        for (size_t qi = 0U; qi < q.size(); ++qi) {
+            for (uint32_t d : dirs) {
+                const int nxt = AlbwMoveCollectCursor(q[qi], d);
+                if (!seen[static_cast<size_t>(nxt)]) {
+                    seen[static_cast<size_t>(nxt)] = true;
+                    q.push_back(nxt);
+                }
+            }
+        }
+        Require(seen[9] && seen[10] && seen[11] && q.size() == static_cast<size_t>(kAlbwCollectSlotCount),
+                "All 26 Gear tab slots including the 3 inner Pendant circles must be reachable");
+    }
+
+    // B on Full Map closes immediately when PinMenuOpen is false (even if LowerPopupActive is stale),
+    // and suppresses LowerPopupTransform whenever PinMenuOpen is false.
+    {
+        AlbwMenuShared mapClose{};
+        mapClose.Snapshot.PlayerValid = true;
+        mapClose.Snapshot.World = 0;
+        mapClose.Snapshot.PinMenuOpen = false;
+        StarboardCtr::TitleOverlayInput mi{};
+        mi.Seconds = 1.0;
+        mi.LowerHudPresent = true;
+        mi.Pressed = mi.Held = B::Minus;
+        auto mr = AlbwMenuHandleInput(mapClose, mi);
+        Require(mapClose.Menu.Open && mapClose.Menu.Tab == AlbwMenuTab::Map && mr.SuppressLowerPopupTransform,
+                "Full Map opens and suppresses LowerPopupTransform when PinMenuOpen is false");
+        mi.Seconds = 1.1;
+        mi.LowerPopupActive = true;
+        mi.Pressed = mi.Held = B::B;
+        mr = AlbwMenuHandleInput(mapClose, mi);
+        Require(!mapClose.Menu.Open, "B closes Full Map cleanly when PinMenuOpen is false");
+    }
 
     // Return to Title queues a direct guest OpenQuitConfirm action (zero timed input).
     in.Seconds = 3.0;

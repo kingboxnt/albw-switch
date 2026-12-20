@@ -174,7 +174,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // on every frame so the box never flashes full size while fading out.
     p.DialogTransform.Enabled = true;
     p.DialogTransform.SrcLeft = -96.0F;
-    p.DialogTransform.SrcTop = 56.0F;
+    p.DialogTransform.SrcTop = 24.0F;
     p.DialogTransform.SrcRight = 496.0F;
     p.DialogTransform.SrcBottom = 312.0F;
     p.DialogTransform.AnchorX = 200.0F;
@@ -187,6 +187,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.DialogTransform.TopSrcBottom = 112.0F;
     p.DialogTransform.TopAnchorY = 6.0F;
     p.DialogTransform.TopTargetY = 10.0F;
+    // Compactly centre upper-screen confirmation modals (e.g. Return to Title
+    // save-loss prompt) instead of rendering at oversized 1.0x 3DS proportions.
+    p.UpperDimModalScale = 0.72F;
 
     // Extract ALBW's upper-screen Item & Gear Description Card ([34.3..375.6,
     // 1.2..179.9]) cleanly onto the right half of the 16:9 screen beside the
@@ -419,6 +422,23 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // with compact Rupees tucked cleanly underneath at (384, 40.5) - or flush
     // to top-right (384, 9.0) before [X]/[Y] items are unlocked.
     p.LowerHudMinLowerDraws = 4U;
+    p.LowerHudRequiresUpper3dScene = true;
+    // Rupees (N_Rupee_00: [250..326, 0..35.5]) placed FIRST so its 1px drop shadow
+    // can never be matched by the adjacent X-item slot region below it.
+    {
+        CtrTitleProfile::LowerHudRegion r{};
+        r.SrcLeft = 250.0F; r.SrcTop = 0.0F; r.SrcRight = 326.0F; r.SrcBottom = 35.5F;
+        r.MaxDrawWidth = 76.0F; r.MaxDrawHeight = 36.0F;
+        r.AnchorX = 320.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 40.5F;
+        r.Scale = 0.65F; r.WideSide = 1.0F;
+        r.YieldToUpperUi = false;
+        r.DialogReaction = HudDialogReaction::NudgeOnTopDialog;
+        r.DialogNudgeY = 168.0F;
+        r.AlignWhenGroupAbsent = 1U;
+        r.AbsentTargetY = 9.0F;
+        r.OffscreenSlideMargin = 32.0F;
+        p.AddLowerHudRegion(r);
+    }
     // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> flush top-right (384, 9).
     // CountsForHudPresence=false + RequireHudPresence=true prevents wide story
     // subtitle tails (x >= 252) from mimicking an item slot or breaking SubtitleStrip.
@@ -453,24 +473,6 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.OffscreenSlideMargin = 32.0F;
         p.AddLowerHudRegion(r);
     }
-    // Rupees (N_Rupee_00: [252..320, 0..34]) -> compact counter tucked below [X][Y]
-    // (or flush top-right at y=9.0 before [X]/[Y] are unlocked), nudging cleanly down
-    // to bottom-right when a top dialogue/shop box opens. YieldToUpperUi is false
-    // because the native upper rolling Rupee odometer is suppressed above.
-    {
-        CtrTitleProfile::LowerHudRegion r{};
-        r.SrcLeft = 252.0F; r.SrcTop = 0.0F; r.SrcRight = 320.0F; r.SrcBottom = 34.0F;
-        r.MaxDrawWidth = 72.0F; r.MaxDrawHeight = 36.0F;
-        r.AnchorX = 320.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 40.5F;
-        r.Scale = 0.65F; r.WideSide = 1.0F;
-        r.YieldToUpperUi = false;
-        r.DialogReaction = HudDialogReaction::NudgeOnTopDialog;
-        r.DialogNudgeY = 168.0F;
-        r.AlignWhenGroupAbsent = 1U;
-        r.AbsentTargetY = 9.0F;
-        r.OffscreenSlideMargin = 32.0F;
-        p.AddLowerHudRegion(r);
-    }
 
     // Compact scaling for the lower-screen pin colour/delete picker popup
     // (Gm_PinMenuWindow.bflyt) so it stays clean and never clips at x=250.
@@ -485,10 +487,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.PopupTransform.ProbeMaxRight = 320.0F;
     p.PopupTransform.ProbeMinTop = 0.0F;
     p.PopupTransform.ProbeMaxBottom = 216.0F;
-    p.PopupTransform.ChildPadLeft = 48.0F;
-    p.PopupTransform.ChildPadRight = 100.0F;
-    p.PopupTransform.ChildPadTop = 24.0F;
-    p.PopupTransform.ChildPadBottom = 64.0F;
+    p.PopupTransform.ChildPadLeft = 14.0F;
+    p.PopupTransform.ChildPadRight = 14.0F;
+    p.PopupTransform.ChildPadTop = 14.0F;
+    p.PopupTransform.ChildPadBottom = 40.0F;
     p.PopupTransform.Scale = 0.62F;
     p.PopupTransform.ClampLeft = 48.0F;
     p.PopupTransform.ClampTop = 8.0F;
