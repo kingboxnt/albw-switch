@@ -163,6 +163,8 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kUiMgrPinMenuOffset = 0xA0U;
     static constexpr uint32_t kUiMgrPauseMenuOffset = 0xECU;
     static constexpr uint32_t kMainSystemStateMgrOffset = 0x74U;
+    static constexpr uint32_t kMainSystemStateCurOffset = 0x78U;
+    static constexpr uint32_t kMainSystemStateNextOffset = 0x79U;
     static constexpr uint32_t kMainSystemFieldMapOffset = 0x154U;
     static constexpr uint32_t kMainSystemWarpObjOffset = 0x158U;
     static constexpr std::array<uint32_t, 9> kMainSystemDungeonMapSlotOffsets{
@@ -192,6 +194,7 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapVelYOffset = 0x268U;
     static constexpr uint32_t kFieldMapDragFlagOffset = 0x291U;
     static constexpr uint32_t kPanePosOffset = 0x1CU;
+    static constexpr uint32_t kPaneScaleOffset = 0x34U;
     static constexpr uint8_t kFieldMapZoomOutState = 0U;
     static constexpr uint8_t kFieldMapZoomingInState = 1U;
     static constexpr uint8_t kFieldMapZoomedState = 2U;
@@ -1588,8 +1591,83 @@ class AlbwRuntimeHooks {
             }
         }
         snapshot.PinMenuOpen = IsPinMenuOpen(memory);
+        ReadUiNavigationState(memory, snapshot);
         UpdateZoomedFieldMapFollow(memory, snapshot, shared);
         shared.Snapshot = snapshot;
+    }
+
+    template <typename Memory>
+    void ReadUiNavigationState(Memory& memory, AlbwGuestSnapshot& snapshot) const noexcept {
+        if (mBuild->UiMgrStaticPtr == 0U) {
+            return;
+        }
+        uint32_t uiMgr = 0U;
+        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr)) {
+            return;
+        }
+        // Return-to-Title caution modal visibility (PauseMenu states 4..5 while open).
+        uint32_t pauseMenu = 0U;
+        uint8_t openA = 0U;
+        uint8_t openB = 0U;
+        uint8_t pState = 0xFFU;
+        if (ReadU32(memory, uiMgr + kUiMgrPauseMenuOffset, pauseMenu) && IsValidHeapPtr(pauseMenu) &&
+            ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
+            ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
+            ReadU8(memory, pauseMenu + kPauseMenuStateCurOffset, pState) &&
+            (openA != 0U || openB != 0U) && (pState == 4U || pState == 5U)) {
+            snapshot.QuitCautionActive = true;
+        }
+        // MainSystem Warp state & exact FieldMap->mapPane transform for pixel-locked minimap centring.
+        uint32_t mainSys = 0U;
+        if (!ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) || !IsValidHeapPtr(mainSys)) {
+            return;
+        }
+        uint8_t msCur = 0U;
+        uint8_t msNext = 0U;
+        if (ReadU8(memory, mainSys + kMainSystemStateCurOffset, msCur) &&
+            ReadU8(memory, mainSys + kMainSystemStateNextOffset, msNext)) {
+            snapshot.WarpActive = (msCur == kMainSystemStateWarp || msNext == kMainSystemStateWarp);
+        }
+        if (mBuild->FieldMapVtable == 0U) {
+            return;
+        }
+        uint32_t fieldMap = 0U;
+        uint32_t vtable = 0U;
+        if (!ReadU32(memory, mainSys + kMainSystemFieldMapOffset, fieldMap) || !IsValidHeapPtr(fieldMap) ||
+            !ReadU32(memory, fieldMap, vtable) || vtable != mBuild->FieldMapVtable) {
+            return;
+        }
+        uint8_t zoomCur = 0xFFU;
+        if (ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) && zoomCur <= kFieldMapZoomingOutState) {
+            snapshot.MapZoomState = zoomCur;
+        }
+        if (!AlbwIsOverworld(snapshot.World) || snapshot.WarpActive) {
+            return;
+        }
+        uint32_t mapPane = 0U;
+        uint32_t posXBits = 0U;
+        uint32_t posYBits = 0U;
+        uint32_t scaleXBits = 0U;
+        uint32_t scaleYBits = 0U;
+        if (ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) && IsValidHeapPtr(mapPane) &&
+            ReadU32(memory, mapPane + kPanePosOffset, posXBits) &&
+            ReadU32(memory, mapPane + kPanePosOffset + 4U, posYBits) &&
+            ReadU32(memory, mapPane + kPaneScaleOffset, scaleXBits) &&
+            ReadU32(memory, mapPane + kPaneScaleOffset + 4U, scaleYBits)) {
+            const float px = std::bit_cast<float>(posXBits);
+            const float py = std::bit_cast<float>(posYBits);
+            const float sx = std::bit_cast<float>(scaleXBits);
+            const float sy = std::bit_cast<float>(scaleYBits);
+            if (std::isfinite(px) && std::isfinite(py) && std::isfinite(sx) && std::isfinite(sy) &&
+                std::fabs(px) <= 320.0F && std::fabs(py) <= 320.0F &&
+                sx > 0.05F && sx < 2.0F && sy > 0.05F && sy < 2.0F) {
+                snapshot.MapPaneValid = true;
+                snapshot.MapPanePosX = px;
+                snapshot.MapPanePosY = py;
+                snapshot.MapPaneScaleX = sx;
+                snapshot.MapPaneScaleY = sy;
+            }
+        }
     }
 
     template <typename Memory>

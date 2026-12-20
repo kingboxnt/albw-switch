@@ -160,6 +160,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // frame is the dark one, so no bright outline is left standing.
     p.OverlayModalDarkRim = true;
     p.OverlayHideTouchCursorHint = true;
+    p.OverlayDisableVirtualCursor = true;
     // The overworld streams the next area's data on a loader thread during
     // play: the host reads it from the card on a worker so the game loop
     // keeps drawing (config/async_file_reads = 0 turns it off).
@@ -648,6 +649,55 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     return p;
 }
 
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 46> kAlbwBootPrewarmTextures{{
+    {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U},
+    {0x03ffc198cade288aULL, true, 64U, 64U, 13U},
+    {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U},
+    {0xab60168e7e17e6aaULL, true, 32U, 32U, 13U},
+    {0xb7f640f9c5f5c83aULL, true, 32U, 32U, 13U},
+    {0x21f81d781e139465ULL, true, 64U, 512U, 13U},
+    {0xff0050018a0a3aeeULL, true, 128U, 64U, 13U},
+    {0x8e7e66c903c76ed3ULL, true, 128U, 128U, 13U},
+    {0x11334f4a7515e384ULL, true, 32U, 32U, 13U},
+    {0xa101121f1ac617aaULL, true, 64U, 128U, 13U},
+    {0xd8b18506b9476728ULL, true, 32U, 128U, 13U},
+    {0xe49760cbd9b7b302ULL, true, 64U, 128U, 13U},
+    {0xa6a8cb4a694f9109ULL, true, 32U, 32U, 13U},
+    {0x88c8a4f015c7e697ULL, true, 32U, 32U, 13U},
+    {0x553d3f96ffabfc57ULL, true, 64U, 128U, 13U},
+    {0xd77f64c72a650bf6ULL, true, 32U, 64U, 12U},
+    {0xd13ec9b5b2267853ULL, true, 128U, 128U, 13U},
+    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U},
+    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U},
+    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U},
+    {0x825674110d1e60bdULL, true, 256U, 128U, 0U},
+    {0x0dad27fd5eb60b42ULL, true, 128U, 512U, 13U},
+    {0x02c2342de2ea037dULL, true, 32U, 16U, 4U},
+    {0x8ef4c0b2e5500442ULL, true, 64U, 64U, 4U},
+    {0xca1f394e227d0582ULL, true, 64U, 64U, 13U},
+    {0x20513fcb868c1b03ULL, true, 64U, 64U, 13U},
+    {0xb87f588169cb280dULL, true, 64U, 64U, 13U},
+    {0x7b44915207b50193ULL, true, 32U, 32U, 13U},
+    {0x0eb4684aeb193aebULL, true, 32U, 32U, 13U},
+    {0x6930b187cc9fabc0ULL, true, 256U, 128U, 12U},
+    {0x45ed2528c137c000ULL, true, 16U, 16U, 4U},
+    {0x5e7271ce2d3a4d50ULL, true, 64U, 64U, 13U},
+    {0xce66d2971b50ee6aULL, true, 128U, 256U, 13U},
+    {0xedea76f196798b90ULL, true, 64U, 64U, 13U},
+    {0xda945b191a748f9aULL, true, 64U, 64U, 13U},
+    {0x813f1f9a755cce62ULL, true, 64U, 64U, 13U},
+    {0xd8109d8d7c5eb3fdULL, true, 32U, 32U, 13U},
+    {0x56a3b65fb9df9f2eULL, true, 64U, 64U, 13U},
+    {0xf6516f3dca3c43ecULL, true, 64U, 64U, 13U},
+    {0xf970fb770a607a63ULL, true, 64U, 64U, 13U},
+    {0x67bb8f0094afc827ULL, true, 128U, 128U, 13U},
+    {0xc97f1bab1237dce7ULL, true, 64U, 64U, 13U},
+    {0x361388f57d3828efULL, true, 32U, 32U, 13U},
+    {0x4405e3be18b50935ULL, true, 256U, 256U, 13U},
+    {0xcab9a783e8ff000dULL, true, 64U, 256U, 13U},
+    {0xea7a6a91d99e5bdcULL, true, 128U, 128U, 13U},
+}};
+
 inline void RegisterTitleHooks() noexcept {
     StarboardCtr::TitleHooks h{};
     h.Identity.Slug = "albw";
@@ -702,7 +752,7 @@ inline void RegisterTitleHooks() noexcept {
     h.MenuTheme.ThumbFill = StarboardCtr::PackRgba32(252, 248, 234, 255);
     h.MenuTheme.UseMarioFontIcons = false;
     h.MenuTheme.UseGameTitleFont = true;
-    h.MenuTheme.PreferGameBodyFont = true;
+    h.MenuTheme.PreferGameBodyFont = false;
     h.MenuTheme.BoldGameBodyFont = false;
     h.MenuTheme.TitleDropShadow = true;
     h.SelectProfile = &SelectProfile;
@@ -711,11 +761,19 @@ inline void RegisterTitleHooks() noexcept {
     h.Native60Hz = true;
     h.UseNw4cViewMatrixUniforms = false;
     h.ShowMiiSettings = false;
+    h.DefaultTriggersAsShoulders = true;
+    h.ButtonMapActionLabels = {
+        "A", "B", "X", "Y",
+        "L (Boots)", "R (Shield)", "ZL (Map Out)", "ZR (Map In)",
+        "Start", "Select",
+        "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right",
+    };
     h.Settings = MakeAlbwSettingsProvider();
     h.Cheats = MakeAlbwCheatsProvider();
     h.NativeOverlay = MakeAlbwNativeOverlayProvider();
     h.DspHaptics = kAlbwDspHaptics;
     h.TextureHashAliases = kAlbwTextureHashAliases;
+    h.BootPrewarmTextures = kAlbwBootPrewarmTextures;
     h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();
     h.PatchDecompressedData = &AlbwPatchMessageText;
     StarboardCtr::SetTitleHooks(h);

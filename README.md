@@ -58,11 +58,11 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **Left stick / D-pad** on Map | Move the pointer over the map |
 | **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map) |
 | **X** on Map | Place a map pin directly at the pointer |
-| **ZR / ZL** on Map | Zoom in at the pointer (**ZR**) and zoom back out (**ZL** / **ZR**) |
-| **Y** on Map (outdoors) | Ring Irene's Bell for Fast Travel once unlocked |
+| **R / L** on Map | Zoom in at the pointer (**R**) and zoom back out (**L** / **R**) (customisable in **Controls > Button mapping**) |
+| **Y** on Map (outdoors) | Open **Fast Travel** (Irene's Bell) directly inside the Map UI once unlocked |
 | Touchscreen in menus | Tap the corner minimap to open the Full Map; tap tabs, pills, and cards, or touch and drag the map directly |
-| **L / R** during play | 3DS **L** (Pegasus Boots) and **R** (Shield) (customisable in **Controls > Button mapping**) |
-| **ZR / ZL** during play | Zoom the corner minimap in (**ZR**) and back out (**ZL**) live outdoors |
+| **ZL / ZR** during play | **Pegasus Boots** (3DS **L**) and **Shield** (3DS **R**) (customisable in **Controls > Button mapping**) |
+| **R / L** during play | Zoom the corner minimap in (**R**) and back out (**L**) live outdoors |
 | **L3 + L / L3 + R** | Quick Save / Quick Load (when enabled in **Save States**) |
 | **Hold L3 + R3** | Open the Starboard Settings menu (Display, Link, Controls, Camera, Audio, Cheats, Save States, and System) |
 

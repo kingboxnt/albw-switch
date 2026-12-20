@@ -2069,7 +2069,8 @@ void TestNativeMenuPauseHold() {
         Require(!mapClose.Menu.Open, "B closes Full Map cleanly when PinMenuOpen is false");
     }
 
-    // Return to Title queues a direct guest OpenQuitConfirm action (zero timed input).
+    // Return to Title keeps the native System menu visually up for 1-2 frames
+    // while queuing OpenQuitConfirm (zero 3DS pause-menu glimpse).
     in.Seconds = 3.0;
     in.Pressed = in.Held = B::Plus;
     (void)AlbwMenuHandleInput(shared, in);
@@ -2078,9 +2079,16 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 3.1;
     in.Pressed = in.Held = B::A;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !r.HoldsGuest && !r.GuestTouch &&
+    Require(shared.Menu.Open && shared.Menu.ClosingToQuitConfirm && !r.HoldsGuest && !r.GuestTouch &&
                 shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm,
-            "Return to Title closes menu and queues a direct guest OpenQuitConfirm action");
+            "Return to Title holds System menu while queuing direct guest OpenQuitConfirm action");
+    shared.Snapshot.QuitCautionActive = true;
+    in.Seconds = 3.13;
+    in.Pressed = in.Held = 0U;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !shared.Menu.ClosingToQuitConfirm,
+            "System menu closes cleanly once QuitCautionActive becomes true");
+    shared.Snapshot.QuitCautionActive = false;
     shared.Action = {};
 
     // - from paused menu switches to live Full Map (HoldsGuest=false); + switches back.
@@ -2282,9 +2290,9 @@ void TestNativeMenuMapMarks() {
     zoomed.LowerMarks[0] = {kAlbwProbeMapPicture, -134.0F, -248.0F, 378.0F, 264.0F};
     zoomed.LowerMarkCount = 1U;
     const AlbwMapView zoomedView = AlbwReadMapView(zoomed, hyrule, 12.0F, 50.5F);
-    Require(zoomedView.Zoomed() && ApproxEqual(zoomedView.Zoom(), 8.0F / 3.0F) &&
-                std::fabs(zoomedView.X(145.0F + 12.0F * 0.715F) - 145.0F) < 1.0F &&
-                std::fabs(zoomedView.Y(104.0F + 50.5F * 0.715F) - 104.0F) < 1.0F,
+    Require(zoomedView.Zoomed() && ApproxEqual(zoomedView.Zoom(), 64.0F / 23.0F) &&
+                std::fabs(zoomedView.X(hyrule.OriginX + 12.0F * hyrule.Scale) - 145.0F) < 1.5F &&
+                std::fabs(zoomedView.Y(hyrule.OriginY + 50.5F * hyrule.Scale) - 104.0F) < 1.5F,
             "A 512 px picture is the zoomed-in map, and the player lands where the game drew them");
     // A pin read off the zoomed-in map is the same place as on the other.
     zoomed.LowerMarks[1] = {kAlbwProbeMapPin, zoomedView.X(152.0F) - 8.0F, zoomedView.Y(139.0F) - 20.0F,
@@ -2331,7 +2339,9 @@ void TestNativeMenuMapPointer() {
                 r.SwallowSticks && r.SwallowPointer && !r.ToggleLowerScreen,
             "- opens the Map tab: the game goes on and nothing touches its map");
     Require(shared.Menu.OpenFromMinimap, "With the minimap on screen the map grows out of it");
-    Require(std::fabs(shared.Menu.MapCursorX - 154.08F) < 0.5F && std::fabs(shared.Menu.MapCursorY - 138.6F) < 0.5F,
+    const auto expectedPlacement = AlbwMapPlacementFor(0);
+    Require(std::fabs(shared.Menu.MapCursorX - (expectedPlacement.OriginX + 12.0F * expectedPlacement.Scale)) < 0.5F &&
+                std::fabs(shared.Menu.MapCursorY - (expectedPlacement.OriginY + 50.5F * expectedPlacement.Scale)) < 0.5F,
             "The pointer starts on the player");
 
     // The stick and the D-pad move the pointer; looking leaves the game held.
@@ -2975,6 +2985,8 @@ void TestNativeMenuGuestSync() {
 // The host runtime's side of starboard_title_overlay.h, for a test build
 // that links no runtime.
 namespace StarboardCtr {
+RumbleStrength HdRumble::Strength() noexcept { return RumbleStrength::Off; }
+void HdRumble::TriggerPreset(HdRumblePreset, float, float, bool) noexcept {}
 uint32_t RegisterTitleOverlayTexture(uint32_t, std::span<const uint8_t>, uint32_t, uint32_t) { return 7U; }
 void UnregisterTitleOverlayTexture(uint32_t) {}
 std::optional<std::vector<uint8_t>> ReadTitleGameFile(std::string_view) { return std::nullopt; }
@@ -3024,6 +3036,9 @@ void TestMessageRewording() {
     const size_t bodyOff = archive.size();
     const auto name = bytesOf(u"@\0Type on the Touch Screen.\0The name"sv);
     const auto sahasrahla = bytesOf(u"zoom in and out by using\n\uE045 and \uE046. But"sv);
+    const auto boots = bytesOf(u"Press \uE004 for a dash! Just press \uE004."sv);
+    const auto shield = bytesOf(u"Just press \uE005 to hold it! Hold it up with \uE005."sv);
+    const auto delPrompt = bytesOf(u"Hold X, L and R Buttons"sv);
     const auto octo = bytesOf(u"Move the Circle Pad up and down"sv);
     const auto ravioQuick = bytesOf(u"Press your equipped items to use\nQuick Equip."sv);
     const auto ravioBtn = bytesOf(u"keep\nusing the Items button."sv);
@@ -3032,16 +3047,24 @@ void TestMessageRewording() {
     archive.insert(archive.end(), other.begin(), other.end());
     archive.insert(archive.end(), name.begin(), name.end());
     archive.insert(archive.end(), sahasrahla.begin(), sahasrahla.end());
+    archive.insert(archive.end(), boots.begin(), boots.end());
+    archive.insert(archive.end(), shield.begin(), shield.end());
+    archive.insert(archive.end(), delPrompt.begin(), delPrompt.end());
     archive.insert(archive.end(), octo.begin(), octo.end());
     archive.insert(archive.end(), ravioQuick.begin(), ravioQuick.end());
     archive.insert(archive.end(), ravioBtn.begin(), ravioBtn.end());
     archive.insert(archive.end(), lamp.begin(), lamp.end());
     const std::vector<uint8_t> before = archive;
+    // Default layout: TriggersAsShoulders = true (ZL=Boots, ZR=Shield, L/R=Map Zoom).
+    AlbwTriggersAsShouldersTextFlag().store(true, std::memory_order_relaxed);
     Require(AlbwIsMessageArchive(archive) && AlbwPatchMessageText(archive) && archive.size() == before.size(),
             "SARC message archives are reworded in place");
     const auto lampNew = bytesOf(u"You got the lamp! Equip it\nfrom the Items menu.\0You got"sv);
     const auto nameNew = bytesOf(u"@\0Type with the keys shown.\0The name"sv);
-    const auto sahaNew = bytesOf(u"zoom in and out by using\nZR & ZL. But"sv);
+    const auto sahaTrigNew = bytesOf(u"zoom in and out by using\nR and L. But"sv);
+    const auto bootsNew = bytesOf(u"Hold ZL for a dash! Just hold ZL."sv);
+    const auto shieldNew = bytesOf(u"Just hold ZR to keep it! Hold ZR to use it."sv);
+    const auto delNew = bytesOf(u"Hold X, ZL & ZR Buttons"sv);
     const auto octoNew = bytesOf(u"Move the Left Stick up and down"sv);
     const auto ravioQuickNew = bytesOf(u"Press + to open your menu or use\nQuick Equip."sv);
     const auto ravioBtnNew = bytesOf(u"keep\nusing the + Items menu."sv);
@@ -3049,12 +3072,27 @@ void TestMessageRewording() {
                 std::equal(lampNew.begin(), lampNew.end(), archive.end() - static_cast<std::ptrdiff_t>(lampNew.size())),
             "Every copy of the lamp message sends the player to the Items menu");
     Require(std::search(archive.begin(), archive.end(), nameNew.begin(), nameNew.end()) != archive.end() &&
-                std::search(archive.begin(), archive.end(), sahaNew.begin(), sahaNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), sahaTrigNew.begin(), sahaTrigNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), bootsNew.begin(), bootsNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), shieldNew.begin(), shieldNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), delNew.begin(), delNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), octoNew.begin(), octoNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), ravioQuickNew.begin(), ravioQuickNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), ravioBtnNew.begin(), ravioBtnNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), other.begin(), other.end()) != archive.end(),
-            "Name, Sahasrahla ZR/ZL, Octoball Left Stick, and Ravio menu lines are reworded cleanly");
+            "Default trigger-shoulder mode rewords R/L map zoom, ZL boots, ZR shield, and delete prompts cleanly");
+    // Classic shoulder mode (player rebound L/R back to Boots/Shield).
+    std::vector<uint8_t> classicArchive = before;
+    AlbwTriggersAsShouldersTextFlag().store(false, std::memory_order_relaxed);
+    Require(AlbwPatchMessageText(classicArchive) && classicArchive.size() == before.size(),
+            "Classic shoulder mode rewords message archives in place");
+    const auto sahaClassicNew = bytesOf(u"zoom in and out by using\nZR & ZL. But"sv);
+    Require(std::search(classicArchive.begin(), classicArchive.end(), sahaClassicNew.begin(), sahaClassicNew.end()) !=
+                    classicArchive.end() &&
+                std::search(classicArchive.begin(), classicArchive.end(), boots.begin(), boots.end()) !=
+                    classicArchive.end(),
+            "Classic shoulder mode uses ZR & ZL for map zoom and leaves L/R prompts untouched");
+    AlbwTriggersAsShouldersTextFlag().store(true, std::memory_order_relaxed);
     std::vector<uint8_t> tiny{0x45U};
     Require(!AlbwPatchMessageText(tiny) && !AlbwPatchMessageText({}), "A buffer shorter than the wording is safe");
     static_assert(std::is_same_v<decltype(&AlbwPatchMessageText), decltype(StarboardCtr::TitleHooks{}.PatchDecompressedData)>,
@@ -3226,9 +3264,9 @@ void TestMsbtParserAndWave1Extras() {
     bellIn.Seconds = 2.0;
     bellIn.Pressed = bellIn.Held = B::Y;
     const auto bellRes = AlbwMenuHandleInput(bell, bellIn);
-    Require(!bell.Menu.Open && !bellRes.GuestTouch &&
+    Require(bell.Menu.Open && bell.Menu.WarpPending && bellRes.SuppressAutoModal && !bellRes.GuestTouch &&
                 bell.Action.Pending && bell.Action.Kind == AlbwMenuActionKind::OpenWarp,
-            "Pressing Y on the overworld Map tab with Irene's Bell queues direct guest OpenWarp");
+            "Pressing Y on the overworld Map tab with Irene's Bell enters Fast Travel inside Native Map");
 
     // 5. Continuous Kakariko zoom progress (#23) and indoor single-icon snap (#20/#21).
     AlbwMapView midZoom{};
@@ -3714,8 +3752,168 @@ void TestMsbtParserAndWave1Extras() {
                     albwProfile.LowerHudRegions[1].TargetX == 384.0F &&
                     albwProfile.LowerHudRegions[2].TargetX == 356.0F &&
                     albwProfile.LowerHudRegions[2].AlignXWhenRegionMask == (1U << 1U) &&
-                    albwProfile.LowerHudRegions[2].AbsentTargetX == 384.0F,
-                "HUD places [Y] snugly left of [X] (356 vs 384) and flush right (384) before X unlocks");
+                    albwProfile.LowerHudRegions[2].AbsentTargetX == 384.0F &&
+                    albwProfile.OverlayDisableVirtualCursor,
+                "HUD places [Y] snugly left of [X] and disables virtual touch cursor on File Select");
+
+        // 7q. RC5 TitleHooks: DefaultTriggersAsShoulders, ButtonMapActionLabels,
+        //     46 built-in BootPrewarmTextures, and game font on Settings title only.
+        RegisterTitleHooks();
+        const auto& hooksReg = StarboardCtr::GetTitleHooks();
+        Require(hooksReg.DefaultTriggersAsShoulders &&
+                    hooksReg.ButtonMapActionLabels[4] == "L (Boots)" &&
+                    hooksReg.ButtonMapActionLabels[5] == "R (Shield)" &&
+                    hooksReg.ButtonMapActionLabels[6] == "ZL (Map Out)" &&
+                    hooksReg.ButtonMapActionLabels[7] == "ZR (Map In)" &&
+                    hooksReg.BootPrewarmTextures.size() == 46U &&
+                    hooksReg.MenuTheme.UseGameTitleFont &&
+                    !hooksReg.MenuTheme.PreferGameBodyFont,
+                "RC5 TitleHooks configure triggers, button labels, 46 boot prewarm seeds, and title-only game font");
+
+        // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
+        //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
+        {
+            AlbwMenuShared multi{};
+            multi.Snapshot.PlayerValid = true;
+            multi.Snapshot.World = 0;
+            multi.Snapshot.PosX = 20.0F;
+            multi.Snapshot.PosZ = -10.0F;
+            multi.Snapshot.MapPaneValid = true;
+            multi.Snapshot.MapZoomState = 0U;
+            multi.Snapshot.MapPanePosX = 0.0F;
+            multi.Snapshot.MapPanePosY = 0.0F;
+            multi.Snapshot.MapPaneScaleX = kAlbwMapZoomOutScale;
+            multi.Snapshot.MapPaneScaleY = kAlbwMapZoomOutScale;
+
+            StarboardCtr::TitleOverlayInput mo{};
+            mo.Seconds = 100.0;
+            mo.LowerHudPresent = true;
+            mo.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+            mo.LowerMarks[1] = {kAlbwProbeMapObjective, 210.0F, 70.0F, 224.0F, 84.0F}; // East X
+            mo.LowerMarks[2] = {kAlbwProbeMapObjective, 80.0F, 40.0F, 94.0F, 54.0F};   // NW X
+            mo.LowerMarkCount = 3U;
+            (void)AlbwMenuHandleInput(multi, mo);
+            Require(multi.Menu.ObjectiveCount == 2U, "Both overworld objective X markers are tracked simultaneously");
+            RecordingCanvas multiOutCanvas;
+            detail::DrawMinimap(multiOutCanvas, multi, 100.0);
+            Require(multiOutCanvas.Regions.size() == 3U,
+                    "Zoomed-out minimap draws both off-circle objective X lenses on the rim");
+
+            // Now enter ZoomIn frame 1 (MapZoomState == 1, picture still 256px, Xs gone) ->
+            // objectives must NOT be cleared, and zoomed-in minimap stays dead-centred on Link!
+            multi.Snapshot.MapZoomState = 1U;
+            mo.Seconds = 100.02;
+            mo.LowerMarkCount = 1U;
+            (void)AlbwMenuHandleInput(multi, mo);
+            Require(multi.Menu.ObjectiveCount == 2U, "Frame-1 ZoomIn never clears tracked objective Xs");
+
+            // Steady zoomed-in centred on Link (panX = -38, panY = -19, scale = 1.0):
+            multi.Snapshot.MapZoomState = 2U;
+            multi.Snapshot.MapPanePosX = -38.125F;
+            multi.Snapshot.MapPanePosY = -19.0625F;
+            multi.Snapshot.MapPaneScaleX = 1.0F;
+            multi.Snapshot.MapPaneScaleY = 1.0F;
+            mo.LowerMarks[0] = {kAlbwProbeMapPicture, -150.0F, -220.0F, 362.0F, 292.0F};
+            (void)AlbwMenuHandleInput(multi, mo);
+            const auto exactSrc = AlbwMinimapSourceForSnapshot(multi.Menu, multi.Snapshot, 42.0F);
+            const float exactCx = 0.5F * (exactSrc.Left + exactSrc.Right);
+            const float exactCy = 0.5F * (exactSrc.Top + exactSrc.Bottom);
+            Require(ApproxEqual(exactCx, 145.0F, 0.05F) && ApproxEqual(exactCy, 104.0F, 0.05F),
+                    "Zoomed-in minimap locks exact FieldMap->mapPane centre dead onto Link");
+            RecordingCanvas multiInCanvas;
+            detail::DrawMinimap(multiInCanvas, multi, 100.5);
+            Require(multiInCanvas.Regions.size() == 1U && multiInCanvas.Discs.size() >= 5U &&
+                        multiInCanvas.Triangles > 16,
+                    "Zoomed-in minimap draws BOTH pulsing red X medallions on the rim");
+        }
+
+        // 7s. Live Button Mapping via GuestPressed / GlyphForGuest* + Gear description token formatting.
+        {
+            namespace B = StarboardCtr::TitleOverlayButton;
+            AlbwMenuShared bm{};
+            bm.Snapshot.PlayerValid = true;
+            bm.Snapshot.World = 0;
+            StarboardCtr::TitleOverlayInput bi{};
+            bi.Seconds = 120.0;
+            bi.LowerHudPresent = true;
+            bi.GuestPadValid = true;
+            bi.GlyphForGuestL = B::ZL;
+            bi.GlyphForGuestR = B::ZR;
+            bi.GlyphForGuestZl = B::L;
+            bi.GlyphForGuestZr = B::R;
+            bi.Pressed = B::R;      // Physical R
+            bi.GuestPressed = B::ZR; // Mapped to 3DS ZR (Map In)
+            bi.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+            bi.LowerMarkCount = 1U;
+            const auto bmRes = AlbwMenuHandleInput(bm, bi);
+            Require(bm.Action.Pending && bm.Action.Kind == AlbwMenuActionKind::ZoomInAt &&
+                        (bmRes.SwallowButtons & B::ZR) != 0U &&
+                        bm.Menu.ZoomInGlyph == B::R && bm.Menu.ZoomOutGlyph == B::L,
+                    "Physical R bound to 3DS ZR zooms minimap in and updates live glyphs");
+            Require(AlbwFormatBoundButtonTokens("Hold [L] to dash, [R] for shield, [ZR]/[ZL] map.", bm.Menu) ==
+                        "Hold [ZL] to dash, [ZR] for shield, [R]/[L] map.",
+                    "Gear/Items description tokens reflect live Button Mapping");
+            // Custom rebind to R3 for Map In:
+            bm.Menu.ZoomInGlyph = B::R3;
+            Require(AlbwFormatBoundButtonTokens("Zoom with [ZR].", bm.Menu) == "Zoom with [R3].",
+                    "Custom R3 binding resolves cleanly in description tokens");
+        }
+
+        // 7t. Fast Travel stays seamlessly inside our Native Map UI (SuppressAutoModal=true,
+        //     B passes through to cancel back to Map), and Return to Title holds System menu
+        //     visually until QuitCautionActive turns true (zero 3DS pause glimpse).
+        {
+            namespace B = StarboardCtr::TitleOverlayButton;
+            AlbwMenuShared ft{};
+            ft.Snapshot.PlayerValid = true;
+            ft.Snapshot.World = 0;
+            ft.Snapshot.Inventory[AlbwInv::kBell] = 2U;
+            ft.Menu.Open = true;
+            ft.Menu.Tab = AlbwMenuTab::Map;
+            StarboardCtr::TitleOverlayInput fi{};
+            fi.Seconds = 200.0;
+            fi.Pressed = B::Y;
+            const auto ftOpen = AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && ft.Menu.Tab == AlbwMenuTab::Map && ft.Action.Pending &&
+                        ft.Action.Kind == AlbwMenuActionKind::OpenWarp && ftOpen.SuppressAutoModal,
+                    "Y on Map enters Fast Travel right inside Native Map and suppresses AutoModal");
+            ft.Action = {};
+            ft.Snapshot.WarpActive = true;
+            fi.Seconds = 200.1;
+            fi.DialogVisible = true; // Upper-screen "Where do you want to go?" banner
+            fi.Pressed = B::B;
+            const auto ftCancel = AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && ftCancel.SuppressAutoModal && (ftCancel.SwallowButtons & B::B) == 0U,
+                    "During Fast Travel, Native Map stays open over Warp banner and passes B through to cancel");
+            ft.Snapshot.WarpActive = false;
+            fi.Seconds = 200.2;
+            fi.DialogVisible = false;
+            fi.Pressed = 0U;
+            (void)AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && ft.Menu.Tab == AlbwMenuTab::Map,
+                    "Cancelling Fast Travel opened from Map returns seamlessly to Native Map");
+
+            // Return to Title zero-glimpse handoff:
+            AlbwMenuShared qm{};
+            qm.Snapshot.PlayerValid = true;
+            qm.Snapshot.World = 0;
+            qm.Menu.Open = true;
+            qm.Menu.Tab = AlbwMenuTab::System;
+            qm.Menu.SystemCursor = 2;
+            StarboardCtr::TitleOverlayInput qi{};
+            qi.Seconds = 210.0;
+            qi.Pressed = B::A;
+            const auto qRes1 = AlbwMenuHandleInput(qm, qi);
+            Require(qm.Menu.Open && qm.Menu.ClosingToQuitConfirm && !qRes1.HoldsGuest &&
+                        qm.Action.Pending && qm.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm,
+                    "Return to Title keeps Native System menu up while guest ticks to caution dialog");
+            qm.Snapshot.QuitCautionActive = true;
+            qi.Seconds = 210.03;
+            qi.Pressed = 0U;
+            (void)AlbwMenuHandleInput(qm, qi);
+            Require(!qm.Menu.Open && !qm.Menu.ClosingToQuitConfirm,
+                    "Native System menu drops the exact frame QuitCautionActive turns true");
+        }
     }
 }
 

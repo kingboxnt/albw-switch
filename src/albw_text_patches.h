@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -19,7 +20,15 @@ struct AlbwTextReplacement {
     std::u16string_view Replace;
 };
 
-inline constexpr std::array<AlbwTextReplacement, 11U> kAlbwTextReplacements{{
+// Dynamic flag synced from Starboard's live Button Mapping: true when 3DS L/R
+// (Boots/Shield) are bound to Switch ZL/ZR and map zoom is on L/R (the default
+// ALBW Switch layout), false when the player binds Boots/Shield back to L/R.
+inline std::atomic<bool>& AlbwTriggersAsShouldersTextFlag() noexcept {
+    static std::atomic<bool> flag{true};
+    return flag;
+}
+
+inline constexpr std::array<AlbwTextReplacement, 9U> kAlbwCommonTextReplacements{{
     // Getting the lamp.
     {u"Equip it\non the Touch Screen.", u"Equip it\nfrom the Items menu."},
     // The Maiamai Map icon on the map page.
@@ -27,10 +36,6 @@ inline constexpr std::array<AlbwTextReplacement, 11U> kAlbwTextReplacements{{
     {u"icon on\nyour Touch Screen!", u"icon on\nthe Map menu page!"},
     // Entering a file name.
     {u"Type on the Touch Screen.", u"Type with the keys shown."},
-    // Sahasrahla's map zoom tip (3DS + / - icons -> Switch ZR / ZL).
-    {u"by using\n\uE045 and \uE046.", u"by using\nZR & ZL."},
-    // Milk Bar customer's map zoom line.
-    {u"going all \uE045\uE046\uE045\uE046", u"using ZR or ZL"},
     // Pause menu button prompt.
     {u"opened by pressing\nSTART.", u"opened with the +\nbutton."},
     // Octoball Derby stance control.
@@ -41,15 +46,53 @@ inline constexpr std::array<AlbwTextReplacement, 11U> kAlbwTextReplacements{{
     {u"taking a\nlook at the lower screen?", u"pressing +\nto open the Items menu?"},
 }};
 
-[[nodiscard]] constexpr bool AlbwTextReplacementsKeepLength() noexcept {
-    for (const AlbwTextReplacement& entry : kAlbwTextReplacements) {
+// Trigger-shoulder replacements (default Switch layout: ZL=Boots, ZR=Shield,
+// L=Map Out, R=Map In). Every replacement matches the source length identically.
+inline constexpr std::array<AlbwTextReplacement, 10U> kAlbwTriggerShoulderReplacements{{
+    // Sahasrahla's map zoom tip (3DS + / - icons -> Switch R / L).
+    {u"by using\n\uE045 and \uE046.", u"by using\nR and L."},
+    // Milk Bar customer's map zoom line.
+    {u"going all \uE045\uE046\uE045\uE046 with 'em.", u"zooming in with R and L."},
+    // Pegasus Boots tutorials & item-get text (3DS L -> Switch ZL).
+    {u"Press \uE004 for a", u"Hold ZL for a"},
+    {u"press \uE004.", u"hold ZL."},
+    // Shield tutorials, shop tip, and Gear text (3DS R -> Switch ZR).
+    {u"Just press \uE005 to hold it", u"Just hold ZR to keep it"},
+    {u"Press and\nhold \uE005 to raise it.", u"Hold down\nZR to raise shield."},
+    {u"Hold it up with \uE005.", u"Hold ZR to use it."},
+    {u"Raise it with \uE005", u"Hold ZR anytime"},
+    {u"Raise it with\n\uE005 to block flames", u"Hold ZR anytime\nto block flames"},
+    // Save-file delete confirmation prompt (X + 3DS L + 3DS R -> X + ZL & ZR).
+    {u"Hold X, L and R Buttons", u"Hold X, ZL & ZR Buttons"},
+}};
+
+// Classic shoulder replacements when the player rebinds 3DS L/R back to L/R
+// and map zoom to ZR/ZL in Button Mapping.
+inline constexpr std::array<AlbwTextReplacement, 2U> kAlbwClassicShoulderReplacements{{
+    {u"by using\n\uE045 and \uE046.", u"by using\nZR & ZL."},
+    {u"going all \uE045\uE046\uE045\uE046", u"using ZR or ZL"},
+}};
+
+// Backwards-compatible alias for unit tests inspecting common replacements.
+inline constexpr const auto& kAlbwTextReplacements = kAlbwCommonTextReplacements;
+
+template <size_t N>
+[[nodiscard]] constexpr bool AlbwReplacementTableKeepsLength(
+    const std::array<AlbwTextReplacement, N>& table) noexcept {
+    for (const AlbwTextReplacement& entry : table) {
         if (entry.Find.size() < 2U || entry.Find.size() > 64U || entry.Find.size() != entry.Replace.size()) {
             return false;
         }
     }
     return true;
 }
-static_assert(AlbwTextReplacementsKeepLength(), "A replacement must be as long as the wording it replaces");
+
+static_assert(AlbwReplacementTableKeepsLength(kAlbwCommonTextReplacements),
+              "Every common replacement must match the source UTF-16 length");
+static_assert(AlbwReplacementTableKeepsLength(kAlbwTriggerShoulderReplacements),
+              "Every trigger-shoulder replacement must match the source UTF-16 length");
+static_assert(AlbwReplacementTableKeepsLength(kAlbwClassicShoulderReplacements),
+              "Every classic-shoulder replacement must match the source UTF-16 length");
 
 inline constexpr size_t kAlbwTextReplacementMaxUnits = 64U;
 
@@ -85,13 +128,10 @@ inline constexpr size_t kAlbwTextReplacementMaxUnits = 64U;
     return isMsgMagic(data.subspan(dataOffset));
 }
 
-// Rewords the messages in one unpacked archive. Returns whether any changed.
-inline bool AlbwPatchMessageText(std::span<uint8_t> data) noexcept {
-    if (!AlbwIsMessageArchive(data)) {
-        return false;
-    }
+inline bool AlbwApplyReplacementTable(std::span<uint8_t> data,
+                                      std::span<const AlbwTextReplacement> table) noexcept {
     bool changed = false;
-    for (const AlbwTextReplacement& entry : kAlbwTextReplacements) {
+    for (const AlbwTextReplacement& entry : table) {
         const size_t bytes = entry.Find.size() * 2U;
         if (entry.Find.size() > kAlbwTextReplacementMaxUnits || data.size() < bytes) {
             continue;
@@ -125,6 +165,20 @@ inline bool AlbwPatchMessageText(std::span<uint8_t> data) noexcept {
             changed = true;
             at += bytes;
         }
+    }
+    return changed;
+}
+
+// Rewords the messages in one unpacked archive. Returns whether any changed.
+inline bool AlbwPatchMessageText(std::span<uint8_t> data) noexcept {
+    if (!AlbwIsMessageArchive(data)) {
+        return false;
+    }
+    bool changed = AlbwApplyReplacementTable(data, kAlbwCommonTextReplacements);
+    if (AlbwTriggersAsShouldersTextFlag().load(std::memory_order_relaxed)) {
+        changed |= AlbwApplyReplacementTable(data, kAlbwTriggerShoulderReplacements);
+    } else {
+        changed |= AlbwApplyReplacementTable(data, kAlbwClassicShoulderReplacements);
     }
     return changed;
 }
