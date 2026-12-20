@@ -1416,9 +1416,12 @@ void TestAlbwTitleProfileUiPolish() {
                 !p.LowerHudRegions[1].CountsForHudPresence && p.LowerHudRegions[1].RequireHudPresence &&
                 !p.LowerHudRegions[2].CountsForHudPresence && p.LowerHudRegions[2].RequireHudPresence &&
                 p.LowerHudRequiresUpper3dScene &&
-                p.DialogTransform.SrcTop <= 28.0F &&
+                p.DialogTransform.SrcTop >= 54.0F &&
+                p.DialogTransform.ChoiceSrcLeft >= 180.0F &&
+                p.DialogTransform.ChoiceSrcTop <= 28.0F &&
+                p.DialogTransform.ChoiceMaxDrawHeight > 0.0F &&
                 p.UpperDimModalScale > 0.70F && p.UpperDimModalScale < 0.85F,
-            "Lower HUD Rupees-first ordering, 3D scene gate, 4-choice dialog SrcTop, and dim modal scale must be configured");
+            "Lower HUD Rupees-first ordering, 3D scene gate, 4-choice pill band, and dim modal scale must be configured");
     // Subtitle strip must precede AutoModal, require no upper overlay, stay
     // dialogue-sized (0.62x) with no flashing dark backdrop, and cover full width.
     Require(p.LowerAutoModeRuleCount >= 3U &&

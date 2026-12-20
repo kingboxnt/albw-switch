@@ -174,7 +174,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // on every frame so the box never flashes full size while fading out.
     p.DialogTransform.Enabled = true;
     p.DialogTransform.SrcLeft = -96.0F;
-    p.DialogTransform.SrcTop = 24.0F;
+    p.DialogTransform.SrcTop = 56.0F;
     p.DialogTransform.SrcRight = 496.0F;
     p.DialogTransform.SrcBottom = 312.0F;
     p.DialogTransform.AnchorX = 200.0F;
@@ -187,6 +187,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.DialogTransform.TopSrcBottom = 112.0F;
     p.DialogTransform.TopAnchorY = 6.0F;
     p.DialogTransform.TopTargetY = 10.0F;
+    // Extend only the narrow right-side choice-pill band up to y=24 so 4-choice
+    // dialogue Option 1 scales identically to Options 2-4 without catching
+    // centred item-get bubbles (such as Piece of Heart) hovering above Link.
+    p.DialogTransform.ChoiceSrcLeft = 185.0F;
+    p.DialogTransform.ChoiceSrcTop = 24.0F;
+    p.DialogTransform.ChoiceSrcRight = 420.0F;
+    p.DialogTransform.ChoiceSrcBottom = 180.0F;
+    p.DialogTransform.ChoiceMaxDrawHeight = 44.0F;
     // Compactly centre upper-screen confirmation modals (e.g. Return to Title
     // save-loss prompt) instead of rendering at oversized 1.0x 3DS proportions.
     p.UpperDimModalScale = 0.72F;

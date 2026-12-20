@@ -552,6 +552,8 @@ class AlbwRuntimeHooks {
         mDirectQuitSawCaution = false;
         mPreloadTick = 0U;
         mPreloadRecent = {};
+        mPreloadLastWorld = -1;
+        mPreloadLastArea = -1;
         mSmoothDistScale = 1.0F;
         mInvincibleWasApplied = false;
         ResetRumbleState();
@@ -1080,6 +1082,20 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
+        uint32_t stageMgr = 0U;
+        uint8_t curWorldRaw = 0xFFU;
+        int32_t curArea = -1;
+        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+            ReadU8(memory, stageMgr + kStageMgrWorldOffset, curWorldRaw) &&
+            ReadS32(memory, stageMgr + kStageMgrAreaOffset, curArea)) {
+            const int8_t curWorld = static_cast<int8_t>(curWorldRaw);
+            if (curWorld != mPreloadLastWorld || curArea != mPreloadLastArea) {
+                mPreloadRecent = {};
+                mPreloadLastWorld = curWorld;
+                mPreloadLastArea = curArea;
+            }
+        }
+
         // Record this trigger's requested (world, area) in our tiny recent window.
         bool recorded = false;
         size_t oldestIdx = 0U;
@@ -1098,11 +1114,10 @@ class AlbwRuntimeHooks {
             mPreloadRecent[oldestIdx] = {true, targetWorld, targetArea, mPreloadTick};
         }
 
-        uint32_t stageMgr = 0U;
         uint32_t pfArchive = 0U;
         uint8_t rawPfWorld = 0xFFU;
         int32_t pfArea = -1;
-        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+        if (IsValidHeapPtr(stageMgr) &&
             ReadU32(memory, stageMgr + kStageMgrPrefetchArchiveOffset, pfArchive) &&
             ReadU8(memory, stageMgr + kStageMgrPrefetchWorldOffset, rawPfWorld) &&
             ReadS32(memory, stageMgr + kStageMgrPrefetchAreaOffset, pfArea)) {
@@ -1110,8 +1125,10 @@ class AlbwRuntimeHooks {
             if ((pfArchive != 0U || (pfWorld >= 0 && pfArea >= 0)) &&
                 (pfWorld != targetWorld || pfArea != targetArea)) {
                 // Only suppress if the currently prefetched/in-flight area is ALSO
-                // being actively requested by another overlapping trigger right now.
-                constexpr uint64_t kOverlapWindowTicks = 6U;
+                // being actively requested by another overlapping trigger recently
+                // (prevents 1 Hz ping-pong thrashing at overlapping border zones
+                // like south of Kakariko; cleared immediately when changing areas).
+                constexpr uint64_t kOverlapWindowTicks = 180U;
                 for (const PreloadSeenEntry& e : mPreloadRecent) {
                     if (e.Valid && e.World == pfWorld && e.Area == pfArea &&
                         mPreloadTick >= e.LastTick && (mPreloadTick - e.LastTick) <= kOverlapWindowTicks) {
@@ -2130,6 +2147,8 @@ class AlbwRuntimeHooks {
     bool mDirectQuitSawCaution = false;
     uint64_t mPreloadTick = 0U;
     std::array<PreloadSeenEntry, 4> mPreloadRecent{};
+    int8_t mPreloadLastWorld = -1;
+    int32_t mPreloadLastArea = -1;
     bool mInvincibleWasApplied = false;
 
     std::array<QuakeSlotState, kCameraQuakeSlotCount> mQuakeSlots{};

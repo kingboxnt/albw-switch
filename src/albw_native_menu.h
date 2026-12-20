@@ -1457,11 +1457,15 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     } else if (menu.DialogVisible || menu.LowerShaded) {
         menu.EventDialogLatched = true;
     }
+    if (menu.DialogVisible || menu.LowerShaded) {
+        menu.MinimapReenterGuard = true;
+    }
     menu.EventGrace = snapshot.EventActive && !menu.EventDialogLatched &&
                       (input.Seconds - menu.SteadyAt < kAlbwMinimapGraceSeconds);
     // Track minimap visibility transitions on every host frame (including hidden
     // frames where Draw is not invoked) so MinimapUpAt and frame-counted
-    // MinimapReenterGuard suppress 1-3 frame transient pops regardless of dt.
+    // MinimapReenterGuard suppress 1-5 frame transient pops (e.g. dialogue/sign
+    // page turns) regardless of dt.
     const bool minimapOnlyNow = !menu.Open && !menu.CloseToMinimap && AlbwMinimapUp(shared);
     if (menu.Open) {
         menu.MinimapReenterGuard = false;
@@ -3140,9 +3144,9 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         const float nextCx = 0.5F * (source.Left + source.Right);
         const float nextCy = 0.5F * (source.Top + source.Bottom);
         const float jump = std::hypot(nextCx - prevCx, nextCy - prevCy);
-        if (jump < 48.0F) {
-            const bool zooming = view.IsZoomTransition() || std::fabs(nextSpan - prevSpan) > 0.75F;
-            const float spanAlpha = zooming ? 0.22F : 0.36F;
+        const bool zooming = view.IsZoomTransition() || std::fabs(nextSpan - prevSpan) > 0.75F;
+        if (zooming || jump < 48.0F) {
+            const float spanAlpha = zooming ? 0.28F : 0.36F;
             const float centreAlpha = zooming ? 1.0F : 0.45F;
             const float smoothSpan = prevSpan + (nextSpan - prevSpan) * spanAlpha;
             const float smoothCx = prevCx + (nextCx - prevCx) * centreAlpha;
@@ -3176,17 +3180,19 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     AlbwMinimapLens lens;
     bool live = false;
     if (player.Known && withLens && AlbwIsOverworld(snapshot.World)) {
-        for (size_t i = 0U; i < view.MarkCount; ++i) {
-            if (view.Marks[i].Kind == AlbwMapMarkKind::Objective) {
-                live = true;
-                lens = AlbwMinimapLensFor(view, source, view.Marks[i]);
+        if (!view.IsZoomTransition()) {
+            for (size_t i = 0U; i < view.MarkCount; ++i) {
+                if (view.Marks[i].Kind == AlbwMapMarkKind::Objective) {
+                    live = true;
+                    lens = AlbwMinimapLensFor(view, source, view.Marks[i]);
+                }
             }
         }
         if (!live && shared.Menu.Objective.Known) {
             const AlbwMapView::Mark remembered{shared.Menu.Objective.X, shared.Menu.Objective.Y,
                                                AlbwMapMarkKind::Objective};
             lens = AlbwMinimapLensFor(view, source, remembered);
-            lens.Shown = lens.Shown && lens.Edge >= 1.0F;
+            lens.Shown = lens.Shown && lens.Edge >= 0.90F;
         }
     }
     const float lensX = cx + lens.X * radius;
@@ -3203,6 +3209,18 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         glass.SourceBottom = lens.SourceBottom;
         glass.Round = true;
         canvas.ScreenRegion(glass);
+    } else if (lens.Shown) {
+        // Off-screen objective while zoomed in or mid-zoom transition: draw a
+        // crisp gold-rimmed crimson X medal so the objective never vanishes or glitches.
+        const float badgeR = std::max(13.5F * s, lensRadius * 0.88F);
+        canvas.FillCircle(lensX, lensY, badgeR + 1.5F * s, Rgba(12, 16, 12, 195));
+        canvas.FillCircle(lensX, lensY, badgeR, Rgba(244, 232, 196, 245));
+        canvas.StrokeCircle(lensX, lensY, badgeR, Rgba(228, 194, 102, 248), 2.2F * s);
+        const float arm = badgeR * 0.48F;
+        FillStroke(canvas, lensX - arm, lensY - arm, lensX + arm, lensY + arm, 5.0F * s, Rgba(74, 14, 12, 235));
+        FillStroke(canvas, lensX + arm, lensY - arm, lensX - arm, lensY + arm, 5.0F * s, Rgba(74, 14, 12, 235));
+        FillStroke(canvas, lensX - arm, lensY - arm, lensX + arm, lensY + arm, 3.0F * s, Rgba(224, 46, 36, 255));
+        FillStroke(canvas, lensX + arm, lensY - arm, lensX - arm, lensY + arm, 3.0F * s, Rgba(224, 46, 36, 255));
     }
     if (lens.Shown) {
         const float away = std::hypot(lensX - cx, lensY - cy);
