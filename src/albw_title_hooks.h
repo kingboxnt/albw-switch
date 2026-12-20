@@ -306,6 +306,26 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
+    // Suppress hearts / low-health halo and stamina frame while sliding past
+    // the bottom edge (bottom > 241) on chest opens and dialogue transitions.
+    // Declared after Heart Row 1 and Stamina so resting HUD still relocates
+    // to top-left; SuppressDuringWideOverlay keeps dialogue draws untouched.
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 2.0F; r.SrcTop = 200.0F; r.SrcRight = 205.0F; r.SrcBottom = 320.0F;
+        r.MaxDrawWidth = 200.0F; r.MaxDrawHeight = 52.0F;
+        r.Action = UpperHudAction::Suppress;
+        r.SuppressDuringWideOverlay = true;
+        p.AddUpperHudRegion(r);
+    }
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 40.0F; r.SrcBottom = 340.0F;
+        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 104.0F; r.MinDrawHeight = 45.0F;
+        r.Action = UpperHudAction::Suppress;
+        r.SuppressDuringWideOverlay = true;
+        p.AddUpperHudRegion(r);
+    }
 
     // Native single-screen HUD extraction (Link's Awakening Switch style):
     // compact [X] and [Y] assignable item circles flush to top-right (384, 9),

@@ -1379,6 +1379,16 @@ void TestAlbwTitleProfileUiPolish() {
     // so black save-load Triforce outlines are never relocated.
     Require(p.UpperHudRegions[4].RequireLowerHudPresent,
             "Bottom-right A-prompt region must require lower HUD presence");
+    // Off-bottom sliding hearts/halo and stamina suppress catch regions (indices 6, 7)
+    // must drop sliding artifacts past y=241 without touching wide dialogue overlays.
+    Require(p.UpperHudRegionCount >= 8U &&
+                p.UpperHudRegions[6].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[6].SuppressDuringWideOverlay &&
+                p.UpperHudRegions[6].SrcBottom >= 300.0F &&
+                p.UpperHudRegions[7].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[7].SuppressDuringWideOverlay &&
+                p.UpperHudRegions[7].SrcBottom >= 320.0F,
+            "Off-bottom sliding hearts and stamina catch regions must suppress during gameplay only");
     // Y/X slots require Rupees anchor HUD presence so wide story subtitles never leak top-right.
     Require(p.LowerHudRegionCount == 3U &&
                 !p.LowerHudRegions[0].CountsForHudPresence && p.LowerHudRegions[0].RequireHudPresence &&
