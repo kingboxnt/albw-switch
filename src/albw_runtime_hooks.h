@@ -87,6 +87,9 @@ class AlbwRuntimeHooks {
     // Synthetic hook PCs outside valid 3DS code/RAM ranges.
     static constexpr uint32_t kFrustumHookPc = 0xFFFF0110U;
     static constexpr uint32_t kCameraZoomHookPc = 0xFFFF0120U;
+    static constexpr uint32_t kMenuActionHookPc = 0xFFFF0130U;
+    static constexpr uint32_t kMenuActionResumePc = 0xFFFF0134U;
+    static constexpr uint32_t kPreloadHookPc = 0xFFFF0140U;
 
     // 16:9 widescreen frustum widening factors:
     //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy safety margin -> 1.45x
@@ -154,21 +157,51 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFlagBitMonsterGutsSeen = 908U;
     static constexpr uint32_t kFlagBitMotherMaiamaiMet = 950U;
     static constexpr uint32_t kFlagBitMasterOreSeen = 955U;
-    // FieldMap zoomed-in pan tracking (zero input injection):
+    // FieldMap zoomed-in pan tracking & direct guest actions (zero input injection):
     //   UiMgr -> +0x80 (MainSystem) -> +0x154 (FieldMap, vtable verified).
     static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
+    static constexpr uint32_t kUiMgrPinMenuOffset = 0xA0U;
+    static constexpr uint32_t kUiMgrPauseMenuOffset = 0xECU;
+    static constexpr uint32_t kMainSystemStateMgrOffset = 0x74U;
     static constexpr uint32_t kMainSystemFieldMapOffset = 0x154U;
+    static constexpr uint32_t kMainSystemWarpObjOffset = 0x158U;
+    static constexpr uint8_t kMainSystemStateWarp = 4U;
+    static constexpr uint32_t kPauseMenuOpenAOffset = 0x0DU;
+    static constexpr uint32_t kPauseMenuOpenBOffset = 0x0EU;
+    static constexpr uint32_t kPauseMenuStateMgrOffset = 0x98U;
+    static constexpr uint32_t kPauseMenuStateCurOffset = 0x9CU;
+    static constexpr uint32_t kFieldMapStateMgrOffset = 0x158U;
     static constexpr uint32_t kFieldMapZoomCurOffset = 0x15CU;
     static constexpr uint32_t kFieldMapZoomTargetOffset = 0x15DU;
+    static constexpr uint32_t kFieldMapPanPaneOffset = 0x21CU;
+    static constexpr uint32_t kUiWidgetCurStateOffset = 0x0DU;
+    static constexpr uint32_t kUiWidgetNextStateOffset = 0x0EU;
     static constexpr uint32_t kFieldMapPanCurXOffset = 0x248U;
     static constexpr uint32_t kFieldMapPanCurYOffset = 0x24CU;
     static constexpr uint32_t kFieldMapPanTargetXOffset = 0x250U;
     static constexpr uint32_t kFieldMapPanTargetYOffset = 0x254U;
+    static constexpr uint32_t kFieldMapPanStartXOffset = 0x258U;
+    static constexpr uint32_t kFieldMapPanStartYOffset = 0x25CU;
+    static constexpr uint32_t kFieldMapZoomFramesOffset = 0x260U;
     static constexpr uint32_t kFieldMapVelXOffset = 0x264U;
     static constexpr uint32_t kFieldMapVelYOffset = 0x268U;
+    static constexpr uint32_t kFieldMapDragFlagOffset = 0x291U;
+    static constexpr uint32_t kPanePosOffset = 0x1CU;
+    static constexpr uint8_t kFieldMapZoomOutState = 0U;
+    static constexpr uint8_t kFieldMapZoomingInState = 1U;
     static constexpr uint8_t kFieldMapZoomedState = 2U;
+    static constexpr uint8_t kFieldMapZoomingOutState = 3U;
+    static constexpr float kFieldMapZoomRatio = 2.7826087F; // 64.0 / 23.0 (0x4032161E)
+    static constexpr float kFieldMapCenterX = -15.0F;
+    static constexpr float kFieldMapCenterY = 16.0F;
     static constexpr float kFieldMapWorldToPanScale = 1.90625F;
     static constexpr float kFieldMapPanLimit = 164.0F;
+    // StageMgr single-slot prefetch state + BorderPreloadTrigger target offsets.
+    static constexpr uint32_t kStageMgrPrefetchArchiveOffset = 0xD4U;
+    static constexpr uint32_t kStageMgrPrefetchWorldOffset = 0xD8U;
+    static constexpr uint32_t kStageMgrPrefetchAreaOffset = 0xDCU;
+    static constexpr uint32_t kPreloadTriggerWorldOffset = 0x424U;
+    static constexpr uint32_t kPreloadTriggerAreaOffset = 0x428U;
     static constexpr uint32_t kPlayerDataHpOffset = 0x598U;
     static constexpr uint32_t kPlayerDataMaxHpOffset = 0x599U;
     static constexpr uint32_t kPlayerDataEnergyGaugeOffset = 0x5F8U;
@@ -249,6 +282,24 @@ class AlbwRuntimeHooks {
         uint32_t EventFlagMgrStaticPtr = 0U;
         uint32_t UiMgrStaticPtr = 0U;
         uint32_t FieldMapVtable = 0U;
+
+        // Direct guest menu actions (PauseMenu::vtable[20] + callees) and
+        // overworld BorderPreloadTrigger::vtable anti-thrash hook.
+        uint32_t PauseMenuVtableSlot = 0U;
+        uint32_t PauseMenuCalcOrigPc = 0U;
+        uint32_t PauseMenuCanTogglePc = 0U;
+        uint32_t UiMgrOpenPauseMenuPc = 0U;
+        uint32_t UiMgrClosePauseMenuPc = 0U;
+        uint32_t PauseMenuChangeStatePc = 0U;
+        uint32_t FieldMapChangeStatePc = 0U;
+        uint32_t MainSystemChangeStatePc = 0U;
+        uint32_t UiMgrCanOpenWarpPc = 0U;
+        uint32_t WarpObjIsAllowedPc = 0U;
+        uint32_t FieldMapPlacePinAnimatedPc = 0U;
+        uint32_t FieldMapRefreshPinStockPc = 0U;
+        uint32_t FieldMapSavePinsPc = 0U;
+        uint32_t BorderPreloadTriggerVtableSlot = 0U;
+        uint32_t BorderPreloadTriggerCalcOrigPc = 0U;
     };
 
     static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
@@ -285,6 +336,21 @@ class AlbwRuntimeHooks {
             0x0070B728U, // EventFlagMgr*
             0x007142C8U, // UiMgr*
             0x006F1A4CU, // FieldMap vtable
+            0x006F1864U, // PauseMenu::vtable[20]
+            0x00442C6CU, // PauseMenu::calc
+            0x005740B0U, // PauseMenu::canTogglePause
+            0x00518F7CU, // UiMgr::openPauseMenu
+            0x0051C524U, // UiMgr::closePauseMenu
+            0x0066C864U, // StateMgr<PauseMenu>::changeState
+            0x0066CC30U, // StateMgr<FieldMap>::changeState
+            0x0066C3FCU, // StateMgr<MainSystem>::changeState
+            0x0058D860U, // UiMgr::canOpenWarp
+            0x00476FFCU, // WarpObj::isAllowed
+            0x00446A40U, // FieldMap::placePinAnimated
+            0x004486D8U, // FieldMap::refreshPinStock
+            0x00446800U, // FieldMap::savePinsToPlayerData
+            0x006EBB10U, // BorderPreloadTrigger::vtable
+            0x004C5D00U, // BorderPreloadTrigger::calc
         },
         // North America v0 (CTR-P-BZLE, 00040000000EC300)
         {
@@ -319,6 +385,21 @@ class AlbwRuntimeHooks {
             0x0070B728U, // EventFlagMgr*
             0x007142C8U, // UiMgr*
             0x006F1A4CU, // FieldMap vtable
+            0x006F1864U, // PauseMenu::vtable[20]
+            0x00442C8CU, // PauseMenu::calc
+            0x005740D8U, // PauseMenu::canTogglePause
+            0x00518FA4U, // UiMgr::openPauseMenu
+            0x0051C54CU, // UiMgr::closePauseMenu
+            0x0066C88CU, // StateMgr<PauseMenu>::changeState
+            0x0066CC58U, // StateMgr<FieldMap>::changeState
+            0x0066C424U, // StateMgr<MainSystem>::changeState
+            0x0058D888U, // UiMgr::canOpenWarp
+            0x00477024U, // WarpObj::isAllowed
+            0x00446A68U, // FieldMap::placePinAnimated
+            0x00448700U, // FieldMap::refreshPinStock
+            0x00446828U, // FieldMap::savePinsToPlayerData
+            0x006EBB10U, // BorderPreloadTrigger::vtable
+            0x004C5D28U, // BorderPreloadTrigger::calc
         },
         // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
         {
@@ -353,6 +434,21 @@ class AlbwRuntimeHooks {
             0x0070D728U, // EventFlagMgr*
             0x007162D0U, // UiMgr*
             0x006F3AC0U, // FieldMap vtable
+            0x006F38D8U, // PauseMenu::vtable[20]
+            0x004441D0U, // PauseMenu::calc
+            0x00575BA8U, // PauseMenu::canTogglePause
+            0x0051A780U, // UiMgr::openPauseMenu
+            0x0051DD28U, // UiMgr::closePauseMenu
+            0x0066E5C4U, // StateMgr<PauseMenu>::changeState
+            0x0066E990U, // StateMgr<FieldMap>::changeState
+            0x0066E15CU, // StateMgr<MainSystem>::changeState
+            0x0058F44CU, // UiMgr::canOpenWarp
+            0x004786C8U, // WarpObj::isAllowed
+            0x00448018U, // FieldMap::placePinAnimated
+            0x00449CB0U, // FieldMap::refreshPinStock
+            0x00447DD8U, // FieldMap::savePinsToPlayerData
+            0x006EDB74U, // BorderPreloadTrigger::vtable
+            0x004C7504U, // BorderPreloadTrigger::calc
         },
     }};
 
@@ -362,6 +458,8 @@ class AlbwRuntimeHooks {
         AlbwBuildRegion Region = AlbwBuildRegion::Unknown;
         bool FrustumHookPatched = false;
         bool CameraZoomHookPatched = false;
+        bool MenuActionHookPatched = false;
+        bool PreloadHookPatched = false;
         uint64_t PatchWrites = 0;
         uint64_t FrustumPreCalls = 0;
         uint64_t FrustumPostRestores = 0;
@@ -370,6 +468,8 @@ class AlbwRuntimeHooks {
         uint64_t CameraZoomAppliedCalls = 0;
         uint64_t CameraZoomAutoResetCalls = 0;
         uint64_t CameraZoomPassthroughCalls = 0;
+        uint64_t DirectMenuActions = 0;
+        uint64_t PreloadThrashSuppressed = 0;
         uint64_t EnergyWrites = 0;
         uint64_t RupeeWrites = 0;
         uint64_t InvincibleWrites = 0;
@@ -391,7 +491,8 @@ class AlbwRuntimeHooks {
     [[nodiscard]] float SmoothDistScale() const noexcept { return mSmoothDistScale; }
 
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
-        return mStats.FrustumHookPatched || mStats.CameraZoomHookPatched;
+        return mStats.FrustumHookPatched || mStats.CameraZoomHookPatched ||
+               mStats.MenuActionHookPatched || mStats.PreloadHookPatched;
     }
 
     [[nodiscard]] bool IsZoomSettledAtNormal() const noexcept {
@@ -403,7 +504,9 @@ class AlbwRuntimeHooks {
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc == kFrustumHookPc || pc == kCameraZoomHookPc;
+        return pc == kFrustumHookPc || pc == kCameraZoomHookPc ||
+               pc == kMenuActionHookPc || pc == kMenuActionResumePc ||
+               pc == kPreloadHookPc;
     }
 
     [[nodiscard]] bool ShouldUpdate(const AlbwRuntimeConfig& config) const noexcept {
@@ -432,14 +535,23 @@ class AlbwRuntimeHooks {
     void NoteStateRestored() noexcept {
         detail::MenuShared().Snapshot = {};
         detail::MenuShared().Request = {};
+        detail::MenuShared().Action = {};
         detail::MenuShared().Menu.Open = false;
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.Region = AlbwBuildRegion::Unknown;
         mStats.FrustumHookPatched = false;
         mStats.CameraZoomHookPatched = false;
+        mStats.MenuActionHookPatched = false;
+        mStats.PreloadHookPatched = false;
         mBuild = nullptr;
         mFrustumSaved = {};
+        mMenuActionStep = MenuActionStep::Idle;
+        mMenuActionSaved = {};
+        mDirectQuitToCaution = false;
+        mDirectQuitSawCaution = false;
+        mPreloadTick = 0U;
+        mPreloadRecent = {};
         mSmoothDistScale = 1.0F;
         mInvincibleWasApplied = false;
         ResetRumbleState();
@@ -477,6 +589,16 @@ class AlbwRuntimeHooks {
         PatchSlotIfMatched(memory, mBuild->LookAtCameraDoUpdateMatrixSlot,
                            mBuild->LookAtCameraDoUpdateMatrixOrigPc, kCameraZoomHookPc,
                            wantCameraZoomHook, mStats.CameraZoomHookPatched);
+
+        // 2b. Sync PauseMenu::vtable[20] (direct guest menu/map actions) and
+        //     BorderPreloadTrigger::vtable (overlapping-border prefetch anti-thrash).
+        PatchSlotIfMatched(memory, mBuild->PauseMenuVtableSlot,
+                           mBuild->PauseMenuCalcOrigPc, kMenuActionHookPc,
+                           true, mStats.MenuActionHookPatched);
+        PatchSlotIfMatched(memory, mBuild->BorderPreloadTriggerVtableSlot,
+                           mBuild->BorderPreloadTriggerCalcOrigPc, kPreloadHookPc,
+                           true, mStats.PreloadHookPatched);
+        ++mPreloadTick;
 
         const bool rumbleOn = IsRumbleEnabled();
         const bool needPlayerCtx =
@@ -530,10 +652,472 @@ class AlbwRuntimeHooks {
         if (pc == kFrustumHookPc) {
             return ExecuteFrustumHook(state, memory, nextPc);
         }
+        if (pc == kMenuActionHookPc) {
+            return ExecuteMenuActionHook(state, memory, nextPc);
+        }
+        if (pc == kMenuActionResumePc) {
+            return ExecuteMenuActionResume(state, memory, nextPc);
+        }
+        if (pc == kPreloadHookPc) {
+            return ExecutePreloadHook(state, memory, nextPc);
+        }
         return ExecuteCameraZoomHook(state, memory, nextPc);
     }
 
   private:
+    enum class MenuActionStep : uint8_t {
+        Idle = 0,
+        AfterFieldMapChangeState,
+        AfterPinPlace,
+        AfterPinRefresh,
+        AfterPinSave,
+        AfterCanOpenWarp,
+        AfterWarpIsAllowed,
+        AfterMainSystemWarp,
+        AfterPauseCanToggle,
+        AfterOpenPauseMenu,
+        AfterPauseChangeToOutEnd,
+        AfterPauseChangeToCaution,
+        AfterClosePauseMenu,
+    };
+
+    struct MenuActionSavedState {
+        uint32_t R0 = 0U;
+        uint32_t R1 = 0U;
+        uint32_t R2 = 0U;
+        uint32_t R3 = 0U;
+        uint32_t R12 = 0U;
+        uint32_t Sp = 0U;
+        uint32_t Lr = 0U;
+        uint32_t UiMgr = 0U;
+        uint32_t MainSystem = 0U;
+        uint32_t FieldMap = 0U;
+        uint32_t PauseMenu = 0U;
+        uint32_t ScratchSp = 0U;
+    };
+
+    struct PreloadSeenEntry {
+        bool Valid = false;
+        int8_t World = -1;
+        int32_t Area = -1;
+        uint64_t LastTick = 0U;
+    };
+
+    template <typename GuestState>
+    void RestoreMenuActionAndBranchOrig(GuestState& state, uint32_t* nextPc) noexcept {
+        state.r[0] = mMenuActionSaved.R0;
+        state.r[1] = mMenuActionSaved.R1;
+        state.r[2] = mMenuActionSaved.R2;
+        state.r[3] = mMenuActionSaved.R3;
+        state.r[12] = mMenuActionSaved.R12;
+        state.r[13] = mMenuActionSaved.Sp;
+        state.r[14] = mMenuActionSaved.Lr;
+        mMenuActionStep = MenuActionStep::Idle;
+        const uint32_t origPc = mBuild->PauseMenuCalcOrigPc;
+        state.r[15] = origPc;
+        if (nextPc != nullptr) {
+            *nextPc = origPc;
+        }
+    }
+
+    template <typename GuestState>
+    void InvokeGuestHelper(GuestState& state, uint32_t* nextPc, uint32_t targetPc,
+                           MenuActionStep resumeStep, uint32_t a0, uint32_t a1 = 0U,
+                           uint32_t a2 = 0U, uint32_t spOverride = 0U) noexcept {
+        mMenuActionStep = resumeStep;
+        state.r[0] = a0;
+        state.r[1] = a1;
+        state.r[2] = a2;
+        if (spOverride != 0U) {
+            state.r[13] = spOverride;
+        }
+        state.r[14] = kMenuActionResumePc;
+        state.r[15] = targetPc;
+        if (nextPc != nullptr) {
+            *nextPc = targetPc;
+        }
+    }
+
+    // Executes queued direct guest actions from the native menu (map zoom at
+    // cursor, zoom out, pin placement, Irene's Bell fast travel, and Return to
+    // Title straight to G_CautionWindow_00) without any timed input injection.
+    template <typename GuestState, typename Memory>
+    bool ExecuteMenuActionHook(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        const uint32_t origPc = mBuild->PauseMenuCalcOrigPc;
+        const auto branchOrig = [&]() noexcept -> bool {
+            state.r[15] = origPc;
+            if (nextPc != nullptr) {
+                *nextPc = origPc;
+            }
+            return true;
+        };
+
+        const uint32_t pauseMenu = state.r[0];
+        if (!IsValidHeapPtr(pauseMenu)) {
+            return branchOrig();
+        }
+        uint32_t uiMgr = 0U;
+        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr)) {
+            return branchOrig();
+        }
+
+        const auto saveCaller = [&]() noexcept {
+            mMenuActionSaved = {};
+            mMenuActionSaved.R0 = state.r[0];
+            mMenuActionSaved.R1 = state.r[1];
+            mMenuActionSaved.R2 = state.r[2];
+            mMenuActionSaved.R3 = state.r[3];
+            mMenuActionSaved.R12 = state.r[12];
+            mMenuActionSaved.Sp = state.r[13];
+            mMenuActionSaved.Lr = state.r[14];
+            mMenuActionSaved.UiMgr = uiMgr;
+            mMenuActionSaved.PauseMenu = pauseMenu;
+        };
+
+        // 1. Continue direct-to-caution Return to Title state machine:
+        //    - When PauseMenu opens in state 0 (cState_BtnIn), transition
+        //      0 -> 3 (loads localized caution text & hides G_Pause_00) -> 4
+        //      (opens G_CautionWindow_00) before any Continue/Quit button draws.
+        //    - If the player chooses Cancel (state 5 -> 7 or 0), close cleanly
+        //      back to gameplay via UiMgr::closePauseMenu.
+        if (mDirectQuitToCaution) {
+            uint8_t openA = 0U;
+            uint8_t openB = 0U;
+            uint8_t pState = 0xFFU;
+            if (ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
+                ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
+                ReadU8(memory, pauseMenu + kPauseMenuStateCurOffset, pState)) {
+                if (openA == 0U && openB == 0U) {
+                    mDirectQuitToCaution = false;
+                    mDirectQuitSawCaution = false;
+                } else if (!mDirectQuitSawCaution && pState == 0U) {
+                    saveCaller();
+                    InvokeGuestHelper(state, nextPc, mBuild->PauseMenuChangeStatePc,
+                                      MenuActionStep::AfterPauseChangeToOutEnd,
+                                      pauseMenu + kPauseMenuStateMgrOffset, 3U);
+                    return true;
+                } else if (mDirectQuitSawCaution && (pState == 7U || pState == 0U)) {
+                    mDirectQuitToCaution = false;
+                    mDirectQuitSawCaution = false;
+                    saveCaller();
+                    InvokeGuestHelper(state, nextPc, mBuild->UiMgrClosePauseMenuPc,
+                                      MenuActionStep::AfterClosePauseMenu, uiMgr);
+                    return true;
+                }
+            }
+        }
+
+        // 2. Consume at most one pending direct action queued by AlbwMenuHandleInput.
+        AlbwMenuShared& shared = detail::MenuShared();
+        if (!shared.Action.Pending) {
+            return branchOrig();
+        }
+        const AlbwMenuActionRequest req = shared.Action;
+        shared.Action = {};
+
+        uint32_t mainSys = 0U;
+        uint32_t fieldMap = 0U;
+        uint32_t fieldMapVt = 0U;
+        const bool hasMainSys =
+            ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) && IsValidHeapPtr(mainSys);
+        const bool hasFieldMap =
+            hasMainSys &&
+            ReadU32(memory, mainSys + kMainSystemFieldMapOffset, fieldMap) && IsValidHeapPtr(fieldMap) &&
+            ReadU32(memory, fieldMap, fieldMapVt) && fieldMapVt == mBuild->FieldMapVtable;
+
+        if (req.Kind == AlbwMenuActionKind::ZoomInAt) {
+            uint8_t zoomCur = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
+                zoomCur != kFieldMapZoomOutState) {
+                return branchOrig();
+            }
+            const float cx = req.ScreenX - 160.0F;
+            const float cy = 120.0F - req.ScreenY;
+            const float panX = std::floor(std::clamp((kFieldMapCenterX - cx) * kFieldMapZoomRatio,
+                                                     -kFieldMapPanLimit, kFieldMapPanLimit));
+            const float panY = std::floor(std::clamp((kFieldMapCenterY - cy) * kFieldMapZoomRatio,
+                                                     -kFieldMapPanLimit, kFieldMapPanLimit));
+            uint32_t curXBits = 0U;
+            uint32_t curYBits = 0U;
+            (void)ReadU32(memory, fieldMap + kFieldMapPanCurXOffset, curXBits);
+            (void)ReadU32(memory, fieldMap + kFieldMapPanCurYOffset, curYBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, std::bit_cast<uint32_t>(panX));
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, std::bit_cast<uint32_t>(panY));
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartXOffset, curXBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartYOffset, curYBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapZoomFramesOffset, std::bit_cast<uint32_t>(24.0F));
+            (void)WriteHostU8(memory, fieldMap + kFieldMapDragFlagOffset, 0U);
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                              MenuActionStep::AfterFieldMapChangeState,
+                              fieldMap + kFieldMapStateMgrOffset, kFieldMapZoomingInState);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::ZoomOut) {
+            uint8_t zoomCur = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
+                zoomCur != kFieldMapZoomedState) {
+                return branchOrig();
+            }
+            (void)WriteHostU8(memory, fieldMap + kFieldMapDragFlagOffset, 0U);
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                              MenuActionStep::AfterFieldMapChangeState,
+                              fieldMap + kFieldMapStateMgrOffset, kFieldMapZoomingOutState);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::PlacePinAt) {
+            uint8_t zoomCur = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
+                (zoomCur != kFieldMapZoomOutState && zoomCur != kFieldMapZoomedState)) {
+                return branchOrig();
+            }
+            const float cx = req.ScreenX - 160.0F;
+            const float cy = 120.0F - req.ScreenY;
+            float mapX = 0.0F;
+            float mapY = 0.0F;
+            if (zoomCur == kFieldMapZoomedState) {
+                uint32_t panPane = 0U;
+                uint32_t pxBits = 0U;
+                uint32_t pyBits = 0U;
+                if (!ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, panPane) ||
+                    !IsValidHeapPtr(panPane) ||
+                    !ReadU32(memory, panPane + kPanePosOffset, pxBits) ||
+                    !ReadU32(memory, panPane + kPanePosOffset + 4U, pyBits)) {
+                    return branchOrig();
+                }
+                mapX = cx - std::bit_cast<float>(pxBits);
+                mapY = cy - std::bit_cast<float>(pyBits);
+            } else {
+                mapX = kFieldMapCenterX + (cx - kFieldMapCenterX) * kFieldMapZoomRatio;
+                mapY = kFieldMapCenterY + (cy - kFieldMapCenterY) * kFieldMapZoomRatio;
+            }
+            const uint32_t scratchSp = (state.r[13] - 16U) & ~7U;
+            if (!WriteU32(memory, scratchSp, std::bit_cast<uint32_t>(mapX)) ||
+                !WriteU32(memory, scratchSp + 4U, std::bit_cast<uint32_t>(mapY))) {
+                return branchOrig();
+            }
+            const uint32_t pinColor = (req.PinColor >= 1U && req.PinColor <= 3U) ? req.PinColor : 1U;
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            mMenuActionSaved.ScratchSp = scratchSp;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapPlacePinAnimatedPc,
+                              MenuActionStep::AfterPinPlace,
+                              fieldMap, scratchSp, pinColor, scratchSp);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::OpenWarp) {
+            if (!hasMainSys) {
+                return branchOrig();
+            }
+            saveCaller();
+            mMenuActionSaved.MainSystem = mainSys;
+            InvokeGuestHelper(state, nextPc, mBuild->UiMgrCanOpenWarpPc,
+                              MenuActionStep::AfterCanOpenWarp, uiMgr);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::ClosePinMenu) {
+            uint32_t pinMenu = 0U;
+            uint8_t cur = 0U;
+            uint8_t nxt = 0U;
+            if (ReadU32(memory, uiMgr + kUiMgrPinMenuOffset, pinMenu) &&
+                IsValidHeapPtr(pinMenu) &&
+                ReadU8(memory, pinMenu + kUiWidgetCurStateOffset, cur) &&
+                ReadU8(memory, pinMenu + kUiWidgetNextStateOffset, nxt) &&
+                (cur == 1U || cur == 3U || nxt == 1U || nxt == 3U)) {
+                // Exact native UiWidget::close() transition (0x12c718):
+                // (cur == 3 && nxt == 3) -> 4 (close anim), else -> 2.
+                const uint8_t closeState = (cur == 3U && nxt == 3U) ? 4U : 2U;
+                (void)WriteHostU8(memory, pinMenu + kUiWidgetNextStateOffset, closeState);
+                ++mStats.DirectMenuActions;
+            }
+            return branchOrig();
+        }
+
+        if (req.Kind == AlbwMenuActionKind::OpenQuitConfirm) {
+            uint8_t openA = 1U;
+            uint8_t openB = 1U;
+            if (!ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) ||
+                !ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) ||
+                openA != 0U || openB != 0U) {
+                return branchOrig();
+            }
+            saveCaller();
+            InvokeGuestHelper(state, nextPc, mBuild->PauseMenuCanTogglePc,
+                              MenuActionStep::AfterPauseCanToggle, pauseMenu);
+            return true;
+        }
+
+        return branchOrig();
+    }
+
+    template <typename GuestState, typename Memory>
+    bool ExecuteMenuActionResume(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        switch (mMenuActionStep) {
+        case MenuActionStep::AfterFieldMapChangeState:
+        case MenuActionStep::AfterPinSave:
+        case MenuActionStep::AfterMainSystemWarp:
+        case MenuActionStep::AfterOpenPauseMenu:
+        case MenuActionStep::AfterPauseChangeToCaution:
+        case MenuActionStep::AfterClosePauseMenu:
+            RestoreMenuActionAndBranchOrig(state, nextPc);
+            return true;
+
+        case MenuActionStep::AfterPinPlace:
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapRefreshPinStockPc,
+                              MenuActionStep::AfterPinRefresh,
+                              mMenuActionSaved.FieldMap, 0U, 0U, mMenuActionSaved.ScratchSp);
+            return true;
+
+        case MenuActionStep::AfterPinRefresh:
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapSavePinsPc,
+                              MenuActionStep::AfterPinSave,
+                              mMenuActionSaved.FieldMap, 0U, 0U, mMenuActionSaved.ScratchSp);
+            return true;
+
+        case MenuActionStep::AfterCanOpenWarp: {
+            if (state.r[0] == 0U) {
+                RestoreMenuActionAndBranchOrig(state, nextPc);
+                return true;
+            }
+            uint32_t warpObj = 0U;
+            if (!ReadU32(memory, mMenuActionSaved.MainSystem + kMainSystemWarpObjOffset, warpObj) ||
+                !IsValidHeapPtr(warpObj)) {
+                RestoreMenuActionAndBranchOrig(state, nextPc);
+                return true;
+            }
+            InvokeGuestHelper(state, nextPc, mBuild->WarpObjIsAllowedPc,
+                              MenuActionStep::AfterWarpIsAllowed, warpObj);
+            return true;
+        }
+
+        case MenuActionStep::AfterWarpIsAllowed:
+            if (state.r[0] == 0U) {
+                RestoreMenuActionAndBranchOrig(state, nextPc);
+                return true;
+            }
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->MainSystemChangeStatePc,
+                              MenuActionStep::AfterMainSystemWarp,
+                              mMenuActionSaved.MainSystem + kMainSystemStateMgrOffset,
+                              kMainSystemStateWarp);
+            return true;
+
+        case MenuActionStep::AfterPauseCanToggle:
+            if (state.r[0] == 0U) {
+                RestoreMenuActionAndBranchOrig(state, nextPc);
+                return true;
+            }
+            mDirectQuitToCaution = true;
+            mDirectQuitSawCaution = false;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->UiMgrOpenPauseMenuPc,
+                              MenuActionStep::AfterOpenPauseMenu, mMenuActionSaved.UiMgr);
+            return true;
+
+        case MenuActionStep::AfterPauseChangeToOutEnd:
+            // Immediately enter state 4 (cState_BtnInEnd: G_CautionWindow_00)
+            // on the very same frame after state 3 loaded T_Caution_00 text so
+            // the intermediate Continue/Quit pause buttons never appear.
+            mDirectQuitSawCaution = true;
+            InvokeGuestHelper(state, nextPc, mBuild->PauseMenuChangeStatePc,
+                              MenuActionStep::AfterPauseChangeToCaution,
+                              mMenuActionSaved.PauseMenu + kPauseMenuStateMgrOffset, 4U);
+            return true;
+
+        case MenuActionStep::Idle:
+        default:
+            RestoreMenuActionAndBranchOrig(state, nextPc);
+            return true;
+        }
+    }
+
+    // Prevents overlapping overworld BorderPreloadTrigger boxes (such as south
+    // of Kakariko where FieldLight16 and FieldLight25 triggers overlap) from
+    // thrashing StageMgr's single prefetch slot every frame (46 ms spikes).
+    template <typename GuestState, typename Memory>
+    bool ExecutePreloadHook(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        const uint32_t origPc = mBuild->BorderPreloadTriggerCalcOrigPc;
+        const auto branchOrig = [&]() noexcept -> bool {
+            state.r[15] = origPc;
+            if (nextPc != nullptr) {
+                *nextPc = origPc;
+            }
+            return true;
+        };
+
+        const uint32_t trigger = state.r[0];
+        if (!IsValidHeapPtr(trigger)) {
+            return branchOrig();
+        }
+        uint8_t rawWorld = 0xFFU;
+        int32_t targetArea = -1;
+        if (!ReadU8(memory, trigger + kPreloadTriggerWorldOffset, rawWorld) ||
+            !ReadS32(memory, trigger + kPreloadTriggerAreaOffset, targetArea)) {
+            return branchOrig();
+        }
+        const int8_t targetWorld = static_cast<int8_t>(rawWorld);
+        if (targetWorld < 0 || targetArea < 0) {
+            return branchOrig();
+        }
+
+        // Record this trigger's requested (world, area) in our tiny recent window.
+        bool recorded = false;
+        size_t oldestIdx = 0U;
+        for (size_t i = 0U; i < mPreloadRecent.size(); ++i) {
+            if (mPreloadRecent[i].Valid && mPreloadRecent[i].World == targetWorld &&
+                mPreloadRecent[i].Area == targetArea) {
+                mPreloadRecent[i].LastTick = mPreloadTick;
+                recorded = true;
+                break;
+            }
+            if (!mPreloadRecent[i].Valid || mPreloadRecent[i].LastTick < mPreloadRecent[oldestIdx].LastTick) {
+                oldestIdx = i;
+            }
+        }
+        if (!recorded) {
+            mPreloadRecent[oldestIdx] = {true, targetWorld, targetArea, mPreloadTick};
+        }
+
+        uint32_t stageMgr = 0U;
+        uint32_t pfArchive = 0U;
+        uint8_t rawPfWorld = 0xFFU;
+        int32_t pfArea = -1;
+        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+            ReadU32(memory, stageMgr + kStageMgrPrefetchArchiveOffset, pfArchive) &&
+            ReadU8(memory, stageMgr + kStageMgrPrefetchWorldOffset, rawPfWorld) &&
+            ReadS32(memory, stageMgr + kStageMgrPrefetchAreaOffset, pfArea)) {
+            const int8_t pfWorld = static_cast<int8_t>(rawPfWorld);
+            if ((pfArchive != 0U || (pfWorld >= 0 && pfArea >= 0)) &&
+                (pfWorld != targetWorld || pfArea != targetArea)) {
+                // Only suppress if the currently prefetched/in-flight area is ALSO
+                // being actively requested by another overlapping trigger right now.
+                constexpr uint64_t kOverlapWindowTicks = 6U;
+                for (const PreloadSeenEntry& e : mPreloadRecent) {
+                    if (e.Valid && e.World == pfWorld && e.Area == pfArea &&
+                        mPreloadTick >= e.LastTick && (mPreloadTick - e.LastTick) <= kOverlapWindowTicks) {
+                        ++mStats.PreloadThrashSuppressed;
+                        state.r[15] = state.r[14];
+                        if (nextPc != nullptr) {
+                            *nextPc = state.r[14];
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        return branchOrig();
+    }
+
     struct FrustumSavedState {
         bool Active = false;
         uint32_t Cam = 0U;
@@ -911,8 +1495,27 @@ class AlbwRuntimeHooks {
                 ask(slotX, snapshot.SlotX, request.X);
             }
         }
+        snapshot.PinMenuOpen = IsPinMenuOpen(memory);
         UpdateZoomedFieldMapFollow(memory, snapshot, shared);
         shared.Snapshot = snapshot;
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool IsPinMenuOpen(Memory& memory) const noexcept {
+        if (mBuild->UiMgrStaticPtr == 0U) {
+            return false;
+        }
+        uint32_t uiMgr = 0U;
+        uint32_t pinMenu = 0U;
+        uint8_t cur = 0U;
+        uint8_t nxt = 0U;
+        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr) ||
+            !ReadU32(memory, uiMgr + kUiMgrPinMenuOffset, pinMenu) || !IsValidHeapPtr(pinMenu) ||
+            !ReadU8(memory, pinMenu + kUiWidgetCurStateOffset, cur) ||
+            !ReadU8(memory, pinMenu + kUiWidgetNextStateOffset, nxt)) {
+            return false;
+        }
+        return cur == 1U || cur == 3U || nxt == 1U || nxt == 3U;
     }
 
     // Keeps the game's zoomed-in overworld FieldMap centred smoothly on Link
@@ -1500,6 +2103,12 @@ class AlbwRuntimeHooks {
     float mActiveTargetZoom = 1.0F;
     float mSmoothDistScale = 1.0F;
     FrustumSavedState mFrustumSaved{};
+    MenuActionStep mMenuActionStep = MenuActionStep::Idle;
+    MenuActionSavedState mMenuActionSaved{};
+    bool mDirectQuitToCaution = false;
+    bool mDirectQuitSawCaution = false;
+    uint64_t mPreloadTick = 0U;
+    std::array<PreloadSeenEntry, 4> mPreloadRecent{};
     bool mInvincibleWasApplied = false;
 
     std::array<QuakeSlotState, kCameraQuakeSlotCount> mQuakeSlots{};

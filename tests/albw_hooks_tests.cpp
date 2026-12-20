@@ -1762,9 +1762,9 @@ void TestNativeMenuLogic() {
             "The Map tab shows the game's own map picture without its touch tab bar");
     Require(mapCanvas.Regions[0].SourceLeft == kAlbwMapScrollLeft && mapCanvas.Regions[0].SourceRight > 240U,
             "The picture is the whole map scroll: magnifier, pin holder and map");
-    Require(mapCanvas.Has("Close") && mapCanvas.Has("Menu") &&
-                (mapCanvas.Has("Hyrule Map") || mapCanvas.Has("Lorule Map") || mapCanvas.Has("Dungeon Map")),
-            "The dedicated Full Map shows Close, Menu, and the map title");
+    Require(mapCanvas.Has("Close") && mapCanvas.Has("Menu") && mapCanvas.Has("Map") &&
+                !mapCanvas.Has("Hyrule Map") && !mapCanvas.Has("Lorule Map"),
+            "The dedicated Full Map shows Close, Menu, and a clean Map title");
     {
         // The map's flight out of the minimap: one picture that starts as the
         // minimap's square and what it showed, and ends as the Map tab's.
@@ -2005,7 +2005,7 @@ void TestNativeMenuPauseHold() {
     Require(!shared.Menu.Open && !r.HoldsGuest && r.OpenSettingsMenu,
             "Selecting Settings closes the menu and requests Starboard Settings");
 
-    // Return to Title passes Start to the guest for kAlbwQuitPassThroughFrames.
+    // Return to Title queues a direct guest OpenQuitConfirm action (zero timed input).
     in.Seconds = 3.0;
     in.Pressed = in.Held = B::Plus;
     (void)AlbwMenuHandleInput(shared, in);
@@ -2014,13 +2014,10 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 3.1;
     in.Pressed = in.Held = B::A;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !r.HoldsGuest && r.PressButtons == B::Plus &&
-                shared.Menu.QuitPassThroughFrames == kAlbwQuitPassThroughFrames,
-            "Return to Title closes menu and forwards Start to open ALBW's native quit dialog");
-    in.Pressed = in.Held = 0U;
-    in.Seconds = 3.12;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.PressButtons == B::Plus, "Start pass-through sustains across initial unpaused frames");
+    Require(!shared.Menu.Open && !r.HoldsGuest && !r.GuestTouch &&
+                shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm,
+            "Return to Title closes menu and queues a direct guest OpenQuitConfirm action");
+    shared.Action = {};
 
     // - from paused menu switches to live Full Map (HoldsGuest=false); + switches back.
     AlbwMenuShared flip{};
@@ -2315,44 +2312,20 @@ void TestNativeMenuMapPointer() {
     Require(!r.GuestTouch && !r.HoldsGuest && !shared.Menu.MapTouching,
             "Letting go ends the touch at once; the game keeps running under its map");
 
-    // X takes a pin out of the holder, carries it with the calibrated -18px Y
-    // stylus-grab offset, and holds quick-tap drops until ALBW's lerp settles.
+    // X queues a direct guest PlacePinAt action at MapCursor (zero timed drag touches).
     shared.Serial = 100U;
+    shared.Action = {};
     in.Held = in.Pressed = B::X;
     in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapPinHolderX && r.GuestTouchY == kAlbwMapPinHolderY,
-            "X first touches the pin holder");
-    in.Pressed = 0U;
-    shared.Serial = 101U;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapPinHolderX, "until the game has seen the pin taken");
-    shared.Serial = 102U;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == 150U &&
-                r.GuestTouchY == static_cast<uint16_t>(std::lround(100.0F + kAlbwMapPinTouchOffsetY)),
-            "then the pin follows the pointer with calibrated needle-tip Y offset");
-    in.StickX = 1.0F;
-    in.Seconds += 0.04;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX >= 155U, "and moves with it while X is held");
-    // Releasing X before settle holds the frozen drop point until MapPinDropUntil.
-    in.StickX = 0.0F;
-    in.Held = 0U;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && shared.Menu.MapPinReleasing && !shared.Menu.MapPinHeld,
-            "Quick-tap release holds the drop touch until ALBW's carry lerp settles");
-    shared.Serial = 100U + kAlbwMapPinGrabFrames + kAlbwMapPinSettleFrames;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!r.GuestTouch && !shared.Menu.MapPinReleasing, "Once settled the pin drops cleanly");
+    Require(!r.GuestTouch && shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::PlacePinAt &&
+                ApproxEqual(shared.Action.ScreenX, 150.0F) && ApproxEqual(shared.Action.ScreenY, 100.0F),
+            "X queues direct guest PlacePinAt dead-centre on MapCursor with zero synthetic touch");
+    shared.Action = {};
+    in.Held = in.Pressed = 0U;
 
-    // ZR performs ALBW's native double-tap on the map cursor when zoomed out
-    // (2 frames down, 2 frames up, 2 frames down); ZL/ZR zooms back out via the
-    // magnifier when zoomed in.
+    // ZR queues direct guest ZoomInAt centred on MapCursor; ZL/ZR when zoomed
+    // queues direct guest ZoomOut (zero synthetic double-tap or magnifier touch).
     shared.Menu.MapCursorX = 172.0F;
     shared.Menu.MapCursorY = 94.0F;
     shared.Menu.MapView.Size = kAlbwMapPictureSize;
@@ -2360,32 +2333,21 @@ void TestNativeMenuMapPointer() {
     in.Held = in.Pressed = B::ZR;
     in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == 172U && r.GuestTouchY == 94U &&
+    Require(!r.GuestTouch && shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::ZoomInAt &&
+                ApproxEqual(shared.Action.ScreenX, 172.0F) && ApproxEqual(shared.Action.ScreenY, 94.0F) &&
                 shared.Menu.Tab == AlbwMenuTab::Map,
-            "ZR tap 1 touches directly on the map cursor");
-    in.Held = in.Pressed = 0U;
-    shared.Serial = 202U;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!r.GuestTouch && shared.Menu.MapZoomHeld, "ZR releases between double-tap pulses");
-    shared.Serial = 204U;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == 172U && r.GuestTouchY == 94U,
-            "ZR tap 2 touches directly on the map cursor to trigger cursor-centered zoom");
-    shared.Serial = 206U;
-    in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!r.GuestTouch && !shared.Menu.MapZoomHeld, "ZR double-tap finishes cleanly");
+            "ZR queues direct guest ZoomInAt centred on MapCursor");
+    shared.Action = {};
     in.LowerMarks[0] = {kAlbwProbeMapPicture, -134.0F, -248.0F, 378.0F, 264.0F};
     in.LowerMarkCount = 1U;
     shared.Serial = 210U;
     in.Held = in.Pressed = B::ZL;
     in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapZoomX && r.GuestTouchY == kAlbwMapZoomY &&
+    Require(!r.GuestTouch && shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::ZoomOut &&
                 shared.Menu.Tab == AlbwMenuTab::Map,
-            "ZL while zoomed in presses the magnifier to zoom out");
+            "ZL while zoomed in queues direct guest ZoomOut");
+    shared.Action = {};
     in.LowerMarkCount = 0U;
     in.Held = in.Pressed = 0U;
     shared.Serial = 214U;
@@ -2478,7 +2440,7 @@ void TestNativeMenuMapPointer() {
     Require(!dungeon.Menu.Open && !r.HoldsGuest && !dungeon.Menu.MapLive,
             "When the game goes on by itself the menu steps aside");
 
-    // L from a live map switches to the paused Items menu and holds the guest.
+    // L / R stay on the dedicated Full Map (only + switches to Paused Menu).
     AlbwMenuShared paged{};
     paged.Snapshot.PlayerValid = true;
     in = {};
@@ -2489,11 +2451,16 @@ void TestNativeMenuMapPointer() {
     in.Seconds = 50.1;
     r = AlbwMenuHandleInput(paged, in);
     Require(paged.Menu.MapLive && !r.HoldsGuest, "The map is live after a touch");
-    in.Pressed = in.Held = B::L;
+    in.Pressed = in.Held = B::R;
     in.Seconds = 50.2;
     r = AlbwMenuHandleInput(paged, in);
+    Require(paged.Menu.Tab == AlbwMenuTab::Map && !r.HoldsGuest,
+            "R on the dedicated Full Map does not unexpectedly switch to paused Items");
+    in.Pressed = in.Held = B::Plus;
+    in.Seconds = 50.3;
+    r = AlbwMenuHandleInput(paged, in);
     Require(paged.Menu.Tab == AlbwMenuTab::Items && !paged.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
-            "L from Full Map enters the paused Items menu");
+            "+ from Full Map enters the paused Items menu");
     {
         // L / R cycle the 3 paused pages: Items -> Gear -> System -> Items.
         AlbwMenuShared pages = shared;
@@ -2904,6 +2871,10 @@ void TestNativeMenuGuestSync() {
                 "Boot/loading screen with LowerHudPresent=false hides minimap and blocks menu open");
         (void)overlay.HandleInput(idle);
         overlay.Draw(canvas, 1.0);
+        Require(canvas.Regions.empty(), "A 1-frame transient re-entry does not flash the minimap");
+        (void)overlay.HandleInput(idle);
+        (void)overlay.HandleInput(idle);
+        overlay.Draw(canvas, 1.05);
         Require(canvas.Regions.size() == 1U && canvas.Regions[0].Round, "The provider draws the minimap in play");
     }
     Require(kAlbwDisplayControlSettingRows[2].Key == "minimap" &&
@@ -3179,7 +3150,7 @@ void TestMsbtParserAndWave1Extras() {
     Require(liveShared.Snapshot.PlayerValid && liveShared.Menu.StalledFrames == 0U,
             "Opening Settings (Blocked=true) never wipes PlayerValid or hides the minimap");
 
-    // 4. Irene's Bell Fast Travel on Map tab (#9).
+    // 4. Irene's Bell Fast Travel on Map tab queues direct guest OpenWarp (zero timed touch).
     AlbwMenuShared bell{};
     bell.Snapshot.PlayerValid = true;
     bell.Snapshot.World = 0;
@@ -3190,9 +3161,9 @@ void TestMsbtParserAndWave1Extras() {
     bellIn.Seconds = 2.0;
     bellIn.Pressed = bellIn.Held = B::Y;
     const auto bellRes = AlbwMenuHandleInput(bell, bellIn);
-    Require(!bell.Menu.Open && bellRes.GuestTouch && bellRes.GuestTouchX == kAlbwBellTouchX &&
-                bellRes.GuestTouchY == kAlbwBellTouchY,
-            "Pressing Y on the overworld Map tab with Irene's Bell triggers fast travel");
+    Require(!bell.Menu.Open && !bellRes.GuestTouch &&
+                bell.Action.Pending && bell.Action.Kind == AlbwMenuActionKind::OpenWarp,
+            "Pressing Y on the overworld Map tab with Irene's Bell queues direct guest OpenWarp");
 
     // 5. Continuous Kakariko zoom progress (#23) and indoor single-icon snap (#20/#21).
     AlbwMapView midZoom{};
@@ -3255,6 +3226,310 @@ void TestMsbtParserAndWave1Extras() {
     const float panY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset));
     Require(panX > 10.0F && panY > 10.0F,
             "UpdateZoomedFieldMapFollow smoothly steers zoomed FieldMap pan toward Link with zero input injection");
+
+    // 7. Direct guest menu hooks (ZoomInAt, ZoomOut, PlacePinAt, OpenWarp,
+    //    OpenQuitConfirm -> state 3 -> state 4 caution -> Cancel close) and
+    //    BorderPreloadTrigger overlapping anti-thrash hook.
+    {
+        SyntheticAlbw hookGame(0U);
+        MapPlayerData(hookGame);
+        const auto& b = AlbwRuntimeHooks::kKnownBuilds[0];
+        constexpr uint32_t kUi = 0x0A110000U;
+        constexpr uint32_t kMain = 0x0A120000U;
+        constexpr uint32_t kFMap = 0x0A130000U;
+        constexpr uint32_t kPause = 0x0A140000U;
+        constexpr uint32_t kWarp = 0x0A150000U;
+        constexpr uint32_t kStack = 0x0A160000U;
+        constexpr uint32_t kTrigA = 0x0A170000U;
+        constexpr uint32_t kTrigB = 0x0A171000U;
+        hookGame.Mem.MapRange(kUi, 0x200U);
+        hookGame.Mem.MapRange(kMain, 0x200U);
+        hookGame.Mem.MapRange(kFMap, 0x300U);
+        hookGame.Mem.MapRange(kPause, 0x200U);
+        hookGame.Mem.MapRange(kWarp, 0x100U);
+        hookGame.Mem.MapRange(kStack, 0x1000U);
+        hookGame.Mem.MapRange(kTrigA, 0x500U);
+        hookGame.Mem.MapRange(kTrigB, 0x500U);
+        hookGame.Mem.PutU32(b.PauseMenuVtableSlot, b.PauseMenuCalcOrigPc);
+        hookGame.Mem.PutU32(b.BorderPreloadTriggerVtableSlot, b.BorderPreloadTriggerCalcOrigPc);
+        hookGame.Mem.PutU32(b.UiMgrStaticPtr, kUi);
+        hookGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMain);
+        hookGame.Mem.PutU32(kMain + AlbwRuntimeHooks::kMainSystemFieldMapOffset, kFMap);
+        hookGame.Mem.PutU32(kMain + AlbwRuntimeHooks::kMainSystemWarpObjOffset, kWarp);
+        hookGame.Mem.PutU32(kFMap, b.FieldMapVtable);
+        hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset, AlbwRuntimeHooks::kFieldMapZoomOutState);
+
+        AlbwRuntimeHooks dh;
+        AlbwRuntimeConfig dcfg{};
+        liveShared = {};
+        dh.Update(hookGame.Mem, dcfg);
+        Require(dh.GetStats().MenuActionHookPatched && dh.GetStats().PreloadHookPatched &&
+                    hookGame.Mem.GetU32(b.PauseMenuVtableSlot) == AlbwRuntimeHooks::kMenuActionHookPc &&
+                    hookGame.Mem.GetU32(b.BorderPreloadTriggerVtableSlot) == AlbwRuntimeHooks::kPreloadHookPc,
+                "Update patches PauseMenu and BorderPreloadTrigger vtable slots on verified builds");
+
+        // 7a. Direct ZoomInAt at (160, 120): writes pan target & invokes FieldMapChangeState(1).
+        liveShared.Action = {true, AlbwMenuActionKind::ZoomInAt, 160.0F, 120.0F, 0U};
+        StarboardCtr::TitleCheatGuestState st{};
+        std::array<uint32_t, 16> regs{};
+        st.r = regs.data();
+        regs[0] = kPause;
+        regs[13] = kStack + 0x800U;
+        regs[14] = 0x00123456U;
+        uint32_t next = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.FieldMapChangeStatePc && regs[0] == kFMap + AlbwRuntimeHooks::kFieldMapStateMgrOffset &&
+                    regs[1] == AlbwRuntimeHooks::kFieldMapZoomingInState &&
+                    regs[14] == AlbwRuntimeHooks::kMenuActionResumePc,
+                "ZoomInAt invokes StateMgr<FieldMap>::changeState(1) directly with synthetic resume LR");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc && regs[0] == kPause && regs[14] == 0x00123456U,
+                "ZoomInAt resume restores caller registers and tail-branches to PauseMenu::calc");
+
+        // 7b. Direct PlacePinAt: writes exact map coords on stack -> placePinAnimated -> refresh -> save.
+        liveShared.Action = {true, AlbwMenuActionKind::PlacePinAt, 145.0F, 104.0F, 1U};
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.FieldMapPlacePinAnimatedPc && regs[0] == kFMap && regs[2] == 1U,
+                "PlacePinAt invokes FieldMap::placePinAnimated directly");
+        const float px = std::bit_cast<float>(hookGame.Mem.GetU32(regs[1]));
+        const float py = std::bit_cast<float>(hookGame.Mem.GetU32(regs[1] + 4U));
+        Require(ApproxEqual(px, -15.0F) && ApproxEqual(py, 16.0F),
+                "Map centre (145, 104) maps to exact FieldMap coordinates (-15, 16) with zero offset");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.FieldMapRefreshPinStockPc,
+                "PlacePinAt chains into FieldMap::refreshPinStock");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.FieldMapSavePinsPc,
+                "PlacePinAt chains into FieldMap::savePinsToPlayerData");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc && regs[13] == kStack + 0x800U,
+                "PlacePinAt restores stack pointer and returns to PauseMenu::calc");
+
+        // 7c. Direct OpenQuitConfirm -> openPauseMenu -> state 3 -> state 4 caution -> Cancel closes.
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 0U);
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenBOffset, 0U);
+        liveShared.Action = {true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U};
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCanTogglePc,
+                "OpenQuitConfirm checks PauseMenu::canTogglePause");
+        regs[0] = 1U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.UiMgrOpenPauseMenuPc,
+                "OpenQuitConfirm opens PauseMenu when allowed");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc,
+                "OpenQuitConfirm returns cleanly after openPauseMenu");
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 1U);
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 0U);
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuChangeStatePc && regs[1] == 3U,
+                "Direct quit jumps state 0 -> 3 (loads caution string and hides pause buttons)");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuChangeStatePc && regs[1] == 4U,
+                "Direct quit immediately jumps 3 -> 4 (G_CautionWindow_00) on the same frame");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc,
+                "Direct quit resumes PauseMenu::calc in caution state");
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 7U);
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.UiMgrClosePauseMenuPc,
+                "Cancelling caution dialog closes PauseMenu directly back to gameplay");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc,
+                "Cancel close restores PauseMenu::calc cleanly");
+
+        // 7d. Overlapping BorderPreloadTrigger anti-thrash (Kakariko 16 <-> 25).
+        hookGame.Mem.PutU8(kTrigA + AlbwRuntimeHooks::kPreloadTriggerWorldOffset, 0U);
+        hookGame.Mem.PutU32(kTrigA + AlbwRuntimeHooks::kPreloadTriggerAreaOffset, 16U);
+        hookGame.Mem.PutU8(kTrigB + AlbwRuntimeHooks::kPreloadTriggerWorldOffset, 0U);
+        hookGame.Mem.PutU32(kTrigB + AlbwRuntimeHooks::kPreloadTriggerAreaOffset, 25U);
+        hookGame.Mem.PutU32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrPrefetchArchiveOffset, 0x0A190000U);
+        hookGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrPrefetchWorldOffset, 0U);
+        hookGame.Mem.PutU32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrPrefetchAreaOffset, 16U);
+        regs[0] = kTrigA;
+        regs[14] = 0x00222222U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kPreloadHookPc, st, hookGame.Mem, &next) &&
+                    next == b.BorderPreloadTriggerCalcOrigPc,
+                "Matching active trigger (area 16) runs normally");
+        regs[0] = kTrigB;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kPreloadHookPc, st, hookGame.Mem, &next) &&
+                    next == 0x00222222U && dh.GetStats().PreloadThrashSuppressed == 1U,
+                "Competing overlapping trigger (area 25) is suppressed while area 16 trigger is active");
+
+        // 7e. Zoomed Kakariko static 16px sprite never spawns a phantom Objective X,
+        //     and indoor visits preserve a previously confirmed overworld Objective X.
+        AlbwMenuShared objTest{};
+        objTest.Snapshot.PlayerValid = true;
+        objTest.Snapshot.World = 0;
+        objTest.Snapshot.PosX = 12.0F;
+        objTest.Snapshot.PosZ = 50.5F;
+        StarboardCtr::TitleOverlayInput oin{};
+        oin.Seconds = 1.0;
+        oin.LowerMarks[0] = {kAlbwProbeMapPicture, -134.0F, -248.0F, 378.0F, 264.0F}; // zoomed 512px
+        oin.LowerMarks[1] = {kAlbwProbeMapObjective, 120.0F, 80.0F, 134.0F, 94.0F};    // 14px Kakariko icon
+        oin.LowerMarkCount = 2U;
+        (void)AlbwMenuHandleInput(objTest, oin);
+        Require(!objTest.Menu.Objective.Known,
+                "Zoomed-in map icon never creates a phantom Objective X in Kakariko");
+        objTest.Menu.Objective = {true, 40.0F, -20.0F};
+        objTest.Snapshot.World = 2; // enter house
+        oin.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        oin.LowerMarkCount = 1U;
+        for (int f = 0; f < 15; ++f) {
+            oin.Seconds = 2.0 + f * 0.02;
+            (void)AlbwMenuHandleInput(objTest, oin);
+        }
+        Require(objTest.Menu.Objective.Known && ApproxEqual(objTest.Menu.Objective.X, 40.0F),
+                "Entering a house preserves the overworld Objective X for zoomed-in outdoor return");
+
+        // 7f. 1-frame LowerHudPresent dip never flashes the minimap away while
+        //     LowerShaded still hides immediately so dark lower shades never show.
+        AlbwMenuShared deb{};
+        deb.Snapshot.PlayerValid = true;
+        deb.Snapshot.World = 0;
+        StarboardCtr::TitleOverlayInput din{};
+        din.Seconds = 10.0;
+        din.LowerHudPresent = true;
+        din.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        din.LowerMarkCount = 1U;
+        (void)AlbwMenuHandleInput(deb, din);
+        Require(AlbwMinimapUp(deb), "Minimap is up during normal play");
+        din.LowerHudPresent = false;
+        din.Seconds = 10.02;
+        (void)AlbwMenuHandleInput(deb, din);
+        Require(AlbwMinimapUp(deb), "1-frame LowerHudPresent blink keeps minimap up without flashing");
+        din.LowerHudPresent = true;
+        din.LowerMarks[1] = {kAlbwProbeLowerShade, 0.0F, 0.0F, 320.0F, 240.0F};
+        din.LowerMarkCount = 2U;
+        din.Seconds = 10.04;
+        (void)AlbwMenuHandleInput(deb, din);
+        Require(!AlbwMinimapUp(deb), "LowerShaded still hides minimap immediately under dark shade");
+
+        // 7g. Pressing B on Full Map while PinMenuWindow is open dismisses ONLY
+        //     the pin popup (ClosePinMenu writes +0x0E = 4) and keeps Map open.
+        AlbwMenuShared pinClose{};
+        pinClose.Snapshot.PlayerValid = true;
+        pinClose.Snapshot.World = 0;
+        pinClose.Snapshot.PinMenuOpen = true;
+        pinClose.Menu.Open = true;
+        pinClose.Menu.Tab = AlbwMenuTab::Map;
+        StarboardCtr::TitleOverlayInput pinIn{};
+        pinIn.Seconds = 12.0;
+        pinIn.Pressed = StarboardCtr::TitleOverlayButton::B;
+        (void)AlbwMenuHandleInput(pinClose, pinIn);
+        Require(pinClose.Menu.Open && pinClose.Menu.Tab == AlbwMenuTab::Map &&
+                    pinClose.Action.Pending && pinClose.Action.Kind == AlbwMenuActionKind::ClosePinMenu,
+                "B with pin popup open queues ClosePinMenu and keeps the Map open");
+        constexpr uint32_t kPinMenuAddr = 0x0A125400U;
+        hookGame.Mem.PutU32(kUiMgr + AlbwRuntimeHooks::kUiMgrPinMenuOffset, kPinMenuAddr);
+        hookGame.Mem.PutU8(kPinMenuAddr + 0x0DU, 3U);
+        hookGame.Mem.PutU8(kPinMenuAddr + 0x0EU, 3U);
+        AlbwRuntimeConfig pinCfg{};
+        dh.Update(hookGame.Mem, pinCfg);
+        Require(detail::MenuShared().Snapshot.PinMenuOpen,
+                "Update reads PinMenuOpen from UiMgr + 0xA0");
+        detail::MenuShared().Action = pinClose.Action;
+        regs[0] = kPause;
+        regs[14] = 0x00440020U;
+        uint32_t pinCloseNext = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &pinCloseNext),
+                "ClosePinMenu hook executes");
+        uint8_t nextPinState = 0U;
+        Require(hookGame.Mem.Read8(kPinMenuAddr + 0x0EU, &nextPinState) && nextPinState == 4U,
+                "ClosePinMenu sets PinMenuWindow nextState to 4 (native close anim)");
+        hookGame.Mem.PutU8(kPinMenuAddr + 0x0DU, 4U);
+        dh.Update(hookGame.Mem, pinCfg);
+        Require(!detail::MenuShared().Snapshot.PinMenuOpen,
+                "PinMenuOpen clears once PinMenuWindow enters close anim (state 4)");
+        pinClose.Snapshot.PinMenuOpen = false;
+        pinClose.Action = {};
+        (void)AlbwMenuHandleInput(pinClose, pinIn);
+        Require(!pinClose.Menu.Open, "Pressing B once pin popup is closed exits the Map cleanly");
+
+        // 7h. Live corner minimap zoom during overworld gameplay: ZR zooms in on
+        //     Link, ZL zooms back out (direct FieldMap state actions).
+        AlbwMenuShared liveZoom{};
+        liveZoom.Snapshot.PlayerValid = true;
+        liveZoom.Snapshot.World = 0;
+        liveZoom.Snapshot.PosX = 20.0F;
+        liveZoom.Snapshot.PosZ = -10.0F;
+        StarboardCtr::TitleOverlayInput lzIn{};
+        lzIn.Seconds = 20.0;
+        lzIn.LowerHudPresent = true;
+        lzIn.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        lzIn.LowerMarkCount = 1U;
+        lzIn.Pressed = StarboardCtr::TitleOverlayButton::ZR;
+        const auto lzResIn = AlbwMenuHandleInput(liveZoom, lzIn);
+        Require(!liveZoom.Menu.Open && liveZoom.Action.Pending &&
+                    liveZoom.Action.Kind == AlbwMenuActionKind::ZoomInAt &&
+                    (lzResIn.SwallowButtons & StarboardCtr::TitleOverlayButton::ZR) != 0U,
+                "Live ZR with zoomed-out corner minimap queues ZoomInAt around Link");
+        liveZoom.Action = {};
+        lzIn.Seconds = 21.0;
+        lzIn.LowerMarks[0] = {kAlbwProbeMapPicture, -110.0F, -150.0F, 402.0F, 362.0F}; // 512px zoomed
+        lzIn.Pressed = StarboardCtr::TitleOverlayButton::ZL;
+        const auto lzResOut = AlbwMenuHandleInput(liveZoom, lzIn);
+        Require(!liveZoom.Menu.Open && liveZoom.Action.Pending &&
+                    liveZoom.Action.Kind == AlbwMenuActionKind::ZoomOut &&
+                    (lzResOut.SwallowButtons & StarboardCtr::TitleOverlayButton::ZL) != 0U,
+                "Live ZL with zoomed-in corner minimap queues ZoomOut");
+
+        // 7i. EventDialogLatched prevents 1-frame minimap flicker when LowerShaded
+        //     blinks off during an active dialogue event before DialogVisible rises.
+        AlbwMenuShared dlgLatch{};
+        dlgLatch.Snapshot.PlayerValid = true;
+        dlgLatch.Snapshot.World = 0;
+        StarboardCtr::TitleOverlayInput dlIn{};
+        dlIn.Seconds = 30.0;
+        dlIn.LowerHudPresent = true;
+        dlIn.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        dlIn.LowerMarkCount = 1U;
+        (void)AlbwMenuHandleInput(dlgLatch, dlIn);
+        Require(AlbwMinimapUp(dlgLatch), "Minimap is up before dialogue event");
+        dlgLatch.Snapshot.EventActive = true;
+        dlIn.Seconds = 30.05;
+        dlIn.LowerMarks[1] = {kAlbwProbeLowerShade, 0.0F, 0.0F, 320.0F, 240.0F};
+        dlIn.LowerMarkCount = 2U;
+        (void)AlbwMenuHandleInput(dlgLatch, dlIn);
+        Require(!AlbwMinimapUp(dlgLatch) && dlgLatch.Menu.EventDialogLatched,
+                "LowerShaded during EventActive hides minimap and latches EventDialogLatched");
+        dlIn.Seconds = 30.07;
+        dlIn.LowerMarkCount = 1U; // Shade briefly drops before DialogVisible turns true
+        (void)AlbwMenuHandleInput(dlgLatch, dlIn);
+        Require(!AlbwMinimapUp(dlgLatch),
+                "Minimap stays hidden (zero 1-frame flash) if shade drops mid-event");
+        dlgLatch.Snapshot.EventActive = false;
+        dlIn.Seconds = 31.0;
+        (void)AlbwMenuHandleInput(dlgLatch, dlIn);
+        Require(AlbwMinimapUp(dlgLatch) && !dlgLatch.Menu.EventDialogLatched,
+                "Minimap returns cleanly once the dialogue event finishes");
+
+        // 7j. Pulsing objective X (>16.5px at peak pulse or 1-frame occlusion) stays
+        //     tracked and never clears on a single frame.
+        AlbwMenuShared objPulse{};
+        objPulse.Snapshot.PlayerValid = true;
+        objPulse.Snapshot.World = 0;
+        objPulse.Snapshot.PosX = 0.0F;
+        objPulse.Snapshot.PosZ = 0.0F;
+        StarboardCtr::TitleOverlayInput opIn{};
+        opIn.Seconds = 40.0;
+        opIn.LowerHudPresent = true;
+        opIn.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        opIn.LowerMarks[1] = {kAlbwProbeMapObjective, 210.0F, 70.0F, 224.0F, 84.0F}; // 14px pulsing
+        opIn.LowerMarkCount = 2U;
+        (void)AlbwMenuHandleInput(objPulse, opIn);
+        Require(objPulse.Menu.Objective.Known, "14px pulsing cross confirms objective");
+        opIn.Seconds = 40.02;
+        opIn.LowerMarks[1] = {kAlbwProbeMapObjective, 208.0F, 68.0F, 226.0F, 86.0F}; // 18px pulse peak
+        (void)AlbwMenuHandleInput(objPulse, opIn);
+        Require(objPulse.Menu.Objective.Known && objPulse.Menu.MapView.MarkCount == 1U,
+                "18px pulse peak stays live (never falls back to dark circle)");
+        opIn.Seconds = 40.04;
+        opIn.LowerMarks[1] = {kAlbwProbeMapObjective, 209.0F, 69.0F, 225.0F, 85.0F}; // 16px peak
+        (void)AlbwMenuHandleInput(objPulse, opIn);
+        Require(objPulse.Menu.Objective.Known && objPulse.Menu.MapView.MarkCount == 1U,
+                "16px pulse peak stays live on confirmed objective");
+    }
 }
 
 int main() {

@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -496,17 +497,19 @@ struct AlbwLocalizedStrings {
 
 namespace detail {
 
+inline std::mutex& LocalizedStringsMutex() noexcept {
+    static std::mutex m{};
+    return m;
+}
+
 inline AlbwLocalizedStrings& LocalizedStrings() noexcept {
     static AlbwLocalizedStrings strings{};
     return strings;
 }
 
-inline void EnsureLocalizedStrings(uint8_t regionCode = 0U) {
-    AlbwLocalizedStrings& strings = LocalizedStrings();
-    const std::string lang = StarboardCtr::TitleActiveLanguageCode();
-    if (strings.Tried && strings.LoadedLanguage == lang) {
-        return;
-    }
+[[nodiscard]] inline AlbwLocalizedStrings LoadAlbwLocalizedStringsFor(uint8_t regionCode,
+                                                                      const std::string& lang) {
+    AlbwLocalizedStrings strings{};
     strings.Tried = true;
     strings.LoadedLanguage = lang;
 
@@ -554,9 +557,30 @@ inline void EnsureLocalizedStrings(uint8_t regionCode = 0U) {
     for (const std::string& path : candidates) {
         const auto archive = StarboardCtr::ReadTitleGameArchive(path);
         if (archive.has_value() && strings.LoadFromLanguageBootSarc(*archive)) {
-            return;
+            return strings;
         }
     }
+    return strings;
+}
+
+inline void AdoptLocalizedStrings(AlbwLocalizedStrings&& loaded) {
+    std::lock_guard<std::mutex> lock(LocalizedStringsMutex());
+    LocalizedStrings() = std::move(loaded);
+}
+
+[[nodiscard]] inline bool HasLocalizedStringsFor(const std::string& lang) noexcept {
+    std::lock_guard<std::mutex> lock(LocalizedStringsMutex());
+    const AlbwLocalizedStrings& strings = LocalizedStrings();
+    return strings.Tried && strings.LoadedLanguage == lang;
+}
+
+inline void EnsureLocalizedStrings(uint8_t regionCode = 0U) {
+    const std::string lang = StarboardCtr::TitleActiveLanguageCode();
+    if (HasLocalizedStringsFor(lang)) {
+        return;
+    }
+    AlbwLocalizedStrings loaded = LoadAlbwLocalizedStringsFor(regionCode, lang);
+    AdoptLocalizedStrings(std::move(loaded));
 }
 
 } // namespace detail

@@ -229,10 +229,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     //     drawn 18x18) detects Play Coins and Lost Maiamai counters cleanly.
     {
         CtrTitleProfile::UpperDrawProbe rupeeProbe{};
-        rupeeProbe.SrcLeft = 290.0F; rupeeProbe.SrcTop = -64.0F;
-        rupeeProbe.SrcRight = 350.0F; rupeeProbe.SrcBottom = 40.0F;
-        rupeeProbe.MinDrawWidth = 11.0F; rupeeProbe.MaxDrawWidth = 18.0F;
-        rupeeProbe.MinDrawHeight = 17.0F; rupeeProbe.MaxDrawHeight = 24.0F;
+        rupeeProbe.SrcLeft = 280.0F; rupeeProbe.SrcTop = -64.0F;
+        rupeeProbe.SrcRight = 360.0F; rupeeProbe.SrcBottom = 44.0F;
+        rupeeProbe.MinDrawWidth = 6.0F; rupeeProbe.MaxDrawWidth = 28.0F;
+        rupeeProbe.MinDrawHeight = 8.0F; rupeeProbe.MaxDrawHeight = 36.0F;
         rupeeProbe.RequiredTextureWidth = 32U; rupeeProbe.RequiredTextureHeight = 16U;
         p.AddUpperDrawProbe(rupeeProbe);
 
@@ -258,13 +258,16 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // OffscreenSlideMargin keeps relocated widgets anchored throughout slide-in
     // and slide-out transitions so nothing ever snaps back to 4:3 coordinates.
     // 1. Energy/stamina gauge full frame, drop shadow, and highlights -> top-left (16, 9).
+    // Keep OffscreenSlideMargin = 0 and SuppressBelowTop just below resting top so
+    // dialogue/cutscene downward slide-out/in animations drop cleanly instead of
+    // jumping downward or scattering across the top-left viewport.
     {
         CtrTitleProfile::UpperHudRegion r{};
         r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 39.0F; r.SrcBottom = 242.0F;
-        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 100.0F; r.MinDrawHeight = 45.0F;
+        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 100.0F; r.MinDrawHeight = 67.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
-        r.OffscreenSlideMargin = 48.0F;
+        r.SuppressBelowTop = 155.5F;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -272,11 +275,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // 2. Energy/stamina gauge drained purple liquid quads.
     {
         CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 9.0F; r.SrcTop = 160.0F; r.SrcRight = 31.0F; r.SrcBottom = 226.0F;
+        r.SrcLeft = 9.0F; r.SrcTop = 160.0F; r.SrcRight = 31.0F; r.SrcBottom = 222.5F;
         r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 66.0F; r.MinDrawWidth = 14.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
-        r.OffscreenSlideMargin = 48.0F;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -288,7 +290,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 164.0F; r.MaxDrawHeight = 22.0F;
         r.AnchorX = 38.3F; r.AnchorY = 202.8F; r.TargetX = 37.0F; r.TargetY = 22.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
-        r.OffscreenSlideMargin = 48.0F;
+        r.SuppressBelowTop = 205.5F;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -300,7 +302,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 196.0F; r.MaxDrawHeight = 38.0F;
         r.AnchorX = 38.3F; r.AnchorY = 218.8F; r.TargetX = 37.0F; r.TargetY = 9.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
-        r.OffscreenSlideMargin = 48.0F;
+        r.SuppressBelowTop = 220.2F;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -406,7 +408,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     {
         CtrTitleProfile::UpperHudRegion r{};
         r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 40.0F; r.SrcBottom = 360.0F;
-        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 104.0F; r.MinDrawHeight = 45.0F;
+        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 104.0F; r.MinDrawHeight = 14.0F;
         r.Action = UpperHudAction::Suppress;
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
@@ -428,6 +430,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.Scale = 0.48F; r.WideSide = 1.0F;
         r.YieldToUpperUi = true;
         r.YieldGroup = 1U;
+        r.YieldDebouncePasses = 1U;
         r.DialogReaction = HudDialogReaction::HideOnTopDialog;
         r.CountsForHudPresence = false;
         r.RequireHudPresence = true;
@@ -443,6 +446,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.Scale = 0.48F; r.WideSide = 1.0F;
         r.YieldToUpperUi = true;
         r.YieldGroup = 1U;
+        r.YieldDebouncePasses = 1U;
         r.DialogReaction = HudDialogReaction::HideOnTopDialog;
         r.CountsForHudPresence = false;
         r.RequireHudPresence = true;
@@ -486,10 +490,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.PopupTransform.ChildPadTop = 24.0F;
     p.PopupTransform.ChildPadBottom = 64.0F;
     p.PopupTransform.Scale = 0.62F;
-    p.PopupTransform.ClampLeft = 58.0F;
-    p.PopupTransform.ClampTop = 10.0F;
-    p.PopupTransform.ClampRight = 246.0F;
-    p.PopupTransform.ClampBottom = 202.0F;
+    p.PopupTransform.ClampLeft = 48.0F;
+    p.PopupTransform.ClampTop = 8.0F;
+    p.PopupTransform.ClampRight = 250.0F;
+    p.PopupTransform.ClampBottom = 208.0F;
     p.PopupTransform.ActiveOnlyDuringCompose = true;
 
     // What the lower screen's map shows, for the native menu and minimap (in
@@ -511,8 +515,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerDrawProbe(pin);
         CtrTitleProfile::LowerDrawProbe objective{};
         objective.TextureWidth = 16U; objective.TextureHeight = 16U;
-        objective.MinWidth = 11.5F; objective.MaxWidth = 16.5F;
-        objective.MinHeight = 11.5F; objective.MaxHeight = 16.5F;
+        objective.MinWidth = 11.5F; objective.MaxWidth = 22.0F;
+        objective.MinHeight = 11.5F; objective.MaxHeight = 22.0F;
         p.AddLowerDrawProbe(objective);
         // kAlbwProbeLowerShade: the shade over the whole lower screen during
         // a talk or an event (a 320 x 240 quad of an 8 x 8 texture).
