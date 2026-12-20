@@ -643,9 +643,12 @@ jobs:
              SD card and merge it with your existing switch folder.
           4. Launch from the Homebrew Menu using title override (hold R while
              starting any installed Switch game). Do not use Album/applet mode.
-          5. Controls: Plus opens Items / Gear / Map (L/R turn pages, B closes;
-             press Plus again or hold Plus during play for Pause), Minus opens
-             Map, L/R during play map to 3DS L/R (Pegasus Boots / Shield),
+          5. Controls: Plus pauses and opens Items / Gear / System (L/R switch
+             tabs, Plus or B resumes, Minus flips to the Map; System holds
+             Continue, Settings, and Return to Title). Minus (or tapping the
+             corner minimap) opens the live Full Map (ZR/ZL zoom at pointer,
+             X drops pins, A drags/edits, Y rings Irene's Bell outdoors).
+             L/R during play map to 3DS L/R (Pegasus Boots / Shield),
              L3 + L / L3 + R quick-save and quick-load (when enabled), and hold
              L3 + R3 for Starboard Settings (Display, Link, Controls, Camera,
              Audio, Cheats, Save States, and System).
