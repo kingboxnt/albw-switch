@@ -1343,10 +1343,11 @@ void TestAlbwTitleProfileUiPolish() {
     Require(p.OverlayBootLayout.Anchor == Sm3dl::Renderer::UiOverlayAnchor::Center &&
                 p.OverlayBootLayout.HeightFraction <= 0.62F &&
                 p.OverlayBootLayout.VerticalBias <= 0.10F &&
-                p.OverlayBootLayout.UnDimBottomFraction >= 0.32F &&
+                ApproxEqual(p.OverlayBootLayout.DimAlphaScale, 0.0F) &&
+                ApproxEqual(p.OverlayBootLayout.UnDimBottomFraction, 0.0F) &&
                 p.OverlayBootLayout.HideFooterLegend,
-            "File Select boot modal must sit top-aligned above the unobstructed bottom Save Preview bar");
-    Require(p.BottomScreenOverlayBootEnterFrames >= 4U && p.BottomScreenOverlayBootEnterFrames <= 10U &&
+            "File Select boot modal must sit top-aligned with uniform backdrop brightness");
+    Require(p.BottomScreenOverlayBootEnterFrames >= 6U && p.BottomScreenOverlayBootEnterFrames <= 10U &&
                 p.OverlayModalDarkRim,
             "The file menu opens once it is complete, in a frame that leaves nothing bright on a fade to black");
     Require(!p.OverlayZlTab.Enabled() && !p.OverlayZrTab.Enabled() && !p.HasLowerQuickTapRules() &&
@@ -1377,18 +1378,30 @@ void TestAlbwTitleProfileUiPolish() {
             "Heart Row 1 region must capture pulsing low-health golden halo and hide on dialogue");
     // Bottom-right [A] action prompt (index 4) must require lower HUD presence
     // so black save-load Triforce outlines are never relocated.
-    Require(p.UpperHudRegions[4].RequireLowerHudPresent,
-            "Bottom-right A-prompt region must require lower HUD presence");
-    // Off-bottom sliding hearts/halo and stamina suppress catch regions (indices 6, 7)
-    // must drop sliding artifacts past y=241 without touching wide dialogue overlays.
-    Require(p.UpperHudRegionCount >= 8U &&
-                p.UpperHudRegions[6].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
-                p.UpperHudRegions[6].SuppressDuringWideOverlay &&
-                p.UpperHudRegions[6].SrcBottom >= 300.0F &&
-                p.UpperHudRegions[7].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
-                p.UpperHudRegions[7].SuppressDuringWideOverlay &&
-                p.UpperHudRegions[7].SrcBottom >= 320.0F,
-            "Off-bottom sliding hearts and stamina catch regions must suppress during gameplay only");
+    // Bottom-right [A] action prompt (index 4) must require lower HUD presence,
+    // carry grace frames, and slide margin so it stays locked through dialogue exit.
+    Require(p.UpperHudRegions[4].RequireLowerHudPresent &&
+                p.UpperHudRegions[4].LowerHudGraceFrames >= 3U &&
+                p.UpperHudRegions[4].OffscreenSlideMargin >= 48.0F,
+            "Bottom-right A-prompt region must stay anchored through dialogue exit");
+    // Currency probes + multi-currency upper regions (indices 5..9) + off-bottom catch (indices 10, 11).
+    Require(p.UpperDrawProbeCount == 2U && p.UpperHudRegionCount == 12U &&
+                p.UpperHudRegions[5].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[5].RequireUpperProbeMask == 1U &&
+                p.UpperHudRegions[6].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
+                p.UpperHudRegions[6].RequireUpperProbeMask == 1U &&
+                p.UpperHudRegions[7].ExcludeUpperProbeMask == 1U &&
+                p.UpperHudRegions[7].TargetY > 50.0F &&
+                p.UpperHudRegions[9].RequireUpperProbeMask == 2U &&
+                p.UpperHudRegions[10].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[10].SuppressDuringWideOverlay &&
+                p.UpperHudRegions[10].SrcBottom >= 320.0F &&
+                p.UpperHudRegions[11].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[11].SuppressDuringWideOverlay &&
+                p.UpperHudRegions[11].SrcBottom >= 340.0F,
+            "Currency probes/regions and off-bottom sliding HUD catch regions must be configured");
+    Require(p.PopupTransform.Valid() && p.PopupTransform.Scale < 0.70F && p.PopupTransform.ClampRight <= 250.0F,
+            "Compact LowerPopupTransform must scale the pin picker and clamp inside map scroll");
     // Y/X slots require Rupees anchor HUD presence so wide story subtitles never leak top-right.
     Require(p.LowerHudRegionCount == 3U &&
                 !p.LowerHudRegions[0].CountsForHudPresence && p.LowerHudRegions[0].RequireHudPresence &&
@@ -1411,14 +1424,12 @@ void TestAlbwTitleProfileUiPolish() {
                 p.LowerAutoModeRules[1].HoldsOffAutoModal && !p.LowerAutoModeRules[0].HoldsOffAutoModal,
             "SubtitleStrip rule must precede AutoModal, require no upper overlay, and not preempt File Select");
     const auto& sub = p.LowerAutoModeRules[1].SubtitleSpec;
-    const float twoLineBottom = sub.TargetBottomY + (147.5F - sub.SrcBottom) * sub.Scale;
-    const float threeLineBottom = sub.TargetBottomY + (162.0F - sub.SrcBottom) * sub.Scale;
     Require(!sub.DrawBackdropBar && ApproxEqual(sub.Scale, 0.62F) &&
                 sub.SrcLeft <= 2.0F && sub.SrcRight >= 318.0F &&
-                // One glyph batch of a caption can span all three of its lines.
                 sub.MaxDrawHeight >= sub.SrcBottom - sub.SrcTop && sub.OutlinePixels > 0.0F &&
-                twoLineBottom >= 200.0F && threeLineBottom <= 236.0F,
-            "Subtitle strip must be backdrop-free, full-width, outlined, dialogue-sized (0.62x) at the bottom");
+                sub.AlignBottomToContent && sub.RequiredTextureWidth == 512U && sub.RequiredTextureHeight == 1024U &&
+                sub.TargetBottomY >= 234.0F && sub.TargetBottomY <= 238.0F,
+            "Subtitle strip must be backdrop-free, content-bottom-aligned, font-sheet-filtered, and slightly lower");
 }
 
 // --- Native menu / minimap -------------------------------------------------
@@ -1565,7 +1576,6 @@ void TestNativeMenuLogic() {
         (void)AlbwMenuHandleInput(shared, hidden);
         Require(shared.Menu.Open && AlbwOverlayVisible(shared), "The menu still opens with the HUD hidden");
         shared.Menu.Open = false;
-        shared.Menu.PlusHeldSinceOpen = false;
         StarboardCtr::TitleOverlayInput shown{};
         (void)AlbwMenuHandleInput(shared, shown);
         Require(!shared.Menu.HideHud && AlbwOverlayVisible(shared), "and it is back with the HUD");
@@ -1602,29 +1612,29 @@ void TestNativeMenuLogic() {
     Require(!shared.Menu.Open && !r.HoldsGuest && r.SwallowButtons == (B::Plus | B::Minus),
             "In gameplay only + and - are taken from the game");
 
-    // + opens on Items and holds the game.
+    // + opens the paused menu on Items and immediately holds the guest.
     in.Pressed = in.Held = B::Plus;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && !r.HoldsGuest &&
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest &&
                 (r.SwallowButtons & (B::A | B::B | B::Y | B::Plus)) == (B::A | B::B | B::Y | B::Plus),
-            "+ opens the Items tab and takes the pad; the game goes on");
+            "+ opens the paused Items tab, holds guest frames, and swallows the pad");
     Require(shared.Menu.ShownY == AlbwInv::kBow && shared.Menu.ShownX == AlbwInv::kNone,
             "The menu opens showing the game's Y / X");
 
-    // R / L cycle tabs; ZR is the Map tab's own and turns no page.
+    // R / L cycle the 3 paused tabs: Items -> Gear -> System -> Items.
     in.Pressed = in.Held = B::R;
     (void)AlbwMenuHandleInput(shared, in);
     Require(shared.Menu.Tab == AlbwMenuTab::Gear, "R goes to Gear");
     in.Pressed = in.Held = B::R | B::ZR;
     (void)AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Tab == AlbwMenuTab::Map, "ZR + R is one step, to Map");
+    Require(shared.Menu.Tab == AlbwMenuTab::System, "R from Gear goes to System");
     in.Pressed = in.Held = B::R;
     (void)AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Tab == AlbwMenuTab::Items, "R wraps to Items");
+    Require(shared.Menu.Tab == AlbwMenuTab::Items, "R from System wraps to Items");
     in.Pressed = in.Held = B::L;
     (void)AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Tab == AlbwMenuTab::Map, "L wraps to Map");
-    // Y on the Map tab assigns nothing.
+    Require(shared.Menu.Tab == AlbwMenuTab::System, "L from Items wraps to System");
+    // Y outside Items assigns nothing.
     in.Pressed = in.Held = B::Y;
     (void)AlbwMenuHandleInput(shared, in);
     Require(!shared.Request.Pending, "Y / X do nothing outside the Items tab");
@@ -1662,23 +1672,22 @@ void TestNativeMenuLogic() {
     (void)AlbwMenuHandleInput(shared, in);
     Require(!shared.Request.Pending, "An empty cell assigns nothing");
 
-    // Drawing: the menu and the minimap.
+    // Drawing: Items, Gear, System, Map, and the minimap.
     RecordingCanvas canvas;
     shared.Menu.Tab = AlbwMenuTab::Items;
     shared.Menu.Cursor = 9;
     detail::DrawMenu(canvas, shared, 2.0);
-    Require(canvas.Has("Items") && canvas.Has("Gear") && canvas.Has("Map") && canvas.Images >= 2 &&
-                canvas.Regions.empty(),
-            "The Items tab draws the tabs and the icons");
-    Require(canvas.Has("Lamp") && !canvas.Has("Equip your items.") && canvas.Has("Close") &&
-                !canvas.Has("Back") && !canvas.Has("Hold: Pause") && !canvas.Has("Rented from Ravio"),
-            "Over an owned item the banner carries the game's name for it, and nothing else of ours is written");
+    Require(canvas.Has("Items") && canvas.Has("Gear") && canvas.Has("System") && canvas.Has("Map") &&
+                canvas.Has("Close") && canvas.Images >= 2 && canvas.Regions.empty(),
+            "The paused Items tab draws Items/Gear/System tabs, Map switch, Close pill, and icons");
+    Require(canvas.Has("Lamp") && !canvas.Has("Equip your items."),
+            "Over an owned item the description card shows its name");
     {
         RecordingCanvas emptyCanvas;
-        shared.Menu.Cursor = 14; // empty cell
+        shared.Menu.Cursor = 14; // Bow of Light, not owned yet
         detail::DrawMenu(emptyCanvas, shared, 2.0);
-        Require(emptyCanvas.Has("Equip your items.") && !emptyCanvas.Has("Lamp"),
-                "Over an empty cell the banner carries the game's own line for the page");
+        Require(emptyCanvas.Has("Equip your items.") && !emptyCanvas.Has("Bow of Light"),
+                "Over an unowned Bow of Light cell the card shows Equip your items.");
         shared.Menu.Cursor = 2; // Hookshot, not owned
         RecordingCanvas unownedCanvas;
         detail::DrawMenu(unownedCanvas, shared, 2.0);
@@ -1686,11 +1695,9 @@ void TestNativeMenuLogic() {
                 "An item that is not owned is not named");
         shared.Menu.Cursor = 9;
     }
-    for (const std::string& text : canvas.Strings) {
-        Require(text.size() <= 17U, "No sentence of ours is drawn on the Items tab");
-    }
     RecordingCanvas gearCanvas;
     shared.Menu.Tab = AlbwMenuTab::Gear;
+    shared.Menu.GearCursor = 0;
     shared.Snapshot.Inventory[AlbwInv::kSword] = 3U;
     shared.Snapshot.Inventory[AlbwInv::kTunic] = 2U;
     shared.Snapshot.Hp = 20U;
@@ -1698,42 +1705,25 @@ void TestNativeMenuLogic() {
     shared.Snapshot.Rupees = 345U;
     detail::DrawMenu(gearCanvas, shared, 2.0);
     {
-        bool masterSword = false;
-        bool forgottenSword = false;
-        bool tunic = false;
-        for (const auto& slot : AlbwGearSlots(shared.Snapshot)) {
-            masterSword = masterSword || (slot.Owned && slot.Spec->Name == "Master Sword");
-            forgottenSword = forgottenSword || slot.Spec->Name == "Forgotten Sword";
-            tunic = tunic || (slot.Owned && slot.Spec->Name == "Green Tunic");
-        }
-        Require(masterSword && !forgottenSword && tunic, "The Gear tab holds the best owned version of each piece");
+        const auto swordSlot = AlbwResolveCollectSlot(shared.Snapshot, 0);
+        const auto tunicSlot = AlbwResolveCollectSlot(shared.Snapshot, 1);
+        Require(swordSlot.Visible && swordSlot.FallbackName == "Master Sword" &&
+                    tunicSlot.Visible && tunicSlot.FallbackName == "Green Tunic",
+                "Collect board resolves the highest owned version of Sword and Tunic");
     }
-    Require(gearCanvas.Has("345") && gearCanvas.Has("Master Sword") && !gearCanvas.Has("View your gear.") &&
-                gearCanvas.Has("Close") && gearCanvas.Images >= 2 && !gearCanvas.Has("Green Tunic"),
-            "The Gear tab draws icons, the Rupee count and the name of the piece under the cursor only");
+    Require(gearCanvas.Has("345") && gearCanvas.Has("0/4") && gearCanvas.Has("Master Sword") &&
+                gearCanvas.Has("Close") && gearCanvas.Images >= 2,
+            "The Gear tab draws icons, always-visible Heart Pieces & Rupees counters, and selected name");
     {
-        const auto slots = AlbwGearSlots(shared.Snapshot);
-        int unowned = -1;
-        for (size_t i = 0U; i < slots.size(); ++i) {
-            if (!slots[i].Owned) {
-                unowned = static_cast<int>(i);
-                break;
-            }
-        }
-        Require(unowned >= 0, "The test snapshot leaves a gear cell empty");
-        const int before = shared.Menu.GearCursor;
-        shared.Menu.GearCursor = unowned;
+        shared.Menu.GearCursor = 2; // Shield, not owned
         RecordingCanvas emptyGear;
         detail::DrawMenu(emptyGear, shared, 2.0);
         Require(emptyGear.Has("View your gear.") && !emptyGear.Has("Master Sword"),
-                "Over an empty gear cell the banner carries the game's own line");
-        shared.Menu.GearCursor = before;
-    }
-    for (const std::string& text : gearCanvas.Strings) {
-        Require(text.size() <= 15U, "No sentence of ours is drawn on the Gear tab");
+                "Over an empty gear slot the description card shows View your gear.");
+        shared.Menu.GearCursor = 0;
     }
     {
-        // Bottles show what they hold; the empty bottle keeps its own name.
+        // Bottles show what they hold; empty bottle falls back cleanly.
         AlbwGuestSnapshot bottles{};
         bottles.Bottles = {0U, 5U, 3U, 13U, 200U};
         Require(AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst) == nullptr &&
@@ -1743,7 +1733,7 @@ void TestNativeMenuLogic() {
                     AlbwBottleContentFor(bottles, AlbwInv::kBottleLast) == nullptr &&
                     AlbwBottleContentFor(bottles, AlbwInv::kBow) == nullptr,
                 "Bottle contents map to the game's names and icons; unknown numbers fall back to the bottle");
-        // The gear board counts Maiamais and monster parts once there are any.
+        // Counters render when unlocked/non-zero and stay hidden before discovery.
         RecordingCanvas countCanvas;
         shared.Snapshot.Maiamais = 17U;
         shared.Snapshot.MonsterHorns = 4U;
@@ -1752,8 +1742,8 @@ void TestNativeMenuLogic() {
         shared.Snapshot.Maiamais = 0U;
         shared.Snapshot.MonsterHorns = 0U;
         detail::DrawMenu(noCountCanvas, shared, 2.0);
-        Require(!noCountCanvas.Has("17") && !noCountCanvas.Has("0"), "A counter at zero is left out");
-        Require(countCanvas.Has("17") == countCanvas.Has("4"), "Counters are drawn together with their pictures");
+        Require(!noCountCanvas.Has("17") && !noCountCanvas.Has("4"), "Undiscovered zero counters stay hidden");
+        Require(countCanvas.Has("17") && countCanvas.Has("4"), "Discovered Maiamai & Monster Horn counts render");
     }
     RecordingCanvas mapCanvas;
     shared.Menu.Tab = AlbwMenuTab::Map;
@@ -1763,13 +1753,9 @@ void TestNativeMenuLogic() {
             "The Map tab shows the game's own map picture without its touch tab bar");
     Require(mapCanvas.Regions[0].SourceLeft == kAlbwMapScrollLeft && mapCanvas.Regions[0].SourceRight > 240U,
             "The picture is the whole map scroll: magnifier, pin holder and map");
-    Require(mapCanvas.Has("Close") && !mapCanvas.Has("Minimap") && !mapCanvas.Has("Zoom / Pins") &&
-                !mapCanvas.Has("Hyrule") && !mapCanvas.Has("Touch Screen"),
-            "The Map tab has the Close bar and nothing of ours written around the map");
-    for (const std::string& text : mapCanvas.Strings) {
-        Require(text == "Items" || text == "Gear" || text == "Map" || text == "Pause" || text == "Close",
-                "Only the game's own page names and Close are written on the Map tab");
-    }
+    Require(mapCanvas.Has("Close") && mapCanvas.Has("Menu") &&
+                (mapCanvas.Has("Hyrule Map") || mapCanvas.Has("Lorule Map") || mapCanvas.Has("Dungeon Map")),
+            "The dedicated Full Map shows Close, Menu, and the map title");
     {
         // The map's flight out of the minimap: one picture that starts as the
         // minimap's square and what it showed, and ends as the Map tab's.
@@ -1851,8 +1837,8 @@ void TestNativeMenuLogic() {
     Require(source.Left == 113.25F && source.Right == 189.25F && source.Top == 53.5F && source.Bottom == 129.5F,
             "The minimap follows the player by parts of a pixel");
     source = AlbwMinimapSourceFor(map, -500.0F, 900.0F, 38.0F);
-    Require(source.Left == -397.0F && source.Right == -321.0F && source.Top == 974.0F && source.Bottom == 1050.0F,
-            "The minimap stays centred on the player past the edge of the map");
+    Require(source.Left == 42.0F && source.Right == 118.0F && source.Top == 136.0F && source.Bottom == 212.0F,
+            "The minimap clamps cleanly inside the map bounds at world edges");
 
     // Hyrule / Lorule overworld calibration centres on Link and zooms in;
     // dungeons fall back to the full map square.
@@ -1905,98 +1891,147 @@ void TestNativeMenuLogic() {
     in.Pressed = 0U;
     in.Held = in.Repeated = B::Right;
     (void)AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.GearCursor == 1, "Right navigates Gear tab cursor");
+    Require(shared.Menu.GearCursor == 1, "Right navigates Gear tab cursor across 3x3 grid");
     {
-        // The Gear grid has one cell per kind of gear, owned or not.
-        AlbwGuestSnapshot none{};
-        none.PlayerValid = true;
-        const auto empty = AlbwGearSlots(none);
-        Require(empty.size() == 14U, "The Gear grid has one cell per kind of gear");
-        for (const AlbwGearSlot& slot : empty) {
-            Require(slot.Spec != nullptr && !slot.Owned, "Nothing is owned in an empty inventory");
-        }
-        AlbwGuestSnapshot some = none;
-        some.Inventory[AlbwInv::kSword] = 3U;
-        some.Inventory[AlbwInv::kOreFirst + 2U] = 1U;
-        const auto slots = AlbwGearSlots(some);
-        Require(slots.size() == empty.size() && slots.front().Owned &&
-                    slots.front().Spec->Name == "Master Sword" && slots.back().Owned &&
-                    slots.back().Spec->Item == AlbwInv::kOreFirst && !slots[1].Owned,
-                "Owned gear shows its highest reached form in its fixed cell");
+        // All 26 Collect slots: Sword+GreatSpin, Bracelet EventFlag(250),
+        // Flippers/SmoothGem shared, Stamina Scroll, Charm/Courage shared,
+        // 7 Sages, always-visible Heart Pieces, and Master Ore remaining math.
+        AlbwGuestSnapshot s{};
+        s.PlayerValid = true;
+        Require(AlbwResolveCollectSlot(s, 1).Visible && AlbwResolveCollectSlot(s, 19).Visible &&
+                    AlbwResolveCollectSlot(s, 20).Visible && !AlbwResolveCollectSlot(s, 0).Visible,
+                "Tunic, Heart Pieces, and Rupees are always visible on the 26-slot Collect board");
+        s.Inventory[AlbwInv::kSword] = 4U;
+        s.Inventory[AlbwInv::kGreatSpin] = 3U;
+        s.Inventory[AlbwInv::kBracelet] = 1U;
+        s.BraceletActive = false;
+        s.Inventory[AlbwInv::kSmoothGem] = 1U;
+        s.Inventory[AlbwInv::kStaminaScroll] = 1U;
+        s.Inventory[AlbwInv::kCharm] = 1U;
+        s.SageMask = (1U << 0U) | (1U << 3U); // Gulley + Impa
+        s.Inventory[AlbwInv::kOreFirst] = 1U;
+        s.Inventory[AlbwInv::kOreFirst + 1U] = 1U;
+        s.Inventory[AlbwInv::kOreFirst + 2U] = 1U;
+        s.MasterOreSeen = true;
+        const auto sword = AlbwResolveCollectSlot(s, 0);
+        const auto brac0 = AlbwResolveCollectSlot(s, 3);
+        const auto gem = AlbwResolveCollectSlot(s, 6);
+        const auto scroll = AlbwResolveCollectSlot(s, 8);
+        const auto charm = AlbwResolveCollectSlot(s, 11);
+        const auto gulley = AlbwResolveCollectSlot(s, 12);
+        const auto impa = AlbwResolveCollectSlot(s, 15);
+        const auto oren = AlbwResolveCollectSlot(s, 13);
+        const auto ore = AlbwResolveCollectSlot(s, 25);
+        Require(sword.ShowGreatSpinBadge && sword.FallbackName == "Master Sword Lv2",
+                "Sword slot shows Great Spin Attack badge when inv[44] >= 3");
+        Require(brac0.Visible && brac0.Icon == "CIS_Udewa_00" && brac0.DescLabel == "cl_instruction_emptyBracelet",
+                "Unawakened bracelet uses EventFlag(250) == false");
+        s.BraceletActive = true;
+        const auto brac1 = AlbwResolveCollectSlot(s, 3);
+        Require(brac1.Icon == "CIS_Udewa_01" && brac1.DescLabel == "cl_instruction_bracelet",
+                "Awakened bracelet switches on EventFlag(250)");
+        Require(gem.Visible && gem.FallbackName == "Smooth Gem", "Shared slot 6 shows Smooth Gem first");
+        s.Inventory[AlbwInv::kFlippers] = 1U;
+        Require(AlbwResolveCollectSlot(s, 6).FallbackName == "Zora's Flippers",
+                "Shared slot 6 upgrades to Zora's Flippers");
+        Require(scroll.Visible && scroll.Icon == "CIS_Torisetsu_00", "Stamina Scroll appears in slot 8");
+        Require(charm.Visible && charm.FallbackName == "Zelda's Charm", "Shared slot 11 shows Zelda's Charm");
+        s.Inventory[AlbwInv::kPendantCourage] = 1U;
+        Require(AlbwResolveCollectSlot(s, 11).FallbackName == "Pendant of Courage",
+                "Shared slot 11 upgrades to Pendant of Courage");
+        Require(gulley.Visible && gulley.DetailIcon == "CIS_KaigaKajiya_01" &&
+                    impa.Visible && !oren.Visible,
+                "Sage portraits follow SageMask and supply tall detail portraits");
+        Require(ore.Visible && ore.CounterValue == 1U, "3 found ores minus 2 spent on Lv2 leaves 1 held");
+        s.Inventory[AlbwInv::kSword] = 5U;
+        s.Inventory[AlbwInv::kOreFirst + 3U] = 1U;
+        Require(AlbwMasterOreHeld(s) == 0U, "4 found ores minus 4 spent on Lv3 leaves 0 held");
+
+        // Spatial 2D D-pad moves cleanly Down through the 3x3 Gear Grid.
         shared.Menu.GearCursor = 0;
         in.Held = in.Repeated = B::Down;
         (void)AlbwMenuHandleInput(shared, in);
-        Require(shared.Menu.GearCursor == kAlbwGearColumns, "Down moves one row in the Gear grid");
-        in.Held = in.Repeated = B::Left;
-        (void)AlbwMenuHandleInput(shared, in);
-        Require(shared.Menu.GearCursor == kAlbwGearColumns - 1, "Left steps back through the Gear grid");
+        Require(shared.Menu.GearCursor == 3, "Down moves one row in the 3x3 Gear grid");
     }
 }
 
 void TestNativeMenuPauseHold() {
+    // BotW split: + opens Paused Menu (HoldsGuest=true) with Items/Gear/System;
+    // - opens live unpaused Full Map (HoldsGuest=false); System triggers
+    // Continue, Starboard Settings, and native Return to Title.
     namespace B = StarboardCtr::TitleOverlayButton;
     AlbwMenuShared shared{};
     shared.Snapshot.PlayerValid = true;
+    shared.Snapshot.World = 0;
     StarboardCtr::TitleOverlayInput in{};
     in.Seconds = 1.0;
     in.Pressed = in.Held = B::Plus;
     auto r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && !r.HoldsGuest && (r.SwallowButtons & B::Plus) != 0U && r.ReleaseButtons == 0U,
-            "+ opens the menu and is swallowed");
-    // Still held, below the hold time: the menu stays.
-    in.Pressed = 0U;
-    in.Seconds = 1.0 + kAlbwPauseHoldSeconds * 0.5;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && !r.HoldsGuest && r.ReleaseButtons == 0U, "A short + hold keeps the menu");
-    // Held past the hold time: the menu closes and + goes on to the game.
-    in.Seconds = 1.0 + kAlbwPauseHoldSeconds + 0.01;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !r.HoldsGuest && r.ReleaseButtons == B::Plus &&
-                (r.SwallowButtons & B::Plus) == 0U,
-            "A long + hold closes the menu and hands + to the game");
-    in.Seconds += 0.1;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && (r.SwallowButtons & B::Plus) == 0U && (r.SwallowButtons & B::Minus) != 0U,
-            "The handed-on hold stays the game's until released");
-    // Released, then a new tap: the menu's again.
-    in.Held = 0U;
-    in.Seconds += 0.1;
-    r = AlbwMenuHandleInput(shared, in);
-    Require((r.SwallowButtons & B::Plus) != 0U, "After release + is the menu's again");
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest &&
+                (r.SwallowButtons & B::Plus) != 0U,
+            "+ opens the paused Items menu and holds the guest immediately");
+    // + again closes the paused menu and resumes the game.
+    in.Seconds = 1.2;
     in.Pressed = in.Held = B::Plus;
-    in.Seconds += 0.1;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open, "A new + press opens the menu");
-    // A tap (released before the hold time) never reaches the game.
+    Require(!shared.Menu.Open && !r.HoldsGuest, "+ closes the paused menu and resumes gameplay");
+
+    // Reopen with +, switch to System, test Continue / Settings / Return to Title.
+    in.Seconds = 2.0;
+    in.Pressed = in.Held = B::Plus;
+    (void)AlbwMenuHandleInput(shared, in);
+    in.Seconds = 2.1;
+    in.Pressed = in.Held = B::L; // Items -> System
+    r = AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.Tab == AlbwMenuTab::System && r.HoldsGuest, "L from Items reaches System tab");
+    in.Seconds = 2.2;
+    in.Pressed = in.Held = B::Down;
+    in.Repeated = B::Down;
+    (void)AlbwMenuHandleInput(shared, in);
+    Require(shared.Menu.SystemCursor == 1, "Down highlights Settings on System tab");
+    in.Repeated = 0U;
+    in.Seconds = 2.3;
+    in.Pressed = in.Held = B::A;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !r.HoldsGuest && r.OpenSettingsMenu,
+            "Selecting Settings closes the menu and requests Starboard Settings");
+
+    // Return to Title passes Start to the guest for kAlbwQuitPassThroughFrames.
+    in.Seconds = 3.0;
+    in.Pressed = in.Held = B::Plus;
+    (void)AlbwMenuHandleInput(shared, in);
+    shared.Menu.Tab = AlbwMenuTab::System;
+    shared.Menu.SystemCursor = 2;
+    in.Seconds = 3.1;
+    in.Pressed = in.Held = B::A;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.Menu.Open && !r.HoldsGuest && r.PressButtons == B::Plus &&
+                shared.Menu.QuitPassThroughFrames == kAlbwQuitPassThroughFrames,
+            "Return to Title closes menu and forwards Start to open ALBW's native quit dialog");
     in.Pressed = in.Held = 0U;
-    in.Seconds += kAlbwPauseHoldSeconds + 1.0;
+    in.Seconds = 3.12;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && r.ReleaseButtons == 0U, "A released + never turns into a hold");
-    // + again while the menu is open: the menu closes and the game gets that
-    // press, which opens its own pause screen (Continue / Quit).
-    in.Pressed = in.Held = B::Plus;
-    in.Seconds += 0.1;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !r.HoldsGuest && r.ReleaseButtons == B::Plus &&
-                (r.SwallowButtons & B::Plus) == 0U,
-            "+ again closes the menu and hands the press to the game's pause screen");
-    in.Pressed = 0U;
-    in.Seconds += 0.1;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && (r.SwallowButtons & B::Plus) == 0U,
-            "and the menu does not reopen while that + is held");
-    // Opened with -: holding it does nothing more.
-    AlbwMenuShared other{};
-    other.Snapshot.PlayerValid = true;
+    Require(r.PressButtons == B::Plus, "Start pass-through sustains across initial unpaused frames");
+
+    // - from paused menu switches to live Full Map (HoldsGuest=false); + switches back.
+    AlbwMenuShared flip{};
+    flip.Snapshot.PlayerValid = true;
+    flip.Snapshot.World = 0;
     in = {};
     in.Seconds = 5.0;
+    in.Pressed = in.Held = B::Plus;
+    r = AlbwMenuHandleInput(flip, in);
+    Require(flip.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest, "+ opens paused Items");
+    in.Seconds = 5.1;
     in.Pressed = in.Held = B::Minus;
-    r = AlbwMenuHandleInput(other, in);
-    in.Pressed = 0U;
-    in.Seconds = 7.0;
-    r = AlbwMenuHandleInput(other, in);
-    Require(other.Menu.Open && other.Menu.Tab == AlbwMenuTab::Map && r.ReleaseButtons == 0U,
-            "Holding - keeps the map open");
+    r = AlbwMenuHandleInput(flip, in);
+    Require(flip.Menu.Open && flip.Menu.Tab == AlbwMenuTab::Map && !r.HoldsGuest,
+            "- flips from paused menu to live unpaused Full Map");
+    in.Seconds = 5.2;
+    in.Pressed = in.Held = B::Plus;
+    r = AlbwMenuHandleInput(flip, in);
+    Require(flip.Menu.Open && flip.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest,
+            "+ flips from Full Map back to paused Items menu");
 }
 
 // The game's map as the runtime's draw probes report it: the picture, its
@@ -2038,12 +2073,17 @@ void TestNativeMenuMapMarks() {
     const auto hyrule = AlbwMapPlacementFor(0);
     view = AlbwReadMapView(in, hyrule, 12.0F, 50.5F);
     {
+        // A full-size 16x16 sprite only stays an Objective if it matches an
+        // already-pulsing Objective; static 16x16 village icons never create one.
         Input swollen = in;
         swollen.LowerMarks[2] = {kAlbwProbeMapObjective, 217.0F, 81.0F, 233.0F, 97.0F};
-        const AlbwMapView swollenView = AlbwReadMapView(swollen, hyrule, 12.0F, 50.5F);
+        const AlbwMapView unconfirmed = AlbwReadMapView(swollen, hyrule, 12.0F, 50.5F);
+        Require(unconfirmed.MarkCount == 1U, "Unconfirmed static 16x16 icon never creates a phantom Objective X");
+        const AlbwMapPoint knownObj{true, 225.0F - 145.0F, 89.0F - 104.0F};
+        const AlbwMapView swollenView = AlbwReadMapView(swollen, hyrule, 12.0F, 50.5F, knownObj);
         Require(swollenView.MarkCount == 2U && swollenView.Marks[1].Kind == AlbwMapMarkKind::Objective &&
                     ApproxEqual(swollenView.Marks[1].X, 225.0F - 145.0F),
-                "The cross is still the cross when it swells to the size of an icon");
+                "An already-confirmed cross stays an Objective when it swells to 16px");
     }
     Require(!view.Zoomed() && view.MarkCount == 2U && view.Marks[0].Kind == AlbwMapMarkKind::Pin &&
                 ApproxEqual(view.Marks[0].X, 152.0F - 145.0F) && ApproxEqual(view.Marks[0].Y, 139.0F - 104.0F) &&
@@ -2143,8 +2183,8 @@ void TestNativeMenuMapMarks() {
                 "The pin head is on the rim, west of the middle");
     }
     {
-        // At the western edge of the map the minimap stays centred on the
-        // player and paints over what lies beyond the map.
+        // At the western edge of the map the minimap clamps strictly inside the
+        // map parchment so the circle fills cleanly with zero dark strip.
         AlbwMenuShared edge;
         edge.Snapshot.PlayerValid = true;
         edge.Snapshot.World = 0;
@@ -2153,10 +2193,10 @@ void TestNativeMenuMapMarks() {
         RecordingCanvas edgeCanvas;
         detail::DrawMinimap(edgeCanvas, edge);
         const auto& region = edgeCanvas.Regions[0];
-        Require(ApproxEqual(0.5F * (region.SourceLeft + region.SourceRight), static_cast<float>(hyrule.Left)) &&
-                    region.SourceLeft < static_cast<float>(hyrule.Left) && region.Valid() &&
-                    edgeCanvas.Triangles > 4,
-                "At the map's edge the minimap is still centred on the player, the far half painted over");
+        Require(ApproxEqual(region.SourceLeft, static_cast<float>(hyrule.Left)) &&
+                    region.SourceRight <= static_cast<float>(hyrule.Right) && region.Valid() &&
+                    edgeCanvas.Triangles == 0,
+                "At the map's edge the minimap clamps cleanly inside parchment with zero dark beyond-disc strip");
     }
     // A dungeon's map is not placed: no marks there.
     shared.Snapshot.World = kAlbwFirstDungeonWorld;
@@ -2266,7 +2306,8 @@ void TestNativeMenuMapPointer() {
     Require(!r.GuestTouch && !r.HoldsGuest && !shared.Menu.MapTouching,
             "Letting go ends the touch at once; the game keeps running under its map");
 
-    // X takes a pin out of the holder and carries it on the pointer.
+    // X takes a pin out of the holder, carries it with the calibrated -18px Y
+    // stylus-grab offset, and holds quick-tap drops until ALBW's lerp settles.
     shared.Serial = 100U;
     in.Held = in.Pressed = B::X;
     in.Seconds += 0.02;
@@ -2281,29 +2322,66 @@ void TestNativeMenuMapPointer() {
     shared.Serial = 102U;
     in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == 150U && r.GuestTouchY == 100U, "then the pin follows the pointer");
+    Require(r.GuestTouch && r.GuestTouchX == 150U &&
+                r.GuestTouchY == static_cast<uint16_t>(std::lround(100.0F + kAlbwMapPinTouchOffsetY)),
+            "then the pin follows the pointer with calibrated needle-tip Y offset");
     in.StickX = 1.0F;
     in.Seconds += 0.04;
     r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == 156U, "and moves with it while X is held");
+    Require(r.GuestTouch && r.GuestTouchX >= 155U, "and moves with it while X is held");
+    // Releasing X before settle holds the frozen drop point until MapPinDropUntil.
     in.StickX = 0.0F;
     in.Held = 0U;
     in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!r.GuestTouch && !shared.Menu.MapPinHeld, "Letting go of X drops the pin there");
+    Require(r.GuestTouch && shared.Menu.MapPinReleasing && !shared.Menu.MapPinHeld,
+            "Quick-tap release holds the drop touch until ALBW's carry lerp settles");
+    shared.Serial = 100U + kAlbwMapPinGrabFrames + kAlbwMapPinSettleFrames;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.GuestTouch && !shared.Menu.MapPinReleasing, "Once settled the pin drops cleanly");
 
-    // ZL / ZR press the magnifier and turn no page.
+    // ZR performs ALBW's native double-tap on the map cursor when zoomed out
+    // (2 frames down, 2 frames up, 2 frames down); ZL/ZR zooms back out via the
+    // magnifier when zoomed in.
+    shared.Menu.MapCursorX = 172.0F;
+    shared.Menu.MapCursorY = 94.0F;
+    shared.Menu.MapView.Size = kAlbwMapPictureSize;
+    shared.Serial = 200U;
     in.Held = in.Pressed = B::ZR;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == 172U && r.GuestTouchY == 94U &&
+                shared.Menu.Tab == AlbwMenuTab::Map,
+            "ZR tap 1 touches directly on the map cursor");
+    in.Held = in.Pressed = 0U;
+    shared.Serial = 202U;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.GuestTouch && shared.Menu.MapZoomHeld, "ZR releases between double-tap pulses");
+    shared.Serial = 204U;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(r.GuestTouch && r.GuestTouchX == 172U && r.GuestTouchY == 94U,
+            "ZR tap 2 touches directly on the map cursor to trigger cursor-centered zoom");
+    shared.Serial = 206U;
+    in.Seconds += 0.02;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!r.GuestTouch && !shared.Menu.MapZoomHeld, "ZR double-tap finishes cleanly");
+    in.LowerMarks[0] = {kAlbwProbeMapPicture, -134.0F, -248.0F, 378.0F, 264.0F};
+    in.LowerMarkCount = 1U;
+    shared.Serial = 210U;
+    in.Held = in.Pressed = B::ZL;
     in.Seconds += 0.02;
     r = AlbwMenuHandleInput(shared, in);
     Require(r.GuestTouch && r.GuestTouchX == kAlbwMapZoomX && r.GuestTouchY == kAlbwMapZoomY &&
                 shared.Menu.Tab == AlbwMenuTab::Map,
-            "ZR presses the map's magnifier");
-    in.Held = in.Pressed = B::ZL;
+            "ZL while zoomed in presses the magnifier to zoom out");
+    in.LowerMarkCount = 0U;
+    in.Held = in.Pressed = 0U;
+    shared.Serial = 214U;
     in.Seconds += 0.02;
-    r = AlbwMenuHandleInput(shared, in);
-    Require(r.GuestTouch && r.GuestTouchX == kAlbwMapZoomX && shared.Menu.Tab == AlbwMenuTab::Map,
-            "and so does ZL");
+    (void)AlbwMenuHandleInput(shared, in);
 
     // A finger on the picture is a finger on the game's map there.
     const AlbwMenuLayout layout = AlbwComputeMenuLayout(1280.0F, 720.0F, 0);
@@ -2338,28 +2416,28 @@ void TestNativeMenuMapPointer() {
     in.Seconds = 30.10;
     (void)AlbwMenuHandleInput(shared, in);
 
-    // A finger on a page's name turns to it; the game is held again there.
+    // A finger on the top-right Menu pill flips to paused Items; Close pill closes.
     in.PointerDown = true;
-    in.PointerX = (layout.Tabs[1].X + layout.Tabs[1].W * 0.5F) / 1280.0F;
-    in.PointerY = (layout.Tabs[1].Y + layout.Tabs[1].H * 0.5F) / 720.0F;
+    in.PointerX = (layout.SwitchPill.X + layout.SwitchPill.W * 0.5F) / 1280.0F;
+    in.PointerY = (layout.SwitchPill.Y + layout.SwitchPill.H * 0.5F) / 720.0F;
     in.Seconds = 30.12;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Tab == AlbwMenuTab::Items && !shared.Menu.MapLive && !r.HoldsGuest && !r.GuestTouch,
-            "A finger on Items turns to it and lets go of the game's map");
+    Require(shared.Menu.Tab == AlbwMenuTab::Items && !shared.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
+            "Tapping Menu pill flips from live Full Map to paused Items");
     in.PointerDown = false;
     in.Seconds = 30.14;
     (void)AlbwMenuHandleInput(shared, in);
     in.PointerDown = true;
-    // The Items page is shorter than the Map page: its Close bar is higher.
+    // The Map page has no bottom ochre Close bar and maximizes MapRect height (>620px at 720p).
     const AlbwMenuLayout itemsLayout = AlbwComputeMenuLayout(1280.0F, 720.0F, 0, AlbwMenuTab::Items);
-    Require(itemsLayout.Bar.Y < layout.Bar.Y && itemsLayout.Panel.Y == layout.Panel.Y &&
-                layout.MapRect.H > 540.0F && layout.Panel.Y + layout.Panel.H <= 712.0F,
-            "The Map page takes most of the screen; the other pages leave room for their banner");
-    in.PointerX = (itemsLayout.Bar.X + itemsLayout.Bar.W * 0.5F) / 1280.0F;
-    in.PointerY = (itemsLayout.Bar.Y + itemsLayout.Bar.H * 0.5F) / 720.0F;
+    Require(!layout.Footer.Valid() && layout.MapRect.H >= 620.0F && itemsLayout.Footer.Valid() &&
+                layout.ClosePill.Valid(),
+            "Map page maximizes map height with no bottom Close bar; paused pages have compact footer");
+    in.PointerX = (itemsLayout.ClosePill.X + itemsLayout.ClosePill.W * 0.5F) / 1280.0F;
+    in.PointerY = (itemsLayout.ClosePill.Y + itemsLayout.ClosePill.H * 0.5F) / 720.0F;
     in.Seconds = 30.16;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open, "A finger on the Close bar closes the menu");
+    Require(!shared.Menu.Open, "Tapping the Close pill closes the menu");
 
     // In a dungeon there is no magnifier or pin holder to press.
     AlbwMenuShared dungeon{};
@@ -2391,7 +2469,7 @@ void TestNativeMenuMapPointer() {
     Require(!dungeon.Menu.Open && !r.HoldsGuest && !dungeon.Menu.MapLive,
             "When the game goes on by itself the menu steps aside");
 
-    // L from a live map turns the page and the game is held again.
+    // L from a live map switches to the paused Items menu and holds the guest.
     AlbwMenuShared paged{};
     paged.Snapshot.PlayerValid = true;
     in = {};
@@ -2405,19 +2483,18 @@ void TestNativeMenuMapPointer() {
     in.Pressed = in.Held = B::L;
     in.Seconds = 50.2;
     r = AlbwMenuHandleInput(paged, in);
-    Require(paged.Menu.Tab == AlbwMenuTab::Gear && !paged.Menu.MapLive && !r.HoldsGuest && !r.GuestTouch,
-            "L turns to Gear and lets go of the game's map");
+    Require(paged.Menu.Tab == AlbwMenuTab::Items && !paged.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
+            "L from Full Map enters the paused Items menu");
     {
-        // L / R turn the pages every time, round and round: Map, Items, Gear.
+        // L / R cycle the 3 paused pages: Items -> Gear -> System -> Items.
         AlbwMenuShared pages = shared;
         pages.Menu = {};
         auto page = in;
         page.Seconds = 60.0;
-        page.Pressed = page.Held = B::Minus;
+        page.Pressed = page.Held = B::Plus;
         (void)AlbwMenuHandleInput(pages, page);
-        constexpr std::array<AlbwMenuTab, 7> kRight{AlbwMenuTab::Items, AlbwMenuTab::Gear, AlbwMenuTab::Map,
-                                                    AlbwMenuTab::Items, AlbwMenuTab::Gear, AlbwMenuTab::Map,
-                                                    AlbwMenuTab::Items};
+        constexpr std::array<AlbwMenuTab, 6> kRight{AlbwMenuTab::Gear, AlbwMenuTab::System, AlbwMenuTab::Items,
+                                                    AlbwMenuTab::Gear, AlbwMenuTab::System, AlbwMenuTab::Items};
         for (const AlbwMenuTab expected : kRight) {
             page.Seconds += 0.1;
             page.Pressed = page.Held = B::R;
@@ -2427,19 +2504,22 @@ void TestNativeMenuMapPointer() {
             (void)AlbwMenuHandleInput(pages, page);
             page.Held = 0U;
             (void)AlbwMenuHandleInput(pages, page);
-            Require(pages.Menu.Open && pages.Menu.Tab == expected, "R turns one page to the right, every press");
+            Require(pages.Menu.Open && pages.Menu.Tab == expected, "R cycles paused tabs: Items -> Gear -> System");
         }
-        constexpr std::array<AlbwMenuTab, 4> kLeft{AlbwMenuTab::Map, AlbwMenuTab::Gear, AlbwMenuTab::Items,
-                                                   AlbwMenuTab::Map};
+        constexpr std::array<AlbwMenuTab, 3> kLeft{AlbwMenuTab::System, AlbwMenuTab::Gear, AlbwMenuTab::Items};
         for (const AlbwMenuTab expected : kLeft) {
             page.Seconds += 0.1;
             page.Pressed = page.Held = B::L;
             (void)AlbwMenuHandleInput(pages, page);
             page.Pressed = page.Held = 0U;
             (void)AlbwMenuHandleInput(pages, page);
-            Require(pages.Menu.Open && pages.Menu.Tab == expected, "L turns one page to the left, every press");
+            Require(pages.Menu.Open && pages.Menu.Tab == expected, "L cycles paused tabs backward");
         }
-        // B on the Map tab: the map goes back into the corner minimap.
+        // Switch to Map with -, then close with B -> flight back to corner minimap.
+        page.Seconds = 69.0;
+        page.Pressed = page.Held = B::Minus;
+        (void)AlbwMenuHandleInput(pages, page);
+        Require(pages.Menu.Tab == AlbwMenuTab::Map, "- flips to Map");
         page.Seconds = 70.0;
         page.Pressed = page.Held = B::B;
         r = AlbwMenuHandleInput(pages, page);
@@ -2452,7 +2532,7 @@ void TestNativeMenuMapPointer() {
         page.Seconds = 70.0 + kAlbwMapCloseSeconds + 0.01;
         (void)AlbwMenuHandleInput(pages, page);
         Require(!pages.Menu.CloseToMinimap, "and is over after it");
-        // Closing another page has no flight.
+        // Closing a paused page has no flight.
         page.Pressed = page.Held = B::Plus;
         (void)AlbwMenuHandleInput(pages, page);
         page.Pressed = page.Held = 0U;
@@ -2460,7 +2540,7 @@ void TestNativeMenuMapPointer() {
         page.Seconds += 1.0;
         page.Pressed = page.Held = B::B;
         (void)AlbwMenuHandleInput(pages, page);
-        Require(!pages.Menu.Open && !pages.Menu.CloseToMinimap, "The Items page closes on the spot");
+        Require(!pages.Menu.Open && !pages.Menu.CloseToMinimap, "The paused Items page closes immediately");
     }
     {
         // The minimap stays up through a short break in play (the camera
@@ -2853,7 +2933,10 @@ namespace StarboardCtr {
 uint32_t RegisterTitleOverlayTexture(uint32_t, std::span<const uint8_t>, uint32_t, uint32_t) { return 7U; }
 void UnregisterTitleOverlayTexture(uint32_t) {}
 std::optional<std::vector<uint8_t>> ReadTitleGameFile(std::string_view) { return std::nullopt; }
-std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::string_view) {
+std::optional<std::vector<uint8_t>> ReadTitleGameArchive(std::string_view) { return std::nullopt; }
+std::string TitleActiveLanguageCode() { return "en"; }
+uint64_t TitleOverlayAssetGeneration() noexcept { return 1U; }
+std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::string_view, uint32_t) {
     TitleOverlayPixels pixels;
     pixels.Width = 32U;
     pixels.Height = 32U;
@@ -2879,63 +2962,287 @@ void TestMessageRewording() {
         Require(entry.Replace.find(u"Touch Screen") == std::u16string_view::npos, "No replacement names the touch screen");
     }
     using namespace std::string_view_literals;
-    // An archive: bytes that are not text, then messages with their ends.
-    std::vector<uint8_t> archive(301U, 0x6EU);
+    // Non-message archive (missing SARC+MsgStdBn/MsgFlwBn header) skips in O(1).
+    std::vector<uint8_t> nonMsg(64U, 0x42U);
     const auto lamp = bytesOf(u"You got the lamp! Equip it\non the Touch Screen.\0You got"sv);
+    nonMsg.insert(nonMsg.end(), lamp.begin(), lamp.end());
+    Require(!AlbwIsMessageArchive(nonMsg) && !AlbwPatchMessageText(nonMsg),
+            "Non-message archives skip the UTF-16 scan in O(1)");
+
+    // SARC archive starting with MsgFlwBn (like FieldLight.szs) gets patched cleanly.
+    std::vector<uint8_t> archive(0x40U, 0x00U);
+    archive[0] = 'S'; archive[1] = 'A'; archive[2] = 'R'; archive[3] = 'C';
+    archive[6] = 0xFFU; archive[7] = 0xFEU; // LE BOM 0xFEFF
+    archive[12] = 0x40U; // dataOffset = 0x40
+    const char magic[8] = {'M', 's', 'g', 'F', 'l', 'w', 'B', 'n'};
+    for (char c : magic) archive.push_back(static_cast<uint8_t>(c));
+    const size_t bodyOff = archive.size();
     const auto name = bytesOf(u"@\0Type on the Touch Screen.\0The name"sv);
+    const auto sahasrahla = bytesOf(u"zoom in and out by using\n\uE045 and \uE046. But"sv);
+    const auto octo = bytesOf(u"Move the Circle Pad up and down"sv);
     const auto other = bytesOf(u"Just go on and touch it.\0"sv);
     archive.insert(archive.end(), lamp.begin(), lamp.end());
     archive.insert(archive.end(), other.begin(), other.end());
     archive.insert(archive.end(), name.begin(), name.end());
+    archive.insert(archive.end(), sahasrahla.begin(), sahasrahla.end());
+    archive.insert(archive.end(), octo.begin(), octo.end());
     archive.insert(archive.end(), lamp.begin(), lamp.end());
     const std::vector<uint8_t> before = archive;
-    Require(AlbwPatchMessageText(archive) && archive.size() == before.size(), "Messages are reworded in place");
+    Require(AlbwIsMessageArchive(archive) && AlbwPatchMessageText(archive) && archive.size() == before.size(),
+            "SARC message archives are reworded in place");
     const auto lampNew = bytesOf(u"You got the lamp! Equip it\nfrom the Items menu.\0You got"sv);
     const auto nameNew = bytesOf(u"@\0Type with the keys shown.\0The name"sv);
-    Require(std::equal(lampNew.begin(), lampNew.end(), archive.begin() + 301) &&
+    const auto sahaNew = bytesOf(u"zoom in and out by using\nZR & ZL. But"sv);
+    const auto octoNew = bytesOf(u"Move the Left Stick up and down"sv);
+    Require(std::equal(lampNew.begin(), lampNew.end(), archive.begin() + static_cast<std::ptrdiff_t>(bodyOff)) &&
                 std::equal(lampNew.begin(), lampNew.end(), archive.end() - static_cast<std::ptrdiff_t>(lampNew.size())),
             "Every copy of the lamp message sends the player to the Items menu");
     Require(std::search(archive.begin(), archive.end(), nameNew.begin(), nameNew.end()) != archive.end() &&
-                std::search(archive.begin(), archive.end(), other.begin(), other.end()) != archive.end() &&
-                std::equal(before.begin(), before.begin() + 301, archive.begin()),
-            "The name prompt is reworded and everything else is left alone");
-    std::vector<uint8_t> plain = bytesOf(u"Touch Screen\0on the Touch Screen\0"sv);
-    const std::vector<uint8_t> plainBefore = plain;
-    Require(!AlbwPatchMessageText(plain) && plain == plainBefore, "Wording that is not one of the messages is not touched");
+                std::search(archive.begin(), archive.end(), sahaNew.begin(), sahaNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), octoNew.begin(), octoNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), other.begin(), other.end()) != archive.end(),
+            "Name, Sahasrahla ZR/ZL, and Octoball Left Stick lines are reworded cleanly");
     std::vector<uint8_t> tiny{0x45U};
     Require(!AlbwPatchMessageText(tiny) && !AlbwPatchMessageText({}), "A buffer shorter than the wording is safe");
     static_assert(std::is_same_v<decltype(&AlbwPatchMessageText), decltype(StarboardCtr::TitleHooks{}.PatchDecompressedData)>,
                   "The rewording fits the runtime's hook");
 }
 
-void TestFontSheetRim() {
+void TestMsbtParserAndWave1Extras() {
     using namespace StarboardTitle;
-    const auto curve = AlbwGlyphEdgeCurve();
-    Require(curve[0] == 0U && curve[255] == 255U, "The edge curve keeps black and white");
-    // The faint rim goes; the edge stays a ramp and half strength stays
-    // near half, so letters keep their weight and no edge turns hard.
-    Require(curve[70] == 0U && curve[235] == 255U && curve[153] >= 110U && curve[153] <= 146U &&
-                curve[115] > 0U && curve[115] < 60U && curve[200] > 200U && curve[200] < 255U,
-            "The rim is taken off and the edge stays soft");
-    for (size_t i = 1U; i < curve.size(); ++i) {
-        Require(curve[i] >= curve[i - 1U] && curve[i] - curve[i - 1U] <= 4, "The edge curve rises gently");
+    namespace B = StarboardCtr::TitleOverlayButton;
+
+    // 1. Build a minimal synthetic hash-only SARC with Items, Gear, NPC, and
+    //    ItemName MsgStdBn tables to exercise tag decoding & normalization.
+    auto putU16 = [](std::vector<uint8_t>& v, uint16_t x) {
+        v.push_back(static_cast<uint8_t>(x & 0xFFU));
+        v.push_back(static_cast<uint8_t>(x >> 8U));
+    };
+    auto putU32 = [](std::vector<uint8_t>& v, uint32_t x) {
+        v.push_back(static_cast<uint8_t>(x & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 8U) & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 16U) & 0xFFU));
+        v.push_back(static_cast<uint8_t>((x >> 24U) & 0xFFU));
+    };
+    auto makeMsbt = [&](const std::vector<std::pair<std::string, std::vector<uint16_t>>>& entries) {
+        std::vector<uint8_t> lbl;
+        putU32(lbl, 1U); // 1 bucket
+        putU32(lbl, static_cast<uint32_t>(entries.size()));
+        putU32(lbl, 12U); // offset to entries inside LBL1
+        for (size_t i = 0U; i < entries.size(); ++i) {
+            lbl.push_back(static_cast<uint8_t>(entries[i].first.size()));
+            lbl.insert(lbl.end(), entries[i].first.begin(), entries[i].first.end());
+            putU32(lbl, static_cast<uint32_t>(i));
+        }
+        std::vector<uint8_t> txt;
+        putU32(txt, static_cast<uint32_t>(entries.size()));
+        uint32_t cur = 4U + static_cast<uint32_t>(entries.size()) * 4U;
+        for (const auto& e : entries) {
+            putU32(txt, cur);
+            cur += static_cast<uint32_t>((e.second.size() + 1U) * 2U);
+        }
+        for (const auto& e : entries) {
+            for (uint16_t u : e.second) putU16(txt, u);
+            putU16(txt, 0U);
+        }
+        auto appendSec = [&](const char tag[4], const std::vector<uint8_t>& body, std::vector<uint8_t>& dst) {
+            for (size_t i = 0U; i < 4U; ++i) dst.push_back(static_cast<uint8_t>(tag[i]));
+            putU32(dst, static_cast<uint32_t>(body.size()));
+            putU32(dst, 0U);
+            putU32(dst, 0U);
+            dst.insert(dst.end(), body.begin(), body.end());
+            while ((dst.size() & 15U) != 0U) dst.push_back(0xABU);
+        };
+        std::vector<uint8_t> out(0x20U, 0U);
+        const char hdr[8] = {'M', 's', 'g', 'S', 't', 'd', 'B', 'n'};
+        std::copy(hdr, hdr + 8, out.begin());
+        out[8] = 0xFFU; out[9] = 0xFEU; // LE BOM
+        out[0x0EU] = 2U; // 2 sections
+        appendSec("LBL1", lbl, out);
+        appendSec("TXT2", txt, out);
+        return out;
+    };
+    auto u16s = [](std::u16string_view sv) {
+        std::vector<uint16_t> out;
+        for (char16_t c : sv) out.push_back(static_cast<uint16_t>(c));
+        return out;
+    };
+    std::vector<uint16_t> descUnits = u16s(u"Hold \uE005\u2014see ");
+    descUnits.insert(descUnits.end(), {0x000EU, 2U, 0U, 2U, 0U});
+    descUnits.push_back(' ');
+    descUnits.insert(descUnits.end(), {0x000EU, 2U, 2U, 4U, 0U, 1U});
+    descUnits.push_back(' ');
+    descUnits.insert(descUnits.end(), {0x000EU, 1U, 5U, 0U});
+    const auto itemsMsbt = makeMsbt({{"is_name_icerod_rental", u16s(u"Rented Ice Rod")},
+                                     {"is_instruction_bow", descUnits}});
+    const auto gearMsbt = makeMsbt({{"cl_name_sword", u16s(u"Forgotten Sword")},
+                                    {"cl_instruction_kinstaFlagOn_01", descUnits}});
+    const auto npcMsbt = makeMsbt({{"npc_name_zelda", u16s(u"Zelda")}});
+    const auto itemNamesLower = makeMsbt({{"item_name_bomb", u16s(u"bombs")}, {"item_name_icerod", u16s(u"ice rod")}});
+    const auto itemNamesTitle = makeMsbt({{"item_name_bomb", u16s(u"Bombs")}, {"item_name_icerod", u16s(u"Ice Rod")}});
+    const std::vector<std::vector<uint8_t>> files{itemsMsbt, gearMsbt, npcMsbt, itemNamesLower, itemNamesTitle};
+    std::vector<uint8_t> sarc;
+    sarc.insert(sarc.end(), {'S', 'A', 'R', 'C'});
+    putU16(sarc, 0x14U);
+    putU16(sarc, 0xFEFFU);
+    putU32(sarc, 0U);
+    const uint32_t sfatSize = 12U + static_cast<uint32_t>(files.size()) * 16U;
+    const uint32_t dataOff = (0x14U + sfatSize + 8U + 15U) & ~15U;
+    putU32(sarc, dataOff);
+    putU16(sarc, 0x0100U);
+    putU16(sarc, 0U);
+    sarc.insert(sarc.end(), {'S', 'F', 'A', 'T'});
+    putU16(sarc, 12U);
+    putU16(sarc, static_cast<uint16_t>(files.size()));
+    putU32(sarc, 0x00000065U);
+    uint32_t rel = 0U;
+    for (size_t i = 0U; i < files.size(); ++i) {
+        putU32(sarc, static_cast<uint32_t>(0x1000U + i));
+        putU32(sarc, 0U);
+        putU32(sarc, rel);
+        rel += static_cast<uint32_t>(files[i].size());
+        putU32(sarc, rel);
     }
-    std::array<uint8_t, 8> pixels{60U, 60U, 60U, 255U, 245U, 245U, 245U, 90U};
-    AlbwSharpenGlyphsRgba8(2U, 1U, pixels.data());
-    Require(pixels[0] == 0U && pixels[3] == 255U && pixels[4] == 255U && pixels[7] < 90U,
-            "Every channel of the sheet is pushed towards its nearer end");
-    const auto hooks = MakeAlbwTextureHooks();
-    Require(hooks.Active() && hooks.HasActiveTransform() && hooks.MatchesTexture(kAlbwHudDigitsTextureHash, 0U) &&
-                !hooks.MatchesTexture(0x1234U, 0U),
-            "The texture hooks take the font sheet and leave other textures alone");
-    std::array<uint8_t, 4> other{60U, 60U, 60U, 60U};
-    hooks.TransformRgba8(0x1234U, 0U, 1U, 1U, other.data());
-    Require(other[0] == 60U && other[3] == 60U, "A texture that is neither the sheet nor a tunic is not touched");
+    sarc.insert(sarc.end(), {'S', 'F', 'N', 'T'});
+    putU16(sarc, 8U);
+    putU16(sarc, 0U);
+    while (sarc.size() < dataOff) sarc.push_back(0U);
+    for (const auto& f : files) sarc.insert(sarc.end(), f.begin(), f.end());
+
+    AlbwLocalizedStrings loc{};
+    Require(loc.LoadFromLanguageBootSarc(sarc), "Hash-only SARC LanguageBoot loads by anchor labels");
+    Require(loc.ItemText("is_name_icerod_rental") == "Rented Ice Rod", "Items MSBT label resolves");
+    Require(loc.ItemText("is_instruction_bow") == "Hold [R] - see Zelda Bombs {N}",
+            "MSBT decodes <2:0>, <2:2>, <1:5>, button glyphs, and normalizes em-dash");
+    Require(AlbwLocalizedStrings::FormatCount(loc.GearText("cl_instruction_kinstaFlagOn_01"), 7U) ==
+                "Hold [R] - see Zelda Bombs 7",
+            "FormatCount substitutes live MaiamaisHeld count into {N}");
+
+    // 2. Compact pin-picker popup inverse touch mapping (#7).
+    StarboardCtr::TitleOverlayInput popIn{};
+    popIn.LowerPopupActive = true;
+    popIn.LowerPopupSrcLeft = 100.0F; popIn.LowerPopupSrcTop = 50.0F;
+    popIn.LowerPopupSrcRight = 260.0F; popIn.LowerPopupSrcBottom = 110.0F;
+    popIn.LowerPopupDstLeft = 130.0F; popIn.LowerPopupDstTop = 73.0F;
+    popIn.LowerPopupDstRight = 230.0F; popIn.LowerPopupDstBottom = 110.0F;
+    float tx = 180.0F;
+    float ty = 91.5F;
+    AlbwInvertLowerPopupTouch(popIn, &tx, &ty);
+    Require(std::fabs(tx - 180.0F) < 0.2F && std::fabs(ty - 80.0F) < 0.2F,
+            "Inverse popup touch maps shrunken popup midpoint back to native source midpoint");
+
+    // 3. Tapping corner minimap opens Full Map (#26), and Blocked stops stall wipe (#25).
+    AlbwMenuShared tapShared{};
+    tapShared.Snapshot.PlayerValid = true;
+    tapShared.Snapshot.World = 0;
+    const AlbwMenuLayout lay = AlbwComputeMenuLayout(1280.0F, 720.0F, 0);
+    StarboardCtr::TitleOverlayInput tapIn{};
+    tapIn.Seconds = 1.0;
+    tapIn.PointerDown = true;
+    tapIn.PointerX = (lay.Minimap.X + lay.Minimap.W * 0.5F) / 1280.0F;
+    tapIn.PointerY = (lay.Minimap.Y + lay.Minimap.H * 0.5F) / 720.0F;
+    const auto tapRes = AlbwMenuHandleInput(tapShared, tapIn);
+    Require(tapShared.Menu.Open && tapShared.Menu.Tab == AlbwMenuTab::Map &&
+                !tapRes.HoldsGuest && !tapRes.GuestTouch && tapRes.SwallowPointer,
+            "Tapping the corner minimap opens the live Full Map without leaking a touch");
+
+    AlbwMenuShared& liveShared = detail::MenuShared();
+    liveShared = {};
+    liveShared.Snapshot.PlayerValid = true;
+    liveShared.Snapshot.World = 0;
+    liveShared.Serial = 42U;
+    liveShared.Menu.LastSerial = 42U;
+    const auto provider = MakeAlbwNativeOverlayProvider();
+    StarboardCtr::TitleOverlayInput blockedIn{};
+    blockedIn.Blocked = true;
+    for (int f = 0; f < 120; ++f) {
+        blockedIn.Seconds = 1.0 + f * (1.0 / 60.0);
+        (void)provider.HandleInput(blockedIn);
+    }
+    Require(liveShared.Snapshot.PlayerValid && liveShared.Menu.StalledFrames == 0U,
+            "Opening Settings (Blocked=true) never wipes PlayerValid or hides the minimap");
+
+    // 4. Irene's Bell Fast Travel on Map tab (#9).
+    AlbwMenuShared bell{};
+    bell.Snapshot.PlayerValid = true;
+    bell.Snapshot.World = 0;
+    bell.Snapshot.Inventory[AlbwInv::kBell] = 1U;
+    bell.Menu.Open = true;
+    bell.Menu.Tab = AlbwMenuTab::Map;
+    StarboardCtr::TitleOverlayInput bellIn{};
+    bellIn.Seconds = 2.0;
+    bellIn.Pressed = bellIn.Held = B::Y;
+    const auto bellRes = AlbwMenuHandleInput(bell, bellIn);
+    Require(!bell.Menu.Open && bellRes.GuestTouch && bellRes.GuestTouchX == kAlbwBellTouchX &&
+                bellRes.GuestTouchY == kAlbwBellTouchY,
+            "Pressing Y on the overworld Map tab with Irene's Bell triggers fast travel");
+
+    // 5. Continuous Kakariko zoom progress (#23) and indoor single-icon snap (#20/#21).
+    AlbwMapView midZoom{};
+    midZoom.Seen = true;
+    midZoom.Size = 384.0F;
+    Require(midZoom.IsZoomTransition() && ApproxEqual(midZoom.ZoomProgress(), 0.5F) &&
+                ApproxEqual(midZoom.Zoom(), 1.0F + (kAlbwMapZoomedInScale - 1.0F) * 0.5F),
+            "ZoomProgress and Zoom interpolate continuously across 256..512 without snapping at 384");
+
+    StarboardCtr::TitleOverlayInput indoor{};
+    indoor.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+    indoor.LowerMarks[1] = {kAlbwProbeMapObjective, 146.0F, 131.0F, 162.0F, 147.0F};
+    indoor.LowerMarkCount = 2U;
+    const AlbwMapPoint staleKakariko{true, 80.0F, 95.0F};
+    const AlbwMapPoint snapped = AlbwFollowPlayerIcon(indoor, AlbwMapPlacementFor(2), staleKakariko);
+    Require(snapped.Known && std::fabs(snapped.X - 154.0F) < 1.0F && std::fabs(snapped.Y - 139.0F) < 1.0F,
+            "Indoor respawn snaps to sole 16px Link icon even when >24px from stale location");
+
+    // 6. EventFlagMgr bitfield reads + FieldMap zoomed pan follow (#10) in AlbwRuntimeHooks.
+    SyntheticAlbw game(0U);
+    MapPlayerData(game);
+    const auto& build = AlbwRuntimeHooks::kKnownBuilds[0];
+    constexpr uint32_t kEventFlagMgr = 0x0A100000U;
+    constexpr uint32_t kUiMgr = 0x0A110000U;
+    constexpr uint32_t kMainSys = 0x0A120000U;
+    constexpr uint32_t kFieldMap = 0x0A130000U;
+    game.Mem.MapRange(kEventFlagMgr, 0x200U);
+    game.Mem.MapRange(kUiMgr, 0x100U);
+    game.Mem.MapRange(kMainSys, 0x200U);
+    game.Mem.MapRange(kFieldMap, 0x300U);
+    game.Mem.PutU32(build.EventFlagMgrStaticPtr, kEventFlagMgr);
+    game.Mem.PutU32(build.UiMgrStaticPtr, kUiMgr);
+    game.Mem.PutU32(kUiMgr + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMainSys);
+    game.Mem.PutU32(kMainSys + AlbwRuntimeHooks::kMainSystemFieldMapOffset, kFieldMap);
+    game.Mem.PutU32(kFieldMap, build.FieldMapVtable);
+    game.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset, AlbwRuntimeHooks::kFieldMapZoomedState);
+    game.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomTargetOffset, AlbwRuntimeHooks::kFieldMapZoomedState);
+    game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset, 0.0F);
+    game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset, 0.0F);
+    auto setFlag = [&](uint32_t bit) {
+        const uint32_t addr = kEventFlagMgr + AlbwRuntimeHooks::kEventFlagMgrBitsOffset + (bit >> 5U) * 4U;
+        game.Mem.PutU32(addr, game.Mem.GetU32(addr) | (1U << (bit & 31U)));
+    };
+    setFlag(AlbwRuntimeHooks::kFlagBitBraceletActive);
+    setFlag(AlbwRuntimeHooks::kFlagBitSageGulley);
+    setFlag(AlbwRuntimeHooks::kFlagBitMotherMaiamaiMet);
+    game.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaiamaisHeldOffset, 5U);
+    game.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+    game.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -40.0F);
+    game.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 30.0F);
+
+    liveShared = {};
+    AlbwRuntimeConfig cfg{};
+    AlbwRuntimeHooks hooks;
+    hooks.Update(game.Mem, cfg);
+    Require(liveShared.Snapshot.BraceletActive && liveShared.Snapshot.MotherMaiamaiMet &&
+                (liveShared.Snapshot.SageMask & 1U) != 0U && liveShared.Snapshot.MaiamaisHeld == 5U,
+            "SyncNativeMenu reads EventFlagMgr bits and MaiamaisHeld accurately");
+    const float panX = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset));
+    const float panY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset));
+    Require(panX > 10.0F && panY > 10.0F,
+            "UpdateZoomedFieldMapFollow smoothly steers zoomed FieldMap pan toward Link with zero input injection");
 }
 
 int main() {
-    TestFontSheetRim();
     TestMessageRewording();
+    TestMsbtParserAndWave1Extras();
     TestSignaturesAndRegionDetection();
     TestFrustumCullingAllRegions();
     TestCameraZoomAndAutoReset();

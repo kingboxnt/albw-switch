@@ -137,7 +137,38 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kPlayerDataMonsterGutsOffset = 0x506U;
     static constexpr uint32_t kPlayerDataMonsterHornsOffset = 0x507U;
     static constexpr uint32_t kPlayerDataMaiamaisOffset = 0x508U;
+    static constexpr uint32_t kPlayerDataMaiamaisHeldOffset = 0x509U;
     static constexpr uint32_t kPlayerDataHeartPiecesOffset = 0x59AU;
+    // EventFlagMgr bitfield (verified identical across EUR / USA / JPN).
+    static constexpr uint32_t kEventFlagMgrBitsOffset = 0x48U;
+    static constexpr uint32_t kFlagBitBraceletActive = 173U;
+    static constexpr uint32_t kFlagBitSageGulley = 441U;
+    static constexpr uint32_t kFlagBitSageOren = 477U;
+    static constexpr uint32_t kFlagBitSageSeres = 509U;
+    static constexpr uint32_t kFlagBitSageOsfala = 533U;
+    static constexpr uint32_t kFlagBitSageRosso = 561U;
+    static constexpr uint32_t kFlagBitSageIrene = 585U;
+    static constexpr uint32_t kFlagBitSageImpa = 621U;
+    static constexpr uint32_t kFlagBitMonsterHornSeen = 906U;
+    static constexpr uint32_t kFlagBitMonsterTailSeen = 907U;
+    static constexpr uint32_t kFlagBitMonsterGutsSeen = 908U;
+    static constexpr uint32_t kFlagBitMotherMaiamaiMet = 950U;
+    static constexpr uint32_t kFlagBitMasterOreSeen = 955U;
+    // FieldMap zoomed-in pan tracking (zero input injection):
+    //   UiMgr -> +0x80 (MainSystem) -> +0x154 (FieldMap, vtable verified).
+    static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
+    static constexpr uint32_t kMainSystemFieldMapOffset = 0x154U;
+    static constexpr uint32_t kFieldMapZoomCurOffset = 0x15CU;
+    static constexpr uint32_t kFieldMapZoomTargetOffset = 0x15DU;
+    static constexpr uint32_t kFieldMapPanCurXOffset = 0x248U;
+    static constexpr uint32_t kFieldMapPanCurYOffset = 0x24CU;
+    static constexpr uint32_t kFieldMapPanTargetXOffset = 0x250U;
+    static constexpr uint32_t kFieldMapPanTargetYOffset = 0x254U;
+    static constexpr uint32_t kFieldMapVelXOffset = 0x264U;
+    static constexpr uint32_t kFieldMapVelYOffset = 0x268U;
+    static constexpr uint8_t kFieldMapZoomedState = 2U;
+    static constexpr float kFieldMapWorldToPanScale = 1.90625F;
+    static constexpr float kFieldMapPanLimit = 164.0F;
     static constexpr uint32_t kPlayerDataHpOffset = 0x598U;
     static constexpr uint32_t kPlayerDataMaxHpOffset = 0x599U;
     static constexpr uint32_t kPlayerDataEnergyGaugeOffset = 0x5F8U;
@@ -215,6 +246,9 @@ class AlbwRuntimeHooks {
         uint32_t CameraMgrStaticPtr = 0U;
         uint32_t GameCameraVtable = 0U;
         uint32_t CameraQuakeVtable = 0U;
+        uint32_t EventFlagMgrStaticPtr = 0U;
+        uint32_t UiMgrStaticPtr = 0U;
+        uint32_t FieldMapVtable = 0U;
     };
 
     static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
@@ -248,6 +282,9 @@ class AlbwRuntimeHooks {
             0x00708998U, // CameraMgr*
             0x006C57FCU, // GameCamera vtable
             0x006E3498U, // CameraQuake vtable
+            0x0070B728U, // EventFlagMgr*
+            0x007142C8U, // UiMgr*
+            0x006F1A4CU, // FieldMap vtable
         },
         // North America v0 (CTR-P-BZLE, 00040000000EC300)
         {
@@ -279,6 +316,9 @@ class AlbwRuntimeHooks {
             0x00708998U, // CameraMgr*
             0x006C57FCU, // GameCamera vtable
             0x006E3498U, // CameraQuake vtable
+            0x0070B728U, // EventFlagMgr*
+            0x007142C8U, // UiMgr*
+            0x006F1A4CU, // FieldMap vtable
         },
         // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
         {
@@ -310,6 +350,9 @@ class AlbwRuntimeHooks {
             0x0070A998U, // CameraMgr*
             0x006C77FCU, // GameCamera vtable
             0x006E54FCU, // CameraQuake vtable
+            0x0070D728U, // EventFlagMgr*
+            0x007162D0U, // UiMgr*
+            0x006F3AC0U, // FieldMap vtable
         },
     }};
 
@@ -777,7 +820,41 @@ class AlbwRuntimeHooks {
         readCounter(kPlayerDataMonsterGutsOffset, snapshot.MonsterGuts);
         readCounter(kPlayerDataMonsterHornsOffset, snapshot.MonsterHorns);
         readCounter(kPlayerDataMaiamaisOffset, snapshot.Maiamais);
+        readCounter(kPlayerDataMaiamaisHeldOffset, snapshot.MaiamaisHeld);
         readCounter(kPlayerDataHeartPiecesOffset, snapshot.HeartPieces);
+        snapshot.Region = static_cast<uint8_t>(mBuild->Region);
+        uint32_t eventFlagMgr = 0U;
+        if (mBuild->EventFlagMgrStaticPtr != 0U &&
+            ReadU32(memory, mBuild->EventFlagMgrStaticPtr, eventFlagMgr) &&
+            IsValidHeapPtr(eventFlagMgr)) {
+            const auto readFlag = [&](uint32_t bit) noexcept -> bool {
+                uint32_t word = 0U;
+                if (!ReadU32(memory, eventFlagMgr + kEventFlagMgrBitsOffset + (bit >> 5U) * 4U, word)) {
+                    return false;
+                }
+                return ((word >> (bit & 31U)) & 1U) != 0U;
+            };
+            snapshot.BraceletActive = readFlag(kFlagBitBraceletActive);
+            snapshot.MotherMaiamaiMet = readFlag(kFlagBitMotherMaiamaiMet);
+            snapshot.MasterOreSeen = readFlag(kFlagBitMasterOreSeen);
+            if (readFlag(kFlagBitMonsterTailSeen)) snapshot.MonsterSeenMask |= 1U << 0U;
+            if (readFlag(kFlagBitMonsterHornSeen)) snapshot.MonsterSeenMask |= 1U << 1U;
+            if (readFlag(kFlagBitMonsterGutsSeen)) snapshot.MonsterSeenMask |= 1U << 2U;
+            constexpr std::array<uint32_t, 7U> kSageBits{{
+                kFlagBitSageGulley,
+                kFlagBitSageOren,
+                kFlagBitSageRosso,
+                kFlagBitSageImpa,
+                kFlagBitSageIrene,
+                kFlagBitSageOsfala,
+                kFlagBitSageSeres,
+            }};
+            for (size_t s = 0U; s < kSageBits.size(); ++s) {
+                if (readFlag(kSageBits[s])) {
+                    snapshot.SageMask |= static_cast<uint8_t>(1U << s);
+                }
+            }
+        }
         uint32_t position[3]{};
         for (uint32_t i = 0U; i < 3U; ++i) {
             ok = ok && ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + i * 4U, position[i]);
@@ -834,7 +911,76 @@ class AlbwRuntimeHooks {
                 ask(slotX, snapshot.SlotX, request.X);
             }
         }
+        UpdateZoomedFieldMapFollow(memory, snapshot, shared);
         shared.Snapshot = snapshot;
+    }
+
+    // Keeps the game's zoomed-in overworld FieldMap centred smoothly on Link
+    // while the native menu is closed, eliminating zoomed minimap boundary
+    // cut-offs without injecting any synthetic touch or button input.
+    template <typename Memory>
+    void UpdateZoomedFieldMapFollow(Memory& memory, const AlbwGuestSnapshot& snapshot,
+                                    const AlbwMenuShared& shared) const noexcept {
+        if (shared.Menu.Open || !snapshot.InGameplay() || !AlbwIsOverworld(snapshot.World) ||
+            !std::isfinite(snapshot.PosX) || !std::isfinite(snapshot.PosZ) ||
+            mBuild->UiMgrStaticPtr == 0U || mBuild->FieldMapVtable == 0U) {
+            return;
+        }
+        uint32_t uiMgr = 0U;
+        uint32_t mainSys = 0U;
+        uint32_t fieldMap = 0U;
+        uint32_t vtable = 0U;
+        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr) ||
+            !ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) || !IsValidHeapPtr(mainSys) ||
+            !ReadU32(memory, mainSys + kMainSystemFieldMapOffset, fieldMap) || !IsValidHeapPtr(fieldMap) ||
+            !ReadU32(memory, fieldMap, vtable) || vtable != mBuild->FieldMapVtable) {
+            return;
+        }
+        uint8_t zoomCur = 0U;
+        uint8_t zoomTarget = 0U;
+        if (!ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
+            !ReadU8(memory, fieldMap + kFieldMapZoomTargetOffset, zoomTarget) ||
+            zoomCur != kFieldMapZoomedState || zoomTarget != kFieldMapZoomedState) {
+            return;
+        }
+        uint32_t curXBits = 0U;
+        uint32_t curYBits = 0U;
+        if (!ReadU32(memory, fieldMap + kFieldMapPanTargetXOffset, curXBits) ||
+            !ReadU32(memory, fieldMap + kFieldMapPanTargetYOffset, curYBits)) {
+            return;
+        }
+        const float curX = std::bit_cast<float>(curXBits);
+        const float curY = std::bit_cast<float>(curYBits);
+        if (!std::isfinite(curX) || !std::isfinite(curY) ||
+            std::fabs(curX) > kFieldMapPanLimit + 2.0F || std::fabs(curY) > kFieldMapPanLimit + 2.0F) {
+            return;
+        }
+        const float targetX = std::floor(std::clamp(snapshot.PosX * -kFieldMapWorldToPanScale,
+                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
+        const float targetY = std::floor(std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
+                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
+        if (std::fabs(targetX - curX) < 0.5F && std::fabs(targetY - curY) < 0.5F) {
+            return;
+        }
+        // Smooth follow so the zoomed minimap glides naturally without snapping.
+        const auto stepToward = [](float cur, float dst) noexcept -> float {
+            const float delta = dst - cur;
+            if (std::fabs(delta) <= 2.0F) {
+                return dst;
+            }
+            return cur + delta * 0.28F;
+        };
+        const float nextX = std::clamp(stepToward(curX, targetX), -kFieldMapPanLimit, kFieldMapPanLimit);
+        const float nextY = std::clamp(stepToward(curY, targetY), -kFieldMapPanLimit, kFieldMapPanLimit);
+        const uint32_t nextXBits = std::bit_cast<uint32_t>(nextX);
+        const uint32_t nextYBits = std::bit_cast<uint32_t>(nextY);
+        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, nextXBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
     }
 
     template <typename Memory>
