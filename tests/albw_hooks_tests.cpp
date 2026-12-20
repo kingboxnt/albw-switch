@@ -1384,8 +1384,11 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[4].LowerHudGraceFrames >= 3U &&
                 p.UpperHudRegions[4].OffscreenSlideMargin >= 48.0F,
             "Bottom-right A-prompt region must stay anchored through dialogue exit");
-    // Currency probes (3) + multi-currency upper regions (indices 5..9) + off-bottom catch (indices 10, 11).
-    Require(p.UpperDrawProbeCount == 3U && p.UpperHudRegionCount == 12U &&
+    // Currency probes (3) + Energy Gauge tutorial arrow probe (1) + multi-currency
+    // upper regions (indices 5..9) + off-bottom catch (indices 10, 11).
+    Require(p.UpperDrawProbeCount == 4U && p.UpperHudRegionCount == 12U &&
+                p.UpperHudRegions[0].ExcludeUpperProbeMask == 8U &&
+                p.UpperHudRegions[1].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[5].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
                 p.UpperHudRegions[5].RequireUpperProbeMask == 2U &&
                 p.UpperHudRegions[6].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
@@ -1404,11 +1407,13 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[10].SuppressDuringWideOverlay &&
                 p.UpperHudRegions[10].SrcBottom >= 320.0F &&
                 p.UpperHudRegions[11].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
+                p.UpperHudRegions[11].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[11].SuppressDuringWideOverlay &&
                 p.UpperHudRegions[11].SrcBottom >= 340.0F,
-            "Currency probes/regions and off-bottom sliding HUD catch regions must be configured");
-    Require(p.PopupTransform.Valid() && p.PopupTransform.Scale < 0.70F && p.PopupTransform.ClampRight <= 250.0F,
-            "Compact LowerPopupTransform must scale the pin picker and clamp inside map scroll");
+            "Currency/tutorial probes, regions, and off-bottom sliding HUD catch regions must be configured");
+    Require(p.PopupTransform.Valid() && p.PopupTransform.Scale < 0.70F &&
+                p.PopupTransform.ClampRight <= 250.0F && p.PopupTransform.ChildPadLeft >= 50.0F,
+            "Compact LowerPopupTransform must scale the pin picker including left D-cap and clamp inside map scroll");
     // Rupees anchor comes FIRST (ahead of Y/X slots) so its 1px drop shadow
     // is never stolen by the adjacent X-item slot region; Y/X gate on Rupees presence.
     Require(p.LowerHudRegionCount == 3U &&
@@ -1417,11 +1422,13 @@ void TestAlbwTitleProfileUiPolish() {
                 !p.LowerHudRegions[2].CountsForHudPresence && p.LowerHudRegions[2].RequireHudPresence &&
                 p.LowerHudRequiresUpper3dScene &&
                 p.DialogTransform.SrcTop >= 54.0F &&
+                p.DialogTransform.TopSrcBottom >= 132.0F &&
                 p.DialogTransform.ChoiceSrcLeft >= 180.0F &&
                 p.DialogTransform.ChoiceSrcTop <= 28.0F &&
+                p.DialogTransform.ChoiceSrcBottom >= 192.0F &&
                 p.DialogTransform.ChoiceMaxDrawHeight > 0.0F &&
-                p.UpperDimModalScale > 0.70F && p.UpperDimModalScale < 0.85F,
-            "Lower HUD Rupees-first ordering, 3D scene gate, 4-choice pill band, and dim modal scale must be configured");
+                p.UpperDimModalScale >= 0.64F && p.UpperDimModalScale < 0.85F,
+            "Lower HUD Rupees-first ordering, 3D scene gate, top/choice dialogue bands, and dim modal scale must be configured");
     // Subtitle strip must precede AutoModal, require no upper overlay, stay
     // dialogue-sized (0.62x) with no flashing dark backdrop, and cover full width.
     Require(p.LowerAutoModeRuleCount >= 3U &&
@@ -1853,8 +1860,10 @@ void TestNativeMenuLogic() {
     Require(source.Left == 113.25F && source.Right == 189.25F && source.Top == 53.5F && source.Bottom == 129.5F,
             "The minimap follows the player by parts of a pixel");
     source = AlbwMinimapSourceFor(map, -500.0F, 900.0F, 38.0F);
-    Require(source.Left == 42.0F && source.Right == 118.0F && source.Top == 136.0F && source.Bottom == 212.0F,
-            "The minimap clamps cleanly inside the map bounds at world edges");
+    Require(ApproxEqual(0.5F * (source.Left + source.Right), 42.0F) &&
+                ApproxEqual(0.5F * (source.Top + source.Bottom), 212.0F) &&
+                ApproxEqual(source.Right - source.Left, 76.0F),
+            "The minimap clamps its centre to world edges so Link remains visible in all four corners");
 
     // Hyrule / Lorule overworld calibration centres on Link and zooms in;
     // dungeons fall back to the full map square.
@@ -2245,7 +2254,8 @@ void TestNativeMenuMapMarks() {
     }
     {
         // At the western edge of the map the minimap clamps strictly inside the
-        // map parchment so the circle fills cleanly with zero dark strip.
+        // At the map's edge/corner Link stays centred in the circular aperture
+        // while FillMinimapOutOfBoundsMask renders a clean parchment backdrop.
         AlbwMenuShared edge;
         edge.Snapshot.PlayerValid = true;
         edge.Snapshot.World = 0;
@@ -2254,10 +2264,10 @@ void TestNativeMenuMapMarks() {
         RecordingCanvas edgeCanvas;
         detail::DrawMinimap(edgeCanvas, edge);
         const auto& region = edgeCanvas.Regions[0];
-        Require(ApproxEqual(region.SourceLeft, static_cast<float>(hyrule.Left)) &&
-                    region.SourceRight <= static_cast<float>(hyrule.Right) && region.Valid() &&
-                    edgeCanvas.Triangles == 0,
-                "At the map's edge the minimap clamps cleanly inside parchment with zero dark beyond-disc strip");
+        Require(ApproxEqual(0.5F * (region.SourceLeft + region.SourceRight), static_cast<float>(hyrule.Left)) &&
+                    region.SourceLeft < static_cast<float>(hyrule.Left) && region.Valid() &&
+                    edgeCanvas.Triangles > 0,
+                "At the map's edge the minimap stays centred on Link and masks out-of-bounds cleanly");
     }
     // A dungeon's map is not placed: no marks there.
     shared.Snapshot.World = kAlbwFirstDungeonWorld;
@@ -3584,6 +3594,128 @@ void TestMsbtParserAndWave1Extras() {
         (void)AlbwMenuHandleInput(objPulse, opIn);
         Require(objPulse.Menu.Objective.Known && objPulse.Menu.MapView.MarkCount == 1U,
                 "16px pulse peak stays live on confirmed objective");
+
+        // 7k. Frame-0 region-crossing grace: AlbwMinimapUp stays true even if
+        //     EventActive rises before HandleInput runs for that frame.
+        AlbwMenuShared regCross{};
+        regCross.Snapshot.PlayerValid = true;
+        regCross.Snapshot.World = 0;
+        StarboardCtr::TitleOverlayInput rcIn{};
+        rcIn.Seconds = 50.0;
+        rcIn.LowerHudPresent = true;
+        rcIn.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 273.0F, 232.0F};
+        rcIn.LowerMarkCount = 1U;
+        (void)AlbwMenuHandleInput(regCross, rcIn);
+        Require(AlbwMinimapUp(regCross), "Minimap steady before region crossing");
+        regCross.Snapshot.EventActive = true;
+        Require(AlbwMinimapUp(regCross),
+                "Frame-0 EventActive rise before HandleInput must not flash minimap off");
+
+        // 7l. ReopenSystemMenu returns straight to System tab after Return to Title Cancel.
+        AlbwMenuShared rtt{};
+        rtt.Snapshot.PlayerValid = true;
+        rtt.Snapshot.World = 0;
+        rtt.ReopenSystemMenu = true;
+        StarboardCtr::TitleOverlayInput rttIn{};
+        rttIn.Seconds = 60.0;
+        rttIn.LowerHudPresent = true;
+        const auto rttRes = AlbwMenuHandleInput(rtt, rttIn);
+        Require(!rtt.ReopenSystemMenu && rtt.Menu.Open && rtt.Menu.Tab == AlbwMenuTab::System &&
+                    rtt.Menu.SystemCursor == 2 && rttRes.HoldsGuest,
+                "ReopenSystemMenu opens native System tab cleanly once gameplay resumes");
+
+        // 7m. AlbwInvertLowerPopupTouch inverts left D-cap delete button coordinates.
+        StarboardCtr::TitleOverlayInput popIn{};
+        popIn.LowerPopupActive = true;
+        popIn.LowerPopupSrcLeft = 100.0F;
+        popIn.LowerPopupSrcTop = 80.0F;
+        popIn.LowerPopupSrcRight = 200.0F;
+        popIn.LowerPopupSrcBottom = 130.0F;
+        popIn.LowerPopupDstLeft = 120.0F;
+        popIn.LowerPopupDstTop = 99.0F;
+        popIn.LowerPopupDstRight = 182.0F;
+        popIn.LowerPopupDstBottom = 130.0F;
+        float tx = 101.4F;
+        float ty = 114.5F;
+        AlbwInvertLowerPopupTouch(popIn, &tx, &ty);
+        Require(ApproxEqual(tx, 70.0F, 0.25F) && ApproxEqual(ty, 105.0F, 0.25F),
+                "AlbwInvertLowerPopupTouch must invert clicks on left-side white D-cap button");
+
+        // 7n. DungeonMap auto-resets to Link's current floor when closing full map.
+        for (const auto& build : AlbwRuntimeHooks::kKnownBuilds) {
+            Require(build.DungeonMapVtable != 0U && build.DungeonMapResetToPlayerFloorPc != 0U,
+                    "Every region build table must define DungeonMap vtable and resetToPlayerFloor PC");
+        }
+        constexpr uint32_t kDungeonMapAddr = 0x0A126800U;
+        hookGame.Mem.PutU32(kMainSys + 0x160U, kDungeonMapAddr);
+        hookGame.Mem.PutU32(kDungeonMapAddr, AlbwRuntimeHooks::kKnownBuilds[0].DungeonMapVtable);
+        hookGame.Mem.PutU8(kDungeonMapAddr + AlbwRuntimeHooks::kDungeonMapActiveOffset, 1U);
+        hookGame.Mem.PutU8(kDungeonMapAddr + AlbwRuntimeHooks::kDungeonMapPlayerFloorOffset, 1U);
+        hookGame.Mem.PutU8(kDungeonMapAddr + AlbwRuntimeHooks::kDungeonMapSelectedFloorOffset, 2U);
+        detail::MenuShared().Action = {};
+        detail::MenuShared().Menu.Open = false;
+        detail::MenuShared().Menu.CloseToMinimap = false;
+        detail::MenuShared().Snapshot.World = kAlbwFirstDungeonWorld;
+        regs[0] = kPause;
+        regs[14] = 0x00440020U;
+        uint32_t dngNext = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &dngNext) &&
+                    dngNext == AlbwRuntimeHooks::kKnownBuilds[0].DungeonMapResetToPlayerFloorPc &&
+                    regs[0] == kDungeonMapAddr &&
+                    regs[14] == AlbwRuntimeHooks::kMenuActionResumePc,
+                "Closing map in a dungeon invokes DungeonMap::resetToPlayerFloor when viewing another floor");
+        uint32_t dngResumed = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &dngResumed) &&
+                    dngResumed == AlbwRuntimeHooks::kKnownBuilds[0].PauseMenuCalcOrigPc,
+                "DungeonMap::resetToPlayerFloor resumes cleanly into PauseMenu::calc");
+        dngNext = 0U;
+        regs[0] = kPause;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &dngNext) &&
+                    dngNext == AlbwRuntimeHooks::kKnownBuilds[0].PauseMenuCalcOrigPc,
+                "DungeonMap floor reset debounces repeated calls for the same floor pair");
+
+        // 7o. Irene's Bell Fast Travel invokes UiMgr::canOpenMenu -> PlayerMgr::tryUseBell
+        //     -> StateMgr<MainSystem>::changeState(1U), NOT state 4 (Items).
+        for (const auto& build : AlbwRuntimeHooks::kKnownBuilds) {
+            Require(build.PlayerMgrTryUseBellPc != 0U && build.UiMgrCanOpenWarpPc != 0U,
+                    "Every region build table must define PlayerMgr::tryUseBell and UiMgr::canOpenMenu");
+        }
+        Require(AlbwRuntimeHooks::kMainSystemStateWarp == 1U,
+                "MainSystem Fast Travel state must be 1 (Irene's Bell), not 4 (Items)");
+        detail::MenuShared().Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+        regs[0] = kPause;
+        regs[14] = 0x00440030U;
+        uint32_t warpNext = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.UiMgrCanOpenWarpPc && regs[0] == kUi,
+                "OpenWarp first checks UiMgr::canOpenMenu");
+        regs[0] = 1U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.PlayerMgrTryUseBellPc && regs[0] == SyntheticAlbw::kPlayerMgr,
+                "OpenWarp invokes PlayerMgr::tryUseBell with PlayerMgr*");
+        regs[0] = 1U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.MainSystemChangeStatePc &&
+                    regs[0] == kMainSys + AlbwRuntimeHooks::kMainSystemStateMgrOffset &&
+                    regs[1] == 1U,
+                "OpenWarp transitions MainSystem into state 1 (Fast Travel) after tryUseBell succeeds");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.PauseMenuCalcOrigPc,
+                "OpenWarp restores PauseMenu::calc cleanly");
+
+        // 7p. Map header BellPill fits "(Y) [bell] Fast Travel" with clear separation from Menu pill,
+        //     and HUD LowerHudRegions place [Y] left of [X] (matching Switch layout + native Items menu).
+        const auto mapLayout = AlbwComputeMenuLayout(1280.0F, 720.0F, 0, AlbwMenuTab::Map);
+        Require(mapLayout.BellPill.W >= 196.0F &&
+                    mapLayout.BellPill.X + mapLayout.BellPill.W + 10.0F <= mapLayout.SwitchPill.X,
+                "Fast Travel pill has full width for text + icon without overlapping Menu pill");
+        const auto albwProfile = SelectProfile(0x00040000000EC400ULL);
+        Require(albwProfile.LowerHudRegionCount == 3U &&
+                    albwProfile.LowerHudRegions[1].TargetX == 384.0F &&
+                    albwProfile.LowerHudRegions[2].TargetX == 356.0F &&
+                    albwProfile.LowerHudRegions[2].AlignXWhenRegionMask == (1U << 1U) &&
+                    albwProfile.LowerHudRegions[2].AbsentTargetX == 384.0F,
+                "HUD places [Y] snugly left of [X] (356 vs 384) and flush right (384) before X unlocks");
     }
 }
 

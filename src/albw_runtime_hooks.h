@@ -165,7 +165,12 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kMainSystemStateMgrOffset = 0x74U;
     static constexpr uint32_t kMainSystemFieldMapOffset = 0x154U;
     static constexpr uint32_t kMainSystemWarpObjOffset = 0x158U;
-    static constexpr uint8_t kMainSystemStateWarp = 4U;
+    static constexpr std::array<uint32_t, 9> kMainSystemDungeonMapSlotOffsets{
+        0x130U, 0x148U, 0x14CU, 0x150U, 0x154U, 0x158U, 0x15CU, 0x160U, 0x164U};
+    static constexpr uint32_t kDungeonMapPlayerFloorOffset = 0x129U;
+    static constexpr uint32_t kDungeonMapSelectedFloorOffset = 0x12BU;
+    static constexpr uint32_t kDungeonMapActiveOffset = 0x12CU;
+    static constexpr uint8_t kMainSystemStateWarp = 1U;
     static constexpr uint32_t kPauseMenuOpenAOffset = 0x0DU;
     static constexpr uint32_t kPauseMenuOpenBOffset = 0x0EU;
     static constexpr uint32_t kPauseMenuStateMgrOffset = 0x98U;
@@ -294,12 +299,14 @@ class AlbwRuntimeHooks {
         uint32_t FieldMapChangeStatePc = 0U;
         uint32_t MainSystemChangeStatePc = 0U;
         uint32_t UiMgrCanOpenWarpPc = 0U;
-        uint32_t WarpObjIsAllowedPc = 0U;
+        uint32_t PlayerMgrTryUseBellPc = 0U;
         uint32_t FieldMapPlacePinAnimatedPc = 0U;
         uint32_t FieldMapRefreshPinStockPc = 0U;
         uint32_t FieldMapSavePinsPc = 0U;
         uint32_t BorderPreloadTriggerVtableSlot = 0U;
         uint32_t BorderPreloadTriggerCalcOrigPc = 0U;
+        uint32_t DungeonMapVtable = 0U;
+        uint32_t DungeonMapResetToPlayerFloorPc = 0U;
     };
 
     static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
@@ -344,13 +351,15 @@ class AlbwRuntimeHooks {
             0x0066C864U, // StateMgr<PauseMenu>::changeState
             0x0066CC30U, // StateMgr<FieldMap>::changeState
             0x0066C3FCU, // StateMgr<MainSystem>::changeState
-            0x0058D860U, // UiMgr::canOpenWarp
-            0x00476FFCU, // WarpObj::isAllowed
+            0x0058D860U, // UiMgr::canOpenMenu
+            0x00290490U, // PlayerMgr::tryUseBell
             0x00446A40U, // FieldMap::placePinAnimated
             0x004486D8U, // FieldMap::refreshPinStock
             0x00446800U, // FieldMap::savePinsToPlayerData
             0x006EBB10U, // BorderPreloadTrigger::vtable
             0x004C5D00U, // BorderPreloadTrigger::calc
+            0x006F2618U, // DungeonMap vtable
+            0x00466AF0U, // DungeonMap::resetToPlayerFloor
         },
         // North America v0 (CTR-P-BZLE, 00040000000EC300)
         {
@@ -393,13 +402,15 @@ class AlbwRuntimeHooks {
             0x0066C88CU, // StateMgr<PauseMenu>::changeState
             0x0066CC58U, // StateMgr<FieldMap>::changeState
             0x0066C424U, // StateMgr<MainSystem>::changeState
-            0x0058D888U, // UiMgr::canOpenWarp
-            0x00477024U, // WarpObj::isAllowed
+            0x0058D888U, // UiMgr::canOpenMenu
+            0x00290468U, // PlayerMgr::tryUseBell
             0x00446A68U, // FieldMap::placePinAnimated
             0x00448700U, // FieldMap::refreshPinStock
             0x00446828U, // FieldMap::savePinsToPlayerData
             0x006EBB10U, // BorderPreloadTrigger::vtable
             0x004C5D28U, // BorderPreloadTrigger::calc
+            0x006F2618U, // DungeonMap vtable
+            0x00466B18U, // DungeonMap::resetToPlayerFloor
         },
         // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
         {
@@ -442,13 +453,15 @@ class AlbwRuntimeHooks {
             0x0066E5C4U, // StateMgr<PauseMenu>::changeState
             0x0066E990U, // StateMgr<FieldMap>::changeState
             0x0066E15CU, // StateMgr<MainSystem>::changeState
-            0x0058F44CU, // UiMgr::canOpenWarp
-            0x004786C8U, // WarpObj::isAllowed
+            0x0058F44CU, // UiMgr::canOpenMenu
+            0x00291654U, // PlayerMgr::tryUseBell
             0x00448018U, // FieldMap::placePinAnimated
             0x00449CB0U, // FieldMap::refreshPinStock
             0x00447DD8U, // FieldMap::savePinsToPlayerData
             0x006EDB74U, // BorderPreloadTrigger::vtable
             0x004C7504U, // BorderPreloadTrigger::calc
+            0x006F468CU, // DungeonMap vtable
+            0x00468128U, // DungeonMap::resetToPlayerFloor
         },
     }};
 
@@ -536,6 +549,7 @@ class AlbwRuntimeHooks {
         detail::MenuShared().Snapshot = {};
         detail::MenuShared().Request = {};
         detail::MenuShared().Action = {};
+        detail::MenuShared().ReopenSystemMenu = false;
         detail::MenuShared().Menu.Open = false;
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
@@ -550,6 +564,9 @@ class AlbwRuntimeHooks {
         mMenuActionSaved = {};
         mDirectQuitToCaution = false;
         mDirectQuitSawCaution = false;
+        mLastDungeonResetObj = 0U;
+        mLastDungeonResetSelected = 0;
+        mLastDungeonResetPlayer = 0;
         mPreloadTick = 0U;
         mPreloadRecent = {};
         mPreloadLastWorld = -1;
@@ -681,6 +698,7 @@ class AlbwRuntimeHooks {
         AfterPauseChangeToOutEnd,
         AfterPauseChangeToCaution,
         AfterClosePauseMenu,
+        AfterDungeonMapResetFloor,
     };
 
     struct MenuActionSavedState {
@@ -801,6 +819,7 @@ class AlbwRuntimeHooks {
                 } else if (mDirectQuitSawCaution && (pState == 7U || pState == 0U)) {
                     mDirectQuitToCaution = false;
                     mDirectQuitSawCaution = false;
+                    detail::MenuShared().ReopenSystemMenu = true;
                     saveCaller();
                     InvokeGuestHelper(state, nextPc, mBuild->UiMgrClosePauseMenuPc,
                                       MenuActionStep::AfterClosePauseMenu, uiMgr);
@@ -809,9 +828,54 @@ class AlbwRuntimeHooks {
             }
         }
 
-        // 2. Consume at most one pending direct action queued by AlbwMenuHandleInput.
+        // 2. Consume at most one pending direct action queued by AlbwMenuHandleInput,
+        //    or auto-sync the dungeon minimap back to Link's current floor once the
+        //    full map menu is closed.
         AlbwMenuShared& shared = detail::MenuShared();
         if (!shared.Action.Pending) {
+            if (shared.Menu.Open || !AlbwIsDungeon(shared.Snapshot.World)) {
+                mLastDungeonResetObj = 0U;
+                return branchOrig();
+            }
+            if (!shared.Menu.CloseToMinimap && !mDirectQuitToCaution &&
+                mBuild->DungeonMapVtable != 0U && mBuild->DungeonMapResetToPlayerFloorPc != 0U) {
+                uint32_t mainSys = 0U;
+                if (ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) && IsValidHeapPtr(mainSys)) {
+                    for (const uint32_t slotOff : kMainSystemDungeonMapSlotOffsets) {
+                        uint32_t candidate = 0U;
+                        uint32_t vt = 0U;
+                        if (!ReadU32(memory, mainSys + slotOff, candidate) || !IsValidHeapPtr(candidate) ||
+                            !ReadU32(memory, candidate, vt) || vt != mBuild->DungeonMapVtable) {
+                            continue;
+                        }
+                        uint8_t isActive = 0U;
+                        uint8_t rawPlayerFloor = 0U;
+                        uint8_t rawSelectedFloor = 0U;
+                        if (ReadU8(memory, candidate + kDungeonMapActiveOffset, isActive) && isActive != 0U &&
+                            ReadU8(memory, candidate + kDungeonMapPlayerFloorOffset, rawPlayerFloor) &&
+                            ReadU8(memory, candidate + kDungeonMapSelectedFloorOffset, rawSelectedFloor)) {
+                            const auto playerFloor = static_cast<int8_t>(rawPlayerFloor);
+                            const auto selectedFloor = static_cast<int8_t>(rawSelectedFloor);
+                            if (selectedFloor == playerFloor) {
+                                mLastDungeonResetObj = 0U;
+                            } else if (playerFloor != 0 &&
+                                       (candidate != mLastDungeonResetObj ||
+                                        selectedFloor != mLastDungeonResetSelected ||
+                                        playerFloor != mLastDungeonResetPlayer)) {
+                                mLastDungeonResetObj = candidate;
+                                mLastDungeonResetSelected = selectedFloor;
+                                mLastDungeonResetPlayer = playerFloor;
+                                saveCaller();
+                                ++mStats.DirectMenuActions;
+                                InvokeGuestHelper(state, nextPc, mBuild->DungeonMapResetToPlayerFloorPc,
+                                                  MenuActionStep::AfterDungeonMapResetFloor, candidate);
+                                return true;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             return branchOrig();
         }
         const AlbwMenuActionRequest req = shared.Action;
@@ -981,6 +1045,7 @@ class AlbwRuntimeHooks {
         case MenuActionStep::AfterOpenPauseMenu:
         case MenuActionStep::AfterPauseChangeToCaution:
         case MenuActionStep::AfterClosePauseMenu:
+        case MenuActionStep::AfterDungeonMapResetFloor:
             RestoreMenuActionAndBranchOrig(state, nextPc);
             return true;
 
@@ -1001,14 +1066,14 @@ class AlbwRuntimeHooks {
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
-            uint32_t warpObj = 0U;
-            if (!ReadU32(memory, mMenuActionSaved.MainSystem + kMainSystemWarpObjOffset, warpObj) ||
-                !IsValidHeapPtr(warpObj)) {
+            uint32_t playerMgr = 0U;
+            if (!ReadU32(memory, mBuild->PlayerMgrStaticPtr, playerMgr) ||
+                !IsValidHeapPtr(playerMgr)) {
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
-            InvokeGuestHelper(state, nextPc, mBuild->WarpObjIsAllowedPc,
-                              MenuActionStep::AfterWarpIsAllowed, warpObj);
+            InvokeGuestHelper(state, nextPc, mBuild->PlayerMgrTryUseBellPc,
+                              MenuActionStep::AfterWarpIsAllowed, playerMgr);
             return true;
         }
 
@@ -2145,6 +2210,9 @@ class AlbwRuntimeHooks {
     MenuActionSavedState mMenuActionSaved{};
     bool mDirectQuitToCaution = false;
     bool mDirectQuitSawCaution = false;
+    uint32_t mLastDungeonResetObj = 0U;
+    int8_t mLastDungeonResetSelected = 0;
+    int8_t mLastDungeonResetPlayer = 0;
     uint64_t mPreloadTick = 0U;
     std::array<PreloadSeenEntry, 4> mPreloadRecent{};
     int8_t mPreloadLastWorld = -1;

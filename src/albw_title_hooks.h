@@ -184,7 +184,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.DialogTransform.Scale = 0.66F;
     p.DialogTransform.ApplyToTopDialog = true;
     p.DialogTransform.TopSrcTop = -64.0F;
-    p.DialogTransform.TopSrcBottom = 112.0F;
+    p.DialogTransform.TopSrcBottom = 136.0F;
     p.DialogTransform.TopAnchorY = 6.0F;
     p.DialogTransform.TopTargetY = 10.0F;
     // Extend only the narrow right-side choice-pill band up to y=24 so 4-choice
@@ -193,11 +193,11 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.DialogTransform.ChoiceSrcLeft = 185.0F;
     p.DialogTransform.ChoiceSrcTop = 24.0F;
     p.DialogTransform.ChoiceSrcRight = 420.0F;
-    p.DialogTransform.ChoiceSrcBottom = 180.0F;
+    p.DialogTransform.ChoiceSrcBottom = 196.0F;
     p.DialogTransform.ChoiceMaxDrawHeight = 44.0F;
     // Compactly centre upper-screen confirmation modals (e.g. Return to Title
-    // save-loss prompt) instead of rendering at oversized 1.0x 3DS proportions.
-    p.UpperDimModalScale = 0.72F;
+    // save-loss prompt) at the same scale as dialogue boxes.
+    p.UpperDimModalScale = 0.66F;
 
     // Extract ALBW's upper-screen Item & Gear Description Card ([34.3..375.6,
     // 1.2..179.9]) cleanly onto the right half of the 16:9 screen beside the
@@ -262,6 +262,18 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         secondaryCurrencyProbe.MinDrawHeight = 14.0F; secondaryCurrencyProbe.MaxDrawHeight = 22.0F;
         secondaryCurrencyProbe.RequiredTextureWidth = 32U; secondaryCurrencyProbe.RequiredTextureHeight = 32U;
         p.AddUpperDrawProbe(secondaryCurrencyProbe);
+
+        // Probe 3 (bit 3 = 8): red downward pointer arrow above the native 3DS
+        // lower-left Energy Gauge during its unlock tutorial so the gauge stays
+        // directly beneath the arrow instead of relocating or hiding.
+        CtrTitleProfile::UpperDrawProbe energyTutorialArrowProbe{};
+        energyTutorialArrowProbe.SrcLeft = 8.0F; energyTutorialArrowProbe.SrcTop = 110.0F;
+        energyTutorialArrowProbe.SrcRight = 40.0F; energyTutorialArrowProbe.SrcBottom = 152.0F;
+        energyTutorialArrowProbe.MinDrawWidth = 8.0F; energyTutorialArrowProbe.MaxDrawWidth = 34.0F;
+        energyTutorialArrowProbe.MinDrawHeight = 8.0F; energyTutorialArrowProbe.MaxDrawHeight = 38.0F;
+        energyTutorialArrowProbe.TexturedOnly = true;
+        energyTutorialArrowProbe.DepthlessOnly = true;
+        p.AddUpperDrawProbe(energyTutorialArrowProbe);
     }
 
     // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area
@@ -279,6 +291,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 155.5F;
+        r.ExcludeUpperProbeMask = 8U;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -290,6 +303,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 66.0F; r.MinDrawWidth = 14.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
+        r.ExcludeUpperProbeMask = 8U;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -421,18 +435,20 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 40.0F; r.SrcBottom = 360.0F;
         r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 104.0F; r.MinDrawHeight = 14.0F;
         r.Action = UpperHudAction::Suppress;
+        r.ExcludeUpperProbeMask = 8U;
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
     }
 
     // Native single-screen HUD extraction (Link's Awakening Switch style):
-    // compact [X] and [Y] assignable item circles flush to top-right (384, 9),
-    // with compact Rupees tucked cleanly underneath at (384, 40.5) - or flush
-    // to top-right (384, 9.0) before [X]/[Y] items are unlocked.
+    // compact [Y] [X] assignable item circles snugly side-by-side at top-right
+    // (matching the Switch button diamond and native Items menu, with [Y] flush
+    // top-right before [X] is unlocked), and compact Rupees tucked underneath
+    // at (384, 40.5) - or flush top-right (384, 9.0) before items are unlocked.
     p.LowerHudMinLowerDraws = 4U;
     p.LowerHudRequiresUpper3dScene = true;
-    // Rupees (N_Rupee_00: [250..326, 0..35.5]) placed FIRST so its 1px drop shadow
-    // can never be matched by the adjacent X-item slot region below it.
+    // Region 0: Rupees (N_Rupee_00: [250..326, 0..35.5]) placed FIRST so its 1px
+    // drop shadow can never be matched by the adjacent X-item slot region below it.
     {
         CtrTitleProfile::LowerHudRegion r{};
         r.SrcLeft = 250.0F; r.SrcTop = 0.0F; r.SrcRight = 326.0F; r.SrcBottom = 35.5F;
@@ -447,14 +463,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.OffscreenSlideMargin = 32.0F;
         p.AddLowerHudRegion(r);
     }
-    // Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> flush top-right (384, 9).
+    // Region 1: X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> flush top-right (384, 9).
     // CountsForHudPresence=false + RequireHudPresence=true prevents wide story
     // subtitle tails (x >= 252) from mimicking an item slot or breaking SubtitleStrip.
     {
         CtrTitleProfile::LowerHudRegion r{};
-        r.SrcLeft = 252.0F; r.SrcTop = 104.0F; r.SrcRight = 326.0F; r.SrcBottom = 173.0F;
+        r.SrcLeft = 252.0F; r.SrcTop = 36.0F; r.SrcRight = 326.0F; r.SrcBottom = 107.0F;
         r.MaxDrawWidth = 74.0F; r.MaxDrawHeight = 72.0F;
-        r.AnchorX = 317.5F; r.AnchorY = 107.0F; r.TargetX = 384.0F; r.TargetY = 9.0F;
+        r.AnchorX = 317.5F; r.AnchorY = 42.0F; r.TargetX = 384.0F; r.TargetY = 9.0F;
         r.Scale = 0.48F; r.WideSide = 1.0F;
         r.YieldToUpperUi = true;
         r.YieldGroup = 1U;
@@ -465,17 +481,20 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.OffscreenSlideMargin = 32.0F;
         p.AddLowerHudRegion(r);
     }
-    // X item slot (P_Xbtn_00: [252..326, 36..107], 64x64) -> directly left of Y (347, 9).
+    // Region 2: Y item slot (P_Ybtn_00: [252..326, 104..173], 64x64) -> snugly left of X
+    // at (356, 9) once X is unlocked, or flush top-right (384, 9) while X is absent.
     {
         CtrTitleProfile::LowerHudRegion r{};
-        r.SrcLeft = 252.0F; r.SrcTop = 36.0F; r.SrcRight = 326.0F; r.SrcBottom = 107.0F;
+        r.SrcLeft = 252.0F; r.SrcTop = 104.0F; r.SrcRight = 326.0F; r.SrcBottom = 173.0F;
         r.MaxDrawWidth = 74.0F; r.MaxDrawHeight = 72.0F;
-        r.AnchorX = 317.5F; r.AnchorY = 42.0F; r.TargetX = 347.0F; r.TargetY = 9.0F;
+        r.AnchorX = 317.5F; r.AnchorY = 107.0F; r.TargetX = 356.0F; r.TargetY = 9.0F;
         r.Scale = 0.48F; r.WideSide = 1.0F;
         r.YieldToUpperUi = true;
         r.YieldGroup = 1U;
         r.YieldDebouncePasses = 1U;
         r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        r.AlignXWhenRegionMask = static_cast<uint8_t>(1U << 1U);
+        r.AbsentTargetX = 384.0F;
         r.CountsForHudPresence = false;
         r.RequireHudPresence = true;
         r.OffscreenSlideMargin = 32.0F;
@@ -495,10 +514,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.PopupTransform.ProbeMaxRight = 320.0F;
     p.PopupTransform.ProbeMinTop = 0.0F;
     p.PopupTransform.ProbeMaxBottom = 216.0F;
-    p.PopupTransform.ChildPadLeft = 14.0F;
-    p.PopupTransform.ChildPadRight = 14.0F;
-    p.PopupTransform.ChildPadTop = 14.0F;
-    p.PopupTransform.ChildPadBottom = 40.0F;
+    p.PopupTransform.ChildPadLeft = 56.0F;
+    p.PopupTransform.ChildPadRight = 28.0F;
+    p.PopupTransform.ChildPadTop = 28.0F;
+    p.PopupTransform.ChildPadBottom = 64.0F;
     p.PopupTransform.Scale = 0.62F;
     p.PopupTransform.ClampLeft = 48.0F;
     p.PopupTransform.ClampTop = 8.0F;
@@ -682,7 +701,8 @@ inline void RegisterTitleHooks() noexcept {
     h.MenuTheme.BadgeBorder = StarboardCtr::PackRgba32(18, 42, 26, 255);
     h.MenuTheme.ThumbFill = StarboardCtr::PackRgba32(252, 248, 234, 255);
     h.MenuTheme.UseMarioFontIcons = false;
-    h.MenuTheme.UseGameTitleFont = false;
+    h.MenuTheme.UseGameTitleFont = true;
+    h.MenuTheme.PreferGameBodyFont = true;
     h.MenuTheme.BoldGameBodyFont = false;
     h.MenuTheme.TitleDropShadow = true;
     h.SelectProfile = &SelectProfile;
