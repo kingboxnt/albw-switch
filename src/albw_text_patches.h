@@ -19,7 +19,7 @@ struct AlbwTextReplacement {
     std::u16string_view Replace;
 };
 
-inline constexpr std::array<AlbwTextReplacement, 10U> kAlbwTextReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 11U> kAlbwTextReplacements{{
     // Getting the lamp.
     {u"Equip it\non the Touch Screen.", u"Equip it\nfrom the Items menu."},
     // The Maiamai Map icon on the map page.
@@ -36,7 +36,8 @@ inline constexpr std::array<AlbwTextReplacement, 10U> kAlbwTextReplacements{{
     // Octoball Derby stance control.
     {u"Move the Circle Pad up", u"Move the Left Stick up"},
     // Ravio's Quick Equip tutorial lines.
-    {u"Press your equipped items", u"Press + to open Items for"},
+    {u"Press your equipped items to use", u"Press + to open your menu or use"},
+    {u"using the Items button.", u"using the + Items menu."},
     {u"taking a\nlook at the lower screen?", u"pressing +\nto open the Items menu?"},
 }};
 

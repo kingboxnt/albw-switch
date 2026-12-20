@@ -699,9 +699,9 @@ inline constexpr uint16_t kAlbwMapPageTop = 14U;
 inline constexpr uint16_t kAlbwMapPageRight = 233U;
 inline constexpr uint16_t kAlbwMapPageBottom = 191U;
 
-inline constexpr uint16_t kAlbwDungeonMapPageLeft = 10U;
+inline constexpr uint16_t kAlbwDungeonMapPageLeft = 0U;
 inline constexpr uint16_t kAlbwDungeonMapPageTop = 8U;
-inline constexpr uint16_t kAlbwDungeonMapPageRight = 236U;
+inline constexpr uint16_t kAlbwDungeonMapPageRight = 250U;
 inline constexpr uint16_t kAlbwDungeonMapPageBottom = 204U;
 
 struct AlbwMapCrop {
@@ -1444,7 +1444,10 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     } else {
         menu.MapOnLower = false;
     }
-    if (!snapshot.EventActive) {
+    if (input.Blocked) {
+        menu.HeldAt = input.Seconds;
+        menu.SteadyAt = input.Seconds;
+    } else if (!snapshot.EventActive) {
         menu.SteadyAt = input.Seconds;
     }
     menu.EventGrace = snapshot.EventActive && input.Seconds - menu.SteadyAt < kAlbwMinimapGraceSeconds;
@@ -1990,7 +1993,7 @@ inline void EnsureIconAtlas() {
     for (const std::string_view icon : kCollectIcons) {
         AddAtlasIcon(atlas, pixels, kGearArchive, icon);
     }
-    RegisterStandaloneTexture(atlas.CollectBgTex, kGearArchive, "timg/CIS_Base_00.bflim", 512U);
+    RegisterStandaloneTexture(atlas.CollectBgTex, kGearArchive, "timg/CIS_Base_00.bflim", 1024U);
     RegisterStandaloneTexture(atlas.DecoCornerLT, kGearArchive, "timg/FR_DecoFrameLT64_02.bflim", 128U);
     RegisterStandaloneTexture(atlas.DecoCornerLB, kGearArchive, "timg/FR_DecoFrameLB64_02.bflim", 128U);
 
@@ -2380,18 +2383,18 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
 
         if (slot.Visible) {
             if (slot.Zone == AlbwCollectZone::Counter) {
-                const float iconSz = std::round(22.0F * px);
-                (void)DrawIcon(canvas, slot.Icon, cx, cy - 5.0F * px, iconSz);
+                const float iconSz = std::round(20.0F * px);
+                (void)DrawIcon(canvas, slot.Icon, cx, cy - 7.5F * px, iconSz);
                 char num[16];
                 if (i == 19) {
                     std::snprintf(num, sizeof(num), "%u/4", static_cast<unsigned>(slot.CounterValue));
                 } else {
                     std::snprintf(num, sizeof(num), "%u", static_cast<unsigned>(slot.CounterValue));
                 }
-                const float numSz = std::max(14.0F * s, 11.5F * px);
-                DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx + 1.0F * s, cy + 7.5F * px,
+                const float numSz = std::max(13.5F * s, 10.5F * px);
+                DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx + 1.0F * s, cy + 4.0F * px,
                                 Rgba(22, 8, 6, 210), num);
-                DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx, cy + 6.5F * px, palette.Text, num);
+                DrawCentredText(canvas, TitleOverlayFont::Title, numSz, cx, cy + 3.0F * px, palette.Text, num);
             } else {
                 const float iconSz = (slot.Zone == AlbwCollectZone::GearGrid)
                                          ? (i < 3 ? 40.0F * px : 35.0F * px)
@@ -2811,6 +2814,16 @@ inline void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuSha
                 canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
                 canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s, palette.TextSoft,
                             "Edit Pin");
+            }
+        } else {
+            const float rightX = layout.MapRect.X + layout.MapRect.W + 14.0F * s;
+            const float rightW = panel.X + panel.W - rightX - 14.0F * s;
+            if (rightW >= 125.0F * s) {
+                const float hx = rightX + 8.0F * s;
+                const float hy = layout.MapRect.Y + layout.MapRect.H - 30.0F * s;
+                canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy, 22.0F * s);
+                canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
+                            "Select Floor");
             }
         }
         break;

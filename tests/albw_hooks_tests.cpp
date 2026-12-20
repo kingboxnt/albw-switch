@@ -1384,15 +1384,22 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[4].LowerHudGraceFrames >= 3U &&
                 p.UpperHudRegions[4].OffscreenSlideMargin >= 48.0F,
             "Bottom-right A-prompt region must stay anchored through dialogue exit");
-    // Currency probes + multi-currency upper regions (indices 5..9) + off-bottom catch (indices 10, 11).
-    Require(p.UpperDrawProbeCount == 2U && p.UpperHudRegionCount == 12U &&
-                p.UpperHudRegions[5].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
-                p.UpperHudRegions[5].RequireUpperProbeMask == 1U &&
-                p.UpperHudRegions[6].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
+    // Currency probes (3) + multi-currency upper regions (indices 5..9) + off-bottom catch (indices 10, 11).
+    Require(p.UpperDrawProbeCount == 3U && p.UpperHudRegionCount == 12U &&
+                p.UpperHudRegions[5].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
+                p.UpperHudRegions[5].RequireUpperProbeMask == 2U &&
+                p.UpperHudRegions[6].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
                 p.UpperHudRegions[6].RequireUpperProbeMask == 1U &&
-                p.UpperHudRegions[7].ExcludeUpperProbeMask == 1U &&
-                p.UpperHudRegions[7].TargetY > 50.0F &&
-                p.UpperHudRegions[9].RequireUpperProbeMask == 2U &&
+                p.UpperHudRegions[6].RequireLowerHudPresent &&
+                p.UpperHudRegions[7].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
+                p.UpperHudRegions[7].RequireUpperProbeMask == 1U &&
+                !p.UpperHudRegions[7].RequireLowerHudPresent &&
+                p.UpperHudRegions[8].RequireUpperProbeMask == 4U &&
+                p.UpperHudRegions[8].ExcludeUpperProbeMask == 1U &&
+                p.UpperHudRegions[8].RequireLowerHudPresent &&
+                p.UpperHudRegions[8].TargetY > 50.0F &&
+                p.UpperHudRegions[9].RequireUpperProbeMask == 4U &&
+                !p.UpperHudRegions[9].RequireLowerHudPresent &&
                 p.UpperHudRegions[10].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
                 p.UpperHudRegions[10].SuppressDuringWideOverlay &&
                 p.UpperHudRegions[10].SrcBottom >= 320.0F &&
@@ -2980,12 +2987,16 @@ void TestMessageRewording() {
     const auto name = bytesOf(u"@\0Type on the Touch Screen.\0The name"sv);
     const auto sahasrahla = bytesOf(u"zoom in and out by using\n\uE045 and \uE046. But"sv);
     const auto octo = bytesOf(u"Move the Circle Pad up and down"sv);
+    const auto ravioQuick = bytesOf(u"Press your equipped items to use\nQuick Equip."sv);
+    const auto ravioBtn = bytesOf(u"keep\nusing the Items button."sv);
     const auto other = bytesOf(u"Just go on and touch it.\0"sv);
     archive.insert(archive.end(), lamp.begin(), lamp.end());
     archive.insert(archive.end(), other.begin(), other.end());
     archive.insert(archive.end(), name.begin(), name.end());
     archive.insert(archive.end(), sahasrahla.begin(), sahasrahla.end());
     archive.insert(archive.end(), octo.begin(), octo.end());
+    archive.insert(archive.end(), ravioQuick.begin(), ravioQuick.end());
+    archive.insert(archive.end(), ravioBtn.begin(), ravioBtn.end());
     archive.insert(archive.end(), lamp.begin(), lamp.end());
     const std::vector<uint8_t> before = archive;
     Require(AlbwIsMessageArchive(archive) && AlbwPatchMessageText(archive) && archive.size() == before.size(),
@@ -2994,14 +3005,18 @@ void TestMessageRewording() {
     const auto nameNew = bytesOf(u"@\0Type with the keys shown.\0The name"sv);
     const auto sahaNew = bytesOf(u"zoom in and out by using\nZR & ZL. But"sv);
     const auto octoNew = bytesOf(u"Move the Left Stick up and down"sv);
+    const auto ravioQuickNew = bytesOf(u"Press + to open your menu or use\nQuick Equip."sv);
+    const auto ravioBtnNew = bytesOf(u"keep\nusing the + Items menu."sv);
     Require(std::equal(lampNew.begin(), lampNew.end(), archive.begin() + static_cast<std::ptrdiff_t>(bodyOff)) &&
                 std::equal(lampNew.begin(), lampNew.end(), archive.end() - static_cast<std::ptrdiff_t>(lampNew.size())),
             "Every copy of the lamp message sends the player to the Items menu");
     Require(std::search(archive.begin(), archive.end(), nameNew.begin(), nameNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), sahaNew.begin(), sahaNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), octoNew.begin(), octoNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), ravioQuickNew.begin(), ravioQuickNew.end()) != archive.end() &&
+                std::search(archive.begin(), archive.end(), ravioBtnNew.begin(), ravioBtnNew.end()) != archive.end() &&
                 std::search(archive.begin(), archive.end(), other.begin(), other.end()) != archive.end(),
-            "Name, Sahasrahla ZR/ZL, and Octoball Left Stick lines are reworded cleanly");
+            "Name, Sahasrahla ZR/ZL, Octoball Left Stick, and Ravio menu lines are reworded cleanly");
     std::vector<uint8_t> tiny{0x45U};
     Require(!AlbwPatchMessageText(tiny) && !AlbwPatchMessageText({}), "A buffer shorter than the wording is safe");
     static_assert(std::is_same_v<decltype(&AlbwPatchMessageText), decltype(StarboardCtr::TitleHooks{}.PatchDecompressedData)>,

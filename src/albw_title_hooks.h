@@ -225,6 +225,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     //     the rolling Rupee odometer from Play Coins and Lost Maiamais.
     //   Probe 1 (bit 1): P_FrameKimo* (stored 64x32) detects Monster Part
     //     counters drawn to the left of Rupees in the Potion Shop.
+    //   Probe 2 (bit 2): II_GameCoin32_00 / II_Kinsuta32_00 (stored 32x32,
+    //     drawn 18x18) detects Play Coins and Lost Maiamai counters cleanly.
     {
         CtrTitleProfile::UpperDrawProbe rupeeProbe{};
         rupeeProbe.SrcLeft = 290.0F; rupeeProbe.SrcTop = -64.0F;
@@ -241,6 +243,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         monsterProbe.MinDrawHeight = 24.0F; monsterProbe.MaxDrawHeight = 40.0F;
         monsterProbe.RequiredTextureWidth = 64U; monsterProbe.RequiredTextureHeight = 32U;
         p.AddUpperDrawProbe(monsterProbe);
+
+        CtrTitleProfile::UpperDrawProbe secondaryCurrencyProbe{};
+        secondaryCurrencyProbe.SrcLeft = 315.0F; secondaryCurrencyProbe.SrcTop = -64.0F;
+        secondaryCurrencyProbe.SrcRight = 365.0F; secondaryCurrencyProbe.SrcBottom = 40.0F;
+        secondaryCurrencyProbe.MinDrawWidth = 14.0F; secondaryCurrencyProbe.MaxDrawWidth = 22.0F;
+        secondaryCurrencyProbe.MinDrawHeight = 14.0F; secondaryCurrencyProbe.MaxDrawHeight = 22.0F;
+        secondaryCurrencyProbe.RequiredTextureWidth = 32U; secondaryCurrencyProbe.RequiredTextureHeight = 32U;
+        p.AddUpperDrawProbe(secondaryCurrencyProbe);
     }
 
     // Upper-screen HUD relocation into the true 16:9 top-left 3.75% safe area
@@ -311,19 +321,36 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.DialogReaction = HudDialogReaction::HideOnBottomDialog;
         p.AddUpperHudRegion(r);
     }
-    // 6. Suppress duplicate upper-screen rolling Rupees when the lifted lower
-    //    Rupee counter is already composed in the top-right corner.
+    // 6. Relocate Potion Shop Monster Part counters (left of Rupees, x<=310)
+    //    cleanly underneath Rupees at (384, 63) before the Rupee suppressor so
+    //    their rightmost digits (x=270..308) are never swallowed.
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 110.0F; r.SrcTop = -64.0F; r.SrcRight = 310.0F; r.SrcBottom = 38.0F;
+        r.MaxDrawWidth = 200.0F; r.MaxDrawHeight = 104.0F;
+        r.AnchorX = 307.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 63.0F;
+        r.Scale = 0.65F; r.WideSide = 1.0F;
+        r.OffscreenSlideMargin = 64.0F;
+        r.RequireUpperProbeMask = 2U;
+        r.SuppressDuringWideOverlay = false;
+        p.AddUpperHudRegion(r);
+    }
+    // 7. Suppress duplicate upper-screen rolling Rupees ONLY when the lifted
+    //    lower Rupee counter is actually present on screen (so post-Cucco Rush
+    //    and minigame payouts fall through cleanly to rule 8).
     {
         CtrTitleProfile::UpperHudRegion r{};
         r.SrcLeft = 270.0F; r.SrcTop = -64.0F; r.SrcRight = 404.0F; r.SrcBottom = 38.0F;
         r.MaxDrawWidth = 136.0F; r.MaxDrawHeight = 104.0F;
         r.Action = UpperHudAction::Suppress;
         r.RequiresLowerHudComposed = true;
+        r.RequireLowerHudPresent = true;
+        r.LowerHudGraceFrames = 2U;
         r.RequireUpperProbeMask = 1U;
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
-    // 7. Relocate upper-screen Rupees to top-right (384, 9) when the lower HUD
+    // 8. Relocate upper-screen Rupees to top-right (384, 9) when the lower HUD
     //    is absent (e.g. post-Cucco Rush or minigame payout banners).
     {
         CtrTitleProfile::UpperHudRegion r{};
@@ -336,7 +363,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
-    // 8. Relocate secondary currencies (Play Coins / Lost Maiamais) cleanly
+    // 9. Relocate secondary currencies (Play Coins / Lost Maiamais) cleanly
     //    aligned underneath the lower-HUD Rupee counter when it is on screen.
     {
         CtrTitleProfile::UpperHudRegion r{};
@@ -346,12 +373,15 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.Scale = 0.65F; r.WideSide = 1.0F;
         r.OffscreenSlideMargin = 64.0F;
         r.RequiresLowerHudComposed = true;
+        r.RequireLowerHudPresent = true;
+        r.LowerHudGraceFrames = 2U;
+        r.RequireUpperProbeMask = 4U;
         r.ExcludeUpperProbeMask = 1U;
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
-    // 9. Relocate secondary currencies (Play Coins / Lost Maiamais) to top-right
-    //    (384, 9) when lower HUD is hidden (e.g. Hint Ghost dialogue).
+    // 10. Relocate secondary currencies (Play Coins / Lost Maiamais) to
+    //     top-right (384, 9) when lower HUD is hidden.
     {
         CtrTitleProfile::UpperHudRegion r{};
         r.SrcLeft = 270.0F; r.SrcTop = -64.0F; r.SrcRight = 404.0F; r.SrcBottom = 38.0F;
@@ -359,20 +389,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 400.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = 1.0F;
         r.OffscreenSlideMargin = 64.0F;
+        r.RequireUpperProbeMask = 4U;
         r.ExcludeUpperProbeMask = 1U;
-        r.SuppressDuringWideOverlay = false;
-        p.AddUpperHudRegion(r);
-    }
-    // 10. Relocate Potion Shop Monster Part counters (left of Rupees) cleanly
-    //     underneath Rupees at (384, 63).
-    {
-        CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 110.0F; r.SrcTop = -64.0F; r.SrcRight = 310.0F; r.SrcBottom = 38.0F;
-        r.MaxDrawWidth = 200.0F; r.MaxDrawHeight = 104.0F;
-        r.AnchorX = 307.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 63.0F;
-        r.Scale = 0.65F; r.WideSide = 1.0F;
-        r.OffscreenSlideMargin = 64.0F;
-        r.RequireUpperProbeMask = 2U;
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
