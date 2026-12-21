@@ -296,8 +296,59 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
     const uint64_t gen = StarboardCtr::TitleOverlayAssetGeneration();
     const std::string activeLang = StarboardCtr::TitleActiveLanguageCode();
     if (atlas.Tried && atlas.AssetGen == gen) {
-        if (!HasLocalizedStringsFor(activeLang)) {
-            EnsureLocalizedStrings(regionCode);
+        if (HasLocalizedStringsFor(activeLang)) {
+            return;
+        }
+        // Language changed after atlas warm: reload MSBT strings asynchronously
+        // on the background staging worker so switching languages never stalls
+        // the live frame loop.
+        AlbwIconAtlasStaging& langStaging = IconAtlasStaging();
+        std::thread prevLangWorker;
+        bool launchLangWorker = false;
+        {
+            std::unique_lock<std::mutex> lock(langStaging.Mutex);
+            if (langStaging.Ready && langStaging.Strings.has_value() &&
+                langStaging.Strings->LoadedLanguage == activeLang) {
+                auto loaded = std::move(*langStaging.Strings);
+                langStaging.Strings.reset();
+                langStaging.Ready = false;
+                lock.unlock();
+                AdoptLocalizedStrings(std::move(loaded));
+                return;
+            }
+            if (!langStaging.InFlight) {
+                prevLangWorker = std::move(langStaging.Worker);
+                langStaging.InFlight = true;
+                langStaging.Ready = false;
+                langStaging.Cancel.store(false, std::memory_order_relaxed);
+                launchLangWorker = true;
+            }
+        }
+        if (launchLangWorker) {
+            if (prevLangWorker.joinable()) {
+                prevLangWorker.join();
+            }
+            std::thread spawned([regionCode, activeLang]() {
+                AlbwIconAtlasStaging& st = IconAtlasStaging();
+                try {
+                    std::optional<AlbwLocalizedStrings> loaded;
+                    if (!st.Cancel.load(std::memory_order_relaxed)) {
+                        loaded = LoadAlbwLocalizedStringsFor(regionCode, activeLang);
+                    }
+                    std::lock_guard<std::mutex> guard(st.Mutex);
+                    if (!st.Cancel.load(std::memory_order_relaxed) && loaded.has_value()) {
+                        st.Strings = std::move(loaded);
+                        st.Ready = true;
+                    }
+                    st.InFlight = false;
+                } catch (...) {
+                    std::lock_guard<std::mutex> guard(st.Mutex);
+                    st.InFlight = false;
+                }
+                st.ReadyCv.notify_all();
+            });
+            std::lock_guard<std::mutex> lock(langStaging.Mutex);
+            langStaging.Worker = std::move(spawned);
         }
         return;
     }

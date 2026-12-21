@@ -801,8 +801,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
     const float width = canvas.Width();
     const float height = canvas.Height();
     const float s = height / 720.0F;
-    EnsureIconAtlas(shared.Snapshot.Region,
-                    menu.Tab == AlbwMenuTab::Items || menu.Tab == AlbwMenuTab::Gear);
+    EnsureIconAtlas(shared.Snapshot.Region, false);
 
     const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (shared.Snapshot.WarpActive || menu.WarpPending);
     if (warpMode && menu.WarpConfirmedLatched) {
