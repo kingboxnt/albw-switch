@@ -270,6 +270,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 155.5F;
         r.ExcludeUpperProbeMask = 8U;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -282,6 +284,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.ExcludeUpperProbeMask = 8U;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -294,6 +298,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 38.3F; r.AnchorY = 202.8F; r.TargetX = 37.0F; r.TargetY = 22.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 205.5F;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -306,6 +312,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 38.3F; r.AnchorY = 218.8F; r.TargetX = 37.0F; r.TargetY = 9.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 220.2F;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -405,6 +413,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SrcLeft = 2.0F; r.SrcTop = 200.0F; r.SrcRight = 205.0F; r.SrcBottom = 340.0F;
         r.MaxDrawWidth = 200.0F; r.MaxDrawHeight = 52.0F;
         r.Action = UpperHudAction::Suppress;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
     }
@@ -414,6 +424,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 104.0F; r.MinDrawHeight = 14.0F;
         r.Action = UpperHudAction::Suppress;
         r.ExcludeUpperProbeMask = 8U;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
     }
@@ -510,10 +522,12 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.PopupTransform.ProbeMinTop = 0.0F;
     p.PopupTransform.ProbeMaxBottom = 225.0F;
     p.PopupTransform.ChildPadLeft = 24.0F;
-    p.PopupTransform.ChildPadRight = 8.0F;
+    p.PopupTransform.ChildPadRight = 18.0F;
     p.PopupTransform.ChildPadTop = 16.0F;
     p.PopupTransform.ChildPadBottom = 16.0F;
     p.PopupTransform.Scale = 0.56F;
+    p.PopupTransform.AnchorY = 0.0F;
+    p.PopupTransform.AnchorProbeIndex = 4; // enlarged selected pin probe below
     p.PopupTransform.ClampLeft = 10.0F;
     p.PopupTransform.ClampTop = 6.0F;
     p.PopupTransform.ClampRight = 248.0F;
@@ -549,6 +563,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         shade.MinWidth = 319.0F; shade.MaxWidth = 321.0F;
         shade.MinHeight = 239.0F; shade.MaxHeight = 241.0F;
         p.AddLowerDrawProbe(shade);
+        // Probe 4: enlarged selected pin (64x32 texture, ~35.2x70.4 px) drawn right
+        // before Gm_PinMenuWindow so PopupTransform locks its pointer tail onto the pin.
+        CtrTitleProfile::LowerDrawProbe selectedPin{};
+        selectedPin.TextureWidth = 64U; selectedPin.TextureHeight = 32U;
+        selectedPin.MinWidth = 28.0F; selectedPin.MaxWidth = 44.0F;
+        selectedPin.MinHeight = 56.0F; selectedPin.MaxHeight = 84.0F;
+        p.AddLowerDrawProbe(selectedPin);
     }
 
     // Title screen prompt ("Press A", lower screen [125..194, 114..131]):

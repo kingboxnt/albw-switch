@@ -2126,7 +2126,7 @@ void TestNativeMenuPauseHold() {
 void TestNativeMenuMapMarks() {
     using Input = StarboardCtr::TitleOverlayInput;
     const auto profile = SelectProfile(0x00040000000EC400ULL);
-    Require(profile.LowerDrawProbeCount == 4U &&
+    Require(profile.LowerDrawProbeCount == 5U &&
                 profile.LowerDrawProbes[kAlbwProbeLowerShade].AcceptsTexture(8U, 8U) &&
                 profile.LowerDrawProbes[kAlbwProbeLowerShade].AcceptsSize(320.0F, 240.0F) &&
                 !profile.LowerDrawProbes[kAlbwProbeMapPicture].AcceptsSize(320.0F, 240.0F) &&
@@ -2138,8 +2138,11 @@ void TestNativeMenuMapMarks() {
                 profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsTexture(16U, 16U) &&
                 profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(12.8F, 12.8F) &&
                 profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(15.9F, 15.9F) &&
-                !profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(28.8F, 28.8F),
-            "The profile asks for the map picture, pins, the cross and the shade, in the order the menu reads them");
+                !profile.LowerDrawProbes[kAlbwProbeMapObjective].AcceptsSize(28.8F, 28.8F) &&
+                profile.LowerDrawProbes[4].AcceptsTexture(64U, 32U) &&
+                profile.LowerDrawProbes[4].AcceptsSize(35.2F, 70.4F) &&
+                profile.PopupTransform.AnchorProbeIndex == 4,
+            "The profile asks for the map picture, pins, the cross, the shade, and the enlarged pin anchor");
 
     Input in{};
     AlbwMapView view = AlbwReadMapView(in);
