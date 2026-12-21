@@ -14,14 +14,16 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Fast Travel", "Fly Here", "Select Weather Vane",
         "Zoom In", "Zoom Out", "Place Pin", "Edit Pin", "Colour", "Delete", "Select Floor",
         "Pieces", "Found", "Held", "Great Spin Learned", "Sage Rescued",
+        "Equip your items.", "View your gear.",
     };
     static constexpr AlbwChromeLabels kDe{
-        "Items", "Status", "System", "Karte", "Men\xC3\xBC", "Zur\xC3\xBC\x63k", "Abbruch",
+        "Items", "Status", "System", "Karte", "Men\xC3\xBC", "Zur\xC3\xBC""ck", "Abbruch",
         "Weiter", "Optionen", "Zum Titelbild",
         "Geliehen", "Upgrade", "Flasche", "Y belegen", "X belegen", "OK",
         "Reisen", "Hierher", "Wetterhahn w\xC3\xA4hlen",
         "Zoom +", "Zoom -", "Pin setzen", "Pin \xC3\xA4ndern", "Farbe", "L\xC3\xB6schen", "Etage",
-        "Teile", "gefunden", "Besitz", "Gro\xC3\x9F\x65 Wirbelattacke", "Weiser gerettet",
+        "Teile", "gefunden", "Besitz", "Gro\xC3\x9F""e Wirbelattacke", "Weiser gerettet",
+        "Items ausr\xC3\xBCsten.", "Ausr\xC3\xBCstung ansehen.",
     };
     static constexpr AlbwChromeLabels kFr{
         "Objets", "Statut", "Syst\xC3\xA8me", "Carte", "Menu", "Fermer", "Annuler",
@@ -30,6 +32,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Voyager", "Voler ici", "Choisir girouette",
         "Zoom +", "Zoom -", "Placer", "Modifier", "Couleur", "Effacer", "\xC3\x89tage",
         "fragments", "trouv\xC3\xA9s", "En poche", "Grande attaque", "Sage sauv\xC3\xA9",
+        "\xC3\x89quiper vos objets.", "Voir votre \xC3\xA9quipement.",
     };
     static constexpr AlbwChromeLabels kEs{
         "Objetos", "Equipo", "Sistema", "Mapa", "Men\xC3\xBA", "Cerrar", "Cancelar",
@@ -38,6 +41,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Viajar", "Volar aqu\xC3\xAD", "Elegir veleta",
         "Acercar", "Alejar", "Poner pin", "Editar pin", "Color", "Borrar", "Planta",
         "piezas", "hallados", "Tienes", "Gran ataque", "Sabio rescatado",
+        "Equipa tus objetos.", "Ver tu equipo.",
     };
     static constexpr AlbwChromeLabels kIt{
         "Oggetti", "Stato", "Sistema", "Mappa", "Menu", "Chiudi", "Annulla",
@@ -46,11 +50,68 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Viaggia", "Vola qui", "Scegli segnavento",
         "Zoom +", "Zoom -", "Metti pin", "Modifica", "Colore", "Elimina", "Piano",
         "frammenti", "trovati", "Posseduti", "Grande attacco", "Saggio salvato",
+        "Assegna i tuoi oggetti.", "Guarda l'equipaggiamento.",
+    };
+    static constexpr AlbwChromeLabels kNl{
+        "Voorwerpen", "Uitrusting", "Systeem", "Kaart", "Menu", "Sluiten", "Annuleren",
+        "Doorgaan", "Instellingen", "Naar titelscherm",
+        "Gehuurd", "Verbeterd", "Fles", "Kies Y", "Kies X", "OK",
+        "Reizen", "Vlieg hierheen", "Kies windvaan",
+        "Zoom +", "Zoom -", "Pin plaatsen", "Pin bewerken", "Kleur", "Wissen", "Verdieping",
+        "delen", "gevonden", "In bezit", "Grote wervelaanval", "Wijze gered",
+        "Rust voorwerpen uit.", "Bekijk je uitrusting.",
+    };
+    static constexpr AlbwChromeLabels kPt{
+        "Itens", "Equipamento", "Sistema", "Mapa", "Menu", "Fechar", "Cancelar",
+        "Continuar", "Defini\xC3\xA7\xC3\xB5""es", "Voltar ao t\xC3\xADtulo",
+        "Alugado", "Melhorado", "Frasco", "Equipar Y", "Equipar X", "Confirmar",
+        "Viajar", "Voar para c\xC3\xA1", "Escolher catavento",
+        "Zoom +", "Zoom -", "Colocar pin", "Editar pin", "Cor", "Apagar", "Andar",
+        "pe\xC3\xA7""as", "encontrados", "Em posse", "Grande ataque", "S\xC3\xA1""bio salvo",
+        "Equipa os teus itens.", "Ver o teu equipamento.",
+    };
+    static constexpr AlbwChromeLabels kJa{
+        "\xE3\x82\xA2\xE3\x82\xA4\xE3\x83\x86\xE3\x83\xA0",
+        "\xE8\xA3\x85\xE5\x82\x99",
+        "\xE3\x82\xB7\xE3\x82\xB9\xE3\x83\x86\xE3\x83\xA0",
+        "\xE3\x83\x9E\xE3\x83\x83\xE3\x83\x97",
+        "\xE3\x83\xA1\xE3\x83\x8B\xE3\x83\xA5\xE3\x83\xBC",
+        "\xE9\x96\x89\xE3\x81\x98\xE3\x82\x8B",
+        "\xE3\x82\xAD\xE3\x83\xA3\xE3\x83\xB3\xE3\x82\xBB\xE3\x83\xAB",
+        "\xE3\x81\xA4\xE3\x81\xA5\xE3\x81\x91\xE3\x82\x8B",
+        "\xE8\xA8\xAD\xE5\xAE\x9A",
+        "\xE3\x82\xBF\xE3\x82\xA4\xE3\x83\x88\xE3\x83\xAB\xE3\x81\xB8\xE6\x88\xBB\xE3\x82\x8B",
+        "\xE3\x83\xAC\xE3\x83\xB3\xE3\x82\xBF\xE3\x83\xAB",
+        "\xE5\xBC\xB7\xE5\x8C\x96\xE6\xB8\x88\xE3\x81\xBF",
+        "\xE3\x83\x93\xE3\x83\xB3",
+        "Y\xE3\x81\xAB\xE8\xA3\x85\xE5\x82\x99",
+        "X\xE3\x81\xAB\xE8\xA3\x85\xE5\x82\x99",
+        "\xE6\xB1\xBA\xE5\xAE\x9A",
+        "\xE3\x83\x95\xE3\x82\xA1\xE3\x82\xB9\xE3\x83\x88\xE3\x83\x88\xE3\x83\xA9\xE3\x83\x99\xE3\x83\xAB",
+        "\xE3\x81\x93\xE3\x81\x93\xE3\x81\xB8\xE9\xA3\x9B\xE3\x81\xB6",
+        "\xE9\xA2\xA8\xE8\xA6\x8B\xE9\xB6\x8F\xE3\x82\x92\xE9\x81\xB8\xE3\x81\xB6",
+        "\xE6\x8B\xA1\xE5\xA4\xA7",
+        "\xE7\xB8\xAE\xE5\xB0\x8F",
+        "\xE3\x83\x94\xE3\x83\xB3\xE3\x82\x92\xE7\xBD\xAE\xE3\x81\x8F",
+        "\xE3\x83\x94\xE3\x83\xB3\xE7\xB7\xA8\xE9\x9B\x86",
+        "\xE8\x89\xB2",
+        "\xE5\x89\x8A\xE9\x99\xA4",
+        "\xE9\x9A\x8E\xE3\x82\x92\xE9\x81\xB8\xE3\x81\xB6",
+        "\xE3\x81\x8B\xE3\x81\x91\xE3\x82\x89",
+        "\xE7\x99\xBA\xE8\xA6\x8B",
+        "\xE6\x89\x80\xE6\x8C\x81",
+        "\xE5\xA4\xA7\xE5\x9B\x9E\xE8\xBB\xA2\xE6\x96\xAC\xE3\x82\x8A\xE7\xBF\x92\xE5\xBE\x97",
+        "\xE8\xB3\xA2\xE8\x80\x85\xE6\x95\x91\xE5\x87\xBA",
+        "\xE3\x82\xA2\xE3\x82\xA4\xE3\x83\x86\xE3\x83\xA0\xE3\x82\x92\xE8\xA3\x85\xE5\x82\x99\xE3\x81\x97\xE3\x81\xBE\xE3\x81\x99\xE3\x80\x82",
+        "\xE8\xA3\x85\xE5\x82\x99\xE3\x82\x92\xE7\xA2\xBA\xE8\xAA\x8D\xE3\x81\x97\xE3\x81\xBE\xE3\x81\x99\xE3\x80\x82",
     };
     if (lang == "de") return kDe;
     if (lang == "fr") return kFr;
     if (lang == "es") return kEs;
     if (lang == "it") return kIt;
+    if (lang == "nl") return kNl;
+    if (lang == "pt") return kPt;
+    if (lang == "ja") return kJa;
     return kEn;
 }
 
@@ -370,7 +431,8 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
         }
     } else {
         const std::string_view prompt =
-            !strings.BannerItems.empty() ? std::string_view(strings.BannerItems) : std::string_view("Equip your items.");
+            !strings.BannerItems.empty() ? std::string_view(strings.BannerItems)
+                                         : ActiveChromeLabels().BannerItemsFallback;
         DrawCentredText(canvas, TitleOverlayFont::Title, 20.0F * s, card.X + card.W * 0.5F,
                         card.Y + card.H * 0.44F, palette.TextSoft, prompt);
     }
@@ -603,7 +665,8 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
         }
     } else {
         const std::string_view prompt =
-            !strings.BannerGear.empty() ? std::string_view(strings.BannerGear) : std::string_view("View your gear.");
+            !strings.BannerGear.empty() ? std::string_view(strings.BannerGear)
+                                        : ActiveChromeLabels().BannerGearFallback;
         DrawCentredText(canvas, TitleOverlayFont::Title, 21.0F * s, card.X + card.W * 0.5F,
                         card.Y + card.H * 0.46F, palette.TextSoft, prompt);
     }

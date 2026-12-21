@@ -1435,6 +1435,8 @@ struct AlbwChromeLabels {
     std::string_view HeldFmt;
     std::string_view GreatSpinLearned;
     std::string_view SageRescued;
+    std::string_view BannerItemsFallback;
+    std::string_view BannerGearFallback;
 };
 
 [[nodiscard]] const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexcept;

@@ -370,6 +370,8 @@ inline AlbwLocalizedStrings& LocalizedStrings() noexcept {
                 candidates.emplace_back("EU_Spanish/LanguageBoot.szs");
                 candidates.emplace_back("US_Spanish/LanguageBoot.szs");
             }
+        } else if (code == "ja") {
+            candidates.emplace_back("JP_Japanese/LanguageBoot.szs");
         } else if (code == "en") {
             if (preferUs) {
                 candidates.emplace_back("US_English/LanguageBoot.szs");
@@ -380,7 +382,7 @@ inline AlbwLocalizedStrings& LocalizedStrings() noexcept {
             }
         }
     };
-    if (!lang.empty() && lang != "ja") {
+    if (!lang.empty()) {
         addLang(lang);
     }
     addLang("en");
