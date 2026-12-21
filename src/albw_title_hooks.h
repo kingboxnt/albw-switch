@@ -572,9 +572,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerDrawProbe(selectedPin);
     }
 
-    // Title screen prompt ("Press A", lower screen [125..194, 114..131]):
-    // lifted under the logo. Only its own small glyph draws, only while the
-    // logo is up, so the file menu that follows never matches.
+    // Title screen prompt ("Press A" / "Appuyez sur A" / Japanese prompt,
+    // lower screen y=114..131): lifted under the logo. Horizontal bounds cover
+    // wider French and Japanese prompts cleanly while MaxTexturedDraws=16 and
+    // RequireUpperOverlay ensure File Select never matches.
     {
         CtrTitleProfile::LowerScreenAutoModeRule prompt{};
         prompt.Action = LowerScreenAutoAction::SubtitleStrip;
@@ -582,14 +583,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         prompt.MaxTexturedDraws = 16U;
         prompt.RequireNoLowerHudMatch = true;
         prompt.RequireUpperOverlay = true;
-        prompt.ProbeLeft = 100.0F; prompt.ProbeTop = 104.0F;
-        prompt.ProbeRight = 220.0F; prompt.ProbeBottom = 140.0F;
-        prompt.MaxProbeDrawWidth = 110.0F; prompt.MaxProbeDrawHeight = 30.0F;
-        prompt.SubtitleSpec.SrcLeft = 100.0F;
+        prompt.ProbeLeft = 30.0F; prompt.ProbeTop = 104.0F;
+        prompt.ProbeRight = 290.0F; prompt.ProbeBottom = 140.0F;
+        prompt.MaxProbeDrawWidth = 240.0F; prompt.MaxProbeDrawHeight = 30.0F;
+        prompt.SubtitleSpec.SrcLeft = 30.0F;
         prompt.SubtitleSpec.SrcTop = 104.0F;
-        prompt.SubtitleSpec.SrcRight = 220.0F;
+        prompt.SubtitleSpec.SrcRight = 290.0F;
         prompt.SubtitleSpec.SrcBottom = 140.0F;
-        prompt.SubtitleSpec.MaxDrawWidth = 110.0F;
+        prompt.SubtitleSpec.MaxDrawWidth = 240.0F;
         prompt.SubtitleSpec.MaxDrawHeight = 30.0F;
         prompt.SubtitleSpec.TargetCenterX = 200.0F;
         prompt.SubtitleSpec.TargetBottomY = 215.6F;

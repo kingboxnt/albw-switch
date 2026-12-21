@@ -174,6 +174,30 @@ inline void DrawCentredText(StarboardCtr::TitleOverlayCanvas& canvas, StarboardC
     canvas.Text(font, size, cx - measured.W * 0.5F, y, colour, text);
 }
 
+inline void DrawFittedCentredText(StarboardCtr::TitleOverlayCanvas& canvas, StarboardCtr::TitleOverlayFont font,
+                                  float maxSize, float minSize, float cx, float cy, float maxWidth,
+                                  uint32_t colour, std::string_view text) {
+    float size = maxSize;
+    auto measured = canvas.MeasureText(font, size, text);
+    if (maxWidth > 0.0F && measured.W > maxWidth && measured.W > 0.0F) {
+        size = std::max(minSize, maxSize * (maxWidth / measured.W));
+        measured = canvas.MeasureText(font, size, text);
+    }
+    canvas.Text(font, size, cx - measured.W * 0.5F, cy - measured.H * 0.5F, colour, text);
+}
+
+inline void DrawFittedLeftText(StarboardCtr::TitleOverlayCanvas& canvas, StarboardCtr::TitleOverlayFont font,
+                               float maxSize, float minSize, float x, float cy, float maxWidth,
+                               uint32_t colour, std::string_view text) {
+    float size = maxSize;
+    auto measured = canvas.MeasureText(font, size, text);
+    if (maxWidth > 0.0F && measured.W > maxWidth && measured.W > 0.0F) {
+        size = std::max(minSize, maxSize * (maxWidth / measured.W));
+        measured = canvas.MeasureText(font, size, text);
+    }
+    canvas.Text(font, size, x, cy - measured.H * 0.5F, colour, text);
+}
+
 inline void DrawDecoCorners(StarboardCtr::TitleOverlayCanvas& canvas, const StarboardCtr::TitleOverlayRect& r,
                             float cornerSize, float alpha = 0.85F) {
     const AlbwIconAtlas& atlas = IconAtlas();
@@ -273,7 +297,9 @@ inline void DrawHeaderPill(StarboardCtr::TitleOverlayCanvas& canvas, const MenuP
     if (!iconName.empty() && DrawIcon(canvas, iconName, tx + 10.0F * s, cy, 22.0F * s)) {
         tx += 24.0F * s;
     }
-    canvas.Text(StarboardCtr::TitleOverlayFont::Title, 19.0F * s, tx, cy - 11.5F * s, palette.Text, label);
+    const float maxLabelW = std::max(32.0F * s, (rect.X + rect.W - 12.0F * s) - tx);
+    DrawFittedLeftText(canvas, StarboardCtr::TitleOverlayFont::Title, 19.0F * s, 11.5F * s,
+                       tx, cy, maxLabelW, palette.Text, label);
 }
 
 inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette,
@@ -283,7 +309,6 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
     namespace B = StarboardCtr::TitleOverlayButton;
     const AlbwMenuState& menu = shared.Menu;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
-    const AlbwLocalizedStrings& strings = LocalizedStrings();
 
     // Left (~63%): Authentic carved-stone & warm parchment 5x4 item grid.
     const float columnWidth = std::round(std::min(378.0F * s, body.W * 0.355F));
@@ -363,6 +388,8 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
     canvas.StrokeRect(card, palette.PanelEdge, 12.0F * s, 2.0F * s);
     DrawDecoCorners(canvas, card, 20.0F * s, 0.72F);
 
+    std::lock_guard<std::mutex> strLock(LocalizedStringsMutex());
+    const AlbwLocalizedStrings& strings = LocalizedStrings();
     const AlbwMenuItemSpec& curSpec = kAlbwMenuItems[static_cast<size_t>(std::clamp(menu.Cursor, 0, kAlbwMenuCells - 1))];
     const AlbwItemDisplayInfo info = AlbwResolveItemDisplay(snapshot, curSpec, strings);
     if (info.Owned) {
@@ -433,8 +460,9 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
         const std::string_view prompt =
             !strings.BannerItems.empty() ? std::string_view(strings.BannerItems)
                                          : ActiveChromeLabels().BannerItemsFallback;
-        DrawCentredText(canvas, TitleOverlayFont::Title, 20.0F * s, card.X + card.W * 0.5F,
-                        card.Y + card.H * 0.44F, palette.TextSoft, prompt);
+        DrawFittedCentredText(canvas, TitleOverlayFont::Title, 20.0F * s, 13.0F * s, card.X + card.W * 0.5F,
+                              card.Y + card.H * 0.48F, std::max(80.0F * s, card.W - 28.0F * s),
+                              palette.TextSoft, prompt);
     }
 }
 
@@ -443,7 +471,6 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
                         double seconds) {
     using StarboardCtr::TitleOverlayFont;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
-    const AlbwLocalizedStrings& strings = LocalizedStrings();
     const int selected = std::clamp(shared.Menu.GearCursor, 0, kAlbwCollectSlotCount - 1);
 
     // Cohesive Switch-remake widescreen split matching the Items tab:
@@ -580,6 +607,8 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
     canvas.StrokeRect(card, palette.PanelEdge, 12.0F * s, 2.0F * s);
     DrawDecoCorners(canvas, card, 20.0F * s, 0.72F);
 
+    std::lock_guard<std::mutex> strLock(LocalizedStringsMutex());
+    const AlbwLocalizedStrings& strings = LocalizedStrings();
     if (selectedInfo.Visible) {
         const bool isSage = (selectedInfo.Zone == AlbwCollectZone::Sage);
         const float boxH = std::round((isSage ? 124.0F : 96.0F) * s);
@@ -638,7 +667,9 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
             badgeCol = palette.BadgeBottle;
         }
         if (!badgeText.empty()) {
-            const float bw = canvas.MeasureText(TitleOverlayFont::Text, 14.0F * s, badgeText).W + 20.0F * s;
+            const float maxPillW = std::max(80.0F * s, card.W - 28.0F * s);
+            const float rawBw = canvas.MeasureText(TitleOverlayFont::Text, 14.0F * s, badgeText).W + 20.0F * s;
+            const float bw = std::min(maxPillW, rawBw);
             const StarboardCtr::TitleOverlayRect pill{
                 std::round(card.X + (card.W - bw) * 0.5F),
                 titleY + 34.0F * s,
@@ -647,8 +678,10 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
             };
             canvas.FillRect(pill, badgeCol, 12.0F * s);
             canvas.StrokeRect(pill, palette.PanelEdgeSoft, 12.0F * s, 1.2F * s);
-            DrawCentredText(canvas, TitleOverlayFont::Text, 14.0F * s, pill.X + pill.W * 0.5F, pill.Y + 4.0F * s,
-                            selectedInfo.ShowGreatSpinBadge ? palette.BarText : palette.Text, badgeText);
+            DrawFittedCentredText(canvas, TitleOverlayFont::Text, 14.0F * s, 10.5F * s,
+                                  pill.X + pill.W * 0.5F, pill.Y + pill.H * 0.5F,
+                                  std::max(40.0F * s, pill.W - 14.0F * s),
+                                  selectedInfo.ShowGreatSpinBadge ? palette.BarText : palette.Text, badgeText);
             divY = pill.Y + pill.H + 14.0F * s;
         }
 
@@ -667,8 +700,9 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
         const std::string_view prompt =
             !strings.BannerGear.empty() ? std::string_view(strings.BannerGear)
                                         : ActiveChromeLabels().BannerGearFallback;
-        DrawCentredText(canvas, TitleOverlayFont::Title, 21.0F * s, card.X + card.W * 0.5F,
-                        card.Y + card.H * 0.46F, palette.TextSoft, prompt);
+        DrawFittedCentredText(canvas, TitleOverlayFont::Title, 21.0F * s, 13.0F * s, card.X + card.W * 0.5F,
+                              card.Y + card.H * 0.50F, std::max(80.0F * s, card.W - 28.0F * s),
+                              palette.TextSoft, prompt);
     }
 }
 
@@ -694,11 +728,10 @@ inline void DrawSystemTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPa
         canvas.FillRect(card, isSel ? palette.CardBg : palette.WoodDark, 14.0F * s);
         canvas.StrokeRect(card, isSel ? palette.Accent : palette.PanelEdgeSoft, 14.0F * s,
                           isSel ? 2.5F * s : 1.5F * s);
-        const float fontSize = 25.0F * s;
-        const float textH = canvas.MeasureText(TitleOverlayFont::Title, fontSize, kOptions[static_cast<size_t>(i)]).H;
-        const float textY = card.Y + (card.H - textH) * 0.5F;
-        DrawCentredText(canvas, TitleOverlayFont::Title, fontSize, card.X + card.W * 0.5F, textY,
-                        isSel ? palette.Accent : palette.Text, kOptions[static_cast<size_t>(i)]);
+        DrawFittedCentredText(canvas, TitleOverlayFont::Title, 25.0F * s, 15.0F * s,
+                              card.X + card.W * 0.5F, card.Y + card.H * 0.5F,
+                              std::max(80.0F * s, card.W - 28.0F * s),
+                              isSel ? palette.Accent : palette.Text, kOptions[static_cast<size_t>(i)]);
         if (isSel) {
             DrawCursor(canvas, palette, card, s, seconds);
         }
@@ -973,8 +1006,10 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             if (!active) {
                 canvas.StrokeRect(r, palette.PanelEdgeSoft, pillH * 0.5F, 1.4F * s);
             }
-            DrawCentredText(canvas, TitleOverlayFont::Title, 21.0F * s, r.X + r.W * 0.5F, r.Y + 4.5F * s,
-                            active ? palette.BarText : palette.TextSoft, kPauseTabs[i]);
+            DrawFittedCentredText(canvas, TitleOverlayFont::Title, 21.0F * s, 12.5F * s,
+                                  r.X + r.W * 0.5F, r.Y + r.H * 0.5F,
+                                  std::max(44.0F * s, r.W - 18.0F * s),
+                                  active ? palette.BarText : palette.TextSoft, kPauseTabs[i]);
         }
         canvas.ButtonGlyph(B::L, tabsX - 26.0F * s, tabY + pillH * 0.5F, 26.0F * s);
         canvas.ButtonGlyph(B::R, tabsX + tabsW + 26.0F * s, tabY + pillH * 0.5F, 26.0F * s);
@@ -1008,14 +1043,15 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             const bool noVanes = shared.Snapshot.WarpActive && shared.Snapshot.WarpUnlockedCount == 0U &&
                                  shared.Snapshot.WarpMapState == 1U;
             if (noVanes) {
-                const auto msgSz = canvas.MeasureText(TitleOverlayFont::Title, 17.5F * s, warpNoVanesStr);
-                const float w = std::min(panel.W - 44.0F * s, msgSz.W + 44.0F * s);
+                const float rawW = canvas.MeasureText(TitleOverlayFont::Title, 17.5F * s, warpNoVanesStr).W;
+                const float w = std::min(panel.W - 44.0F * s, rawW + 44.0F * s);
                 const StarboardCtr::TitleOverlayRect box{
                     std::round(bannerCx - w * 0.5F), std::round(bannerY), std::round(w), std::round(bannerH)};
                 canvas.FillRect(box, Rgba(24, 16, 10, 238), bannerH * 0.5F);
                 canvas.StrokeRect(box, palette.PanelEdgeSoft, bannerH * 0.5F, 1.6F * s);
-                DrawCentredText(canvas, TitleOverlayFont::Title, 17.5F * s, bannerCx,
-                                box.Y + (box.H - msgSz.H) * 0.5F, palette.Text, warpNoVanesStr);
+                DrawFittedCentredText(canvas, TitleOverlayFont::Title, 17.5F * s, 12.0F * s, bannerCx,
+                                      box.Y + box.H * 0.5F, std::max(80.0F * s, box.W - 28.0F * s),
+                                      palette.Text, warpNoVanesStr);
             } else if (warpVaneSelected) {
                 const std::string_view destName = shared.Snapshot.WarpDestinationText();
                 const bool hasDest = !destName.empty();
@@ -1096,40 +1132,43 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             if (leftW >= 125.0F * s) {
                 const float hx = panel.X + 20.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
+                const float maxLeftTxt = std::max(40.0F * s, (layout.MapRect.X - 8.0F * s) - (hx + 36.0F * s));
                 if (shared.Snapshot.PinMenuOpen) {
                     canvas.ButtonGlyph(B::L, hx + 16.0F * s, hy, 24.0F * s);
                     canvas.ButtonGlyph(B::R, hx + 44.0F * s, hy, 24.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 64.0F * s, hy - 9.0F * s,
-                                palette.TextSoft, tr.PinColor);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 64.0F * s, hy,
+                                       std::max(32.0F * s, (layout.MapRect.X - 8.0F * s) - (hx + 64.0F * s)),
+                                       palette.TextSoft, tr.PinColor);
                     canvas.ButtonGlyph(B::B, hx + 16.0F * s, hy + 34.0F * s, 24.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy + 25.0F * s,
-                                palette.TextSoft, tr.Close);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 36.0F * s,
+                                       hy + 34.0F * s, maxLeftTxt, palette.TextSoft, tr.Close);
                 } else {
                     canvas.ButtonGlyph(menu.ZoomInGlyph, hx + 16.0F * s, hy, 24.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy - 9.0F * s, palette.TextSoft,
-                                tr.ZoomIn);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 36.0F * s, hy,
+                                       maxLeftTxt, palette.TextSoft, tr.ZoomIn);
                     canvas.ButtonGlyph(menu.ZoomOutGlyph, hx + 16.0F * s, hy + 34.0F * s, 24.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy + 25.0F * s, palette.TextSoft,
-                                tr.ZoomOut);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 36.0F * s,
+                                       hy + 34.0F * s, maxLeftTxt, palette.TextSoft, tr.ZoomOut);
                 }
             }
             if (rightW >= 125.0F * s) {
                 const float hx = rightX + 8.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
+                const float maxRightTxt = std::max(40.0F * s, (panel.X + panel.W - 10.0F * s) - (hx + 32.0F * s));
                 if (shared.Snapshot.PinMenuOpen) {
                     canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s,
-                                palette.TextSoft, tr.PinDelete);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 32.0F * s, hy,
+                                       maxRightTxt, palette.TextSoft, tr.PinDelete);
                     canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s,
-                                palette.TextSoft, tr.EditPin);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 32.0F * s,
+                                       hy + 34.0F * s, maxRightTxt, palette.TextSoft, tr.EditPin);
                 } else {
                     canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
-                                tr.PlacePin);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 32.0F * s, hy,
+                                       maxRightTxt, palette.TextSoft, tr.PlacePin);
                     canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
-                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s, palette.TextSoft,
-                                tr.EditPin);
+                    DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 32.0F * s,
+                                       hy + 34.0F * s, maxRightTxt, palette.TextSoft, tr.EditPin);
                 }
             }
         } else {
@@ -1138,9 +1177,10 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             if (rightW >= 125.0F * s) {
                 const float hx = rightX + 8.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 30.0F * s;
+                const float maxRightTxt = std::max(40.0F * s, (panel.X + panel.W - 10.0F * s) - (hx + 32.0F * s));
                 canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy, 22.0F * s);
-                canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
-                            tr.SelectFloor);
+                DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 32.0F * s, hy,
+                                   maxRightTxt, palette.TextSoft, tr.SelectFloor);
             }
         }
         break;
@@ -1156,7 +1196,8 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         if (menu.Tab == AlbwMenuTab::Items) {
             canvas.ButtonGlyph(B::Y, lx, cy, 22.0F * s);
             canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.EquipY);
-            lx += 132.0F * s;
+            const float yLblW = canvas.MeasureText(TitleOverlayFont::Text, 16.0F * s, tr.EquipY).W;
+            lx += std::max(132.0F * s, 16.0F * s + yLblW + 34.0F * s);
             const float xAlpha = shared.Snapshot.XUnlocked() ? 1.0F : 0.42F;
             canvas.ButtonGlyph(B::X, lx, cy, 22.0F * s, xAlpha);
             canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s,

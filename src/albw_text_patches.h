@@ -28,7 +28,7 @@ inline std::atomic<bool>& AlbwTriggersAsShouldersTextFlag() noexcept {
     return flag;
 }
 
-inline constexpr std::array<AlbwTextReplacement, 31U> kAlbwCommonTextReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 34U> kAlbwCommonTextReplacements{{
     // English: Getting the lamp.
     {u"Equip it\non the Touch Screen.", u"Equip it\nfrom the Items menu."},
     // English: The Maiamai Map icon on the map page.
@@ -58,6 +58,7 @@ inline constexpr std::array<AlbwTextReplacement, 31U> kAlbwCommonTextReplacement
     {u"Tapez un nom sur l'\u00E9cran.", u"Tapez un nom au clavier !"},
     // Spanish
     {u"pulsa el bot\u00F3n START.", u"pulsa el bot\u00F3n [ + ]."},
+    {u"oprime el bot\u00F3n START.", u"oprime el bot\u00F3n [ + ]."},
     {u"Utiliza la pantalla t\u00E1ctil", u"Usa el men\u00FA de Objetos (+)"},
     {u"Escribe en la pantalla t\u00E1ctil.", u"Escribe con el teclado virtual"},
     {u"con el bot\u00F3n deslizante!", u"con la palanca izquierda"},
@@ -70,11 +71,14 @@ inline constexpr std::array<AlbwTextReplacement, 31U> kAlbwCommonTextReplacement
     {u"il pad scorrevole!", u"lo stick sinistro!"},
     {u"shul touch screen!", u"shul menu Mappa(-)"},
     {u"al touch screen?", u"al menu Oggetti?"},
+    // Japanese
+    {u"START\u30DC\u30BF\u30F3\u30E1\u30CB\u30E5\u30FC", u"[ + ]\u30DC\u30BF\u30F3\u30E1\u30CB\u30E5\u30FC"},
+    {u"\u30BF\u30C3\u30C1\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044", u"\u30DC\u30BF\u30F3\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044"},
 }};
 
 // Trigger-shoulder replacements (default Switch layout: ZL=Boots, ZR=Shield,
 // L=Map Out, R=Map In). Every replacement matches the source length identically.
-inline constexpr std::array<AlbwTextReplacement, 51U> kAlbwTriggerShoulderReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 56U> kAlbwTriggerShoulderReplacements{{
     // English: Sahasrahla's map zoom tip (3DS + / - icons -> Switch R / L).
     {u"by using\n\uE045 and \uE046.", u"by using\nR and L."},
     // English: Milk Bar customer's map zoom line.
@@ -135,11 +139,17 @@ inline constexpr std::array<AlbwTextReplacement, 51U> kAlbwTriggerShoulderReplac
     {u"Premendo \uE005 puoi parare", u"Premi ZR e puoi parare"},
     {u"Imbraccialo con \uE005.", u"Imbraccialo con ZR"},
     {u"Premi \uE002, \uE004 e \uE005 per\n3 secondi", u"Usa X, ZL e ZR\nper 3 secondi"},
+    // Japanese
+    {u"\u3001\uE045\u3067", u"\u3001R\u3067"},
+    {u"\u62E1\u5927\uE046\u3067", u"\u62E1\u5927L\u3067"},
+    {u"\uE045\uE046\uE045\uE046\u2026\u2026", u"R\u3068L\u3067\u2026\u2026"},
+    {u"\uE004\u3092\u3057\u3070\u3089\u304F", u"ZL\u3092\u3057\u3070\u3057"},
+    {u"\uE004\u3067\u30C0\u30C3\u30B7\u30E5", u"ZL\u30C0\u30C3\u30B7\u30E5"},
 }};
 
 // Classic shoulder replacements when the player rebinds 3DS L/R back to L/R
 // and map zoom to ZR/ZL in Button Mapping.
-inline constexpr std::array<AlbwTextReplacement, 10U> kAlbwClassicShoulderReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 12U> kAlbwClassicShoulderReplacements{{
     {u"by using\n\uE045 and \uE046.", u"by using\nZR & ZL."},
     {u"going all \uE045\uE046\uE045\uE046", u"using ZR or ZL"},
     {u"\uE045 vergr\u00F6\u00DFern und mit \uE046", u"ZR vergr\u00F6\u00DFern & mit ZL"},
@@ -150,6 +160,9 @@ inline constexpr std::array<AlbwTextReplacement, 10U> kAlbwClassicShoulderReplac
     {u"si \uE045, que si \uE046,\nque si \uE045, que si \uE046", u"si ZR, que si ZL,\nque ZR, y que ZL"},
     {u"con \uE045 puoi ingrandire\ne con \uE046", u"con ZR puoi ingrandire\ncon ZL"},
     {u"usare \uE045 e \uE046, \uE045 e \uE046", u"usare ZR/ZL, ZR/ZL"},
+    // Japanese
+    {u"\u3001\uE045\u3067", u"ZR\u3067"},
+    {u"\uE045\uE046\uE045\uE046\u2026\u2026", u"ZR\u3068ZL\u2026"},
 }};
 
 // Backwards-compatible alias for unit tests inspecting common replacements.

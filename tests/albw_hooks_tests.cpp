@@ -1442,9 +1442,12 @@ void TestAlbwTitleProfileUiPolish() {
                 p.LowerAutoModeRules[0].Action == Sm3dlNativeGame::LowerScreenAutoAction::SubtitleStrip &&
                 p.LowerAutoModeRules[0].RequireUpperOverlay && !p.LowerAutoModeRules[0].RequireNoUpperOverlay &&
                 p.LowerAutoModeRules[0].SubtitleSpec.MaxDrawHeight <= 30.0F &&
-                p.LowerAutoModeRules[0].SubtitleSpec.MaxDrawWidth <= 110.0F &&
+                p.LowerAutoModeRules[0].SubtitleSpec.MaxDrawWidth >= 200.0F &&
+                p.LowerAutoModeRules[0].SubtitleSpec.MaxDrawWidth <= 260.0F &&
+                p.LowerAutoModeRules[0].SubtitleSpec.SrcLeft <= 35.0F &&
+                p.LowerAutoModeRules[0].SubtitleSpec.SrcRight >= 285.0F &&
                 !p.LowerAutoModeRules[0].SubtitleSpec.DrawBackdropBar,
-            "The title prompt rule lifts only small prompt glyphs and only under the title logo");
+            "The title prompt rule lifts single-line prompt glyphs across EN/DE/FR/ES/IT/JA under the title logo");
     Require(p.LowerAutoModeRules[1].Action == Sm3dlNativeGame::LowerScreenAutoAction::SubtitleStrip &&
                 p.LowerAutoModeRules[2].Action == Sm3dlNativeGame::LowerScreenAutoAction::AutoModal &&
                 p.LowerAutoModeRules[1].RequireNoUpperOverlay && !p.LowerAutoModeRules[1].RequireUpperOverlay &&
@@ -4240,11 +4243,13 @@ void TestMsbtParserAndWave1Extras() {
                 AlbwTriggersAsShouldersTextFlag().store(true, std::memory_order_relaxed);
                 auto deBlob = makeMsgBlob(u"Verwende den Touchscreen. Halte \uE004 gedr\u00FCckt, Wehre mit \uE005");
                 auto frBlob = makeMsgBlob(u"depuis l'\u00E9cran tactile. boutons X, L et R (3 s)");
-                auto esBlob = makeMsgBlob(u"Utiliza la pantalla t\u00E1ctil Mant\u00E9n \uE002, \uE004 y \uE005");
+                auto esBlob = makeMsgBlob(u"Utiliza la pantalla t\u00E1ctil oprime el bot\u00F3n START. Mant\u00E9n \uE002, \uE004 y \uE005");
                 auto itBlob = makeMsgBlob(u"Usa il touch screen per Premi \uE002, \uE004 e \uE005 per\n3 secondi");
+                auto jaBlob = makeMsgBlob(u"START\u30DC\u30BF\u30F3\u30E1\u30CB\u30E5\u30FC \u3001\uE045\u3067 \uE004\u3067\u30C0\u30C3\u30B7\u30E5");
                 Require(AlbwPatchMessageText(deBlob) && AlbwPatchMessageText(frBlob) &&
-                            AlbwPatchMessageText(esBlob) && AlbwPatchMessageText(itBlob),
-                        "DE, FR, ES, and IT Switch button and Touch Screen wording patches apply cleanly");
+                            AlbwPatchMessageText(esBlob) && AlbwPatchMessageText(itBlob) &&
+                            AlbwPatchMessageText(jaBlob),
+                        "DE, FR, ES, IT, and JA Switch button and Touch Screen wording patches apply cleanly");
             }
 
             // 7x. Fast Travel zero-jump WarpSlideX from zoomed-in map, D-Pad pass-through,
