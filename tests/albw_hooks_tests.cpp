@@ -4332,6 +4332,17 @@ int main() {
         Require(fb.Map == en.Map && fb.Close == en.Close, "unknown language falls back to EN");
     }
 
+    // Diagnostic stage/mode marker callbacks are wired on the cheats provider.
+    {
+        auto provider = MakeAlbwCheatsProvider();
+        Require(provider.CurrentStageName != nullptr && provider.CurrentModeMarker != nullptr,
+                "ALBW provider exposes CurrentStageName and CurrentModeMarker");
+        const char* stage = provider.CurrentStageName();
+        const char* mode = provider.CurrentModeMarker();
+        Require(stage != nullptr && mode != nullptr,
+                "ALBW diagnostic marker callbacks return valid non-null strings");
+    }
+
     if (gFailures == 0) {
         std::printf("albw_hooks_tests: all passed\n");
     } else {

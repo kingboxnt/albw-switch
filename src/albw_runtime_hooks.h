@@ -21,8 +21,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -1340,6 +1342,7 @@ class AlbwRuntimeHooks {
         if (!playerCtxValid) {
             shared.Snapshot = snapshot;
             shared.Request = {};
+            PublishDiagnosticMarkers(snapshot, shared);
             return;
         }
         const uint32_t slotY = ctx.PlayerData + kPlayerDataSlotRecordsOffset + kSlotRecordSize;
@@ -1420,6 +1423,7 @@ class AlbwRuntimeHooks {
         if (!ok) {
             shared.Snapshot = {};
             shared.Request = {};
+            PublishDiagnosticMarkers(shared.Snapshot, shared);
             return;
         }
         snapshot.PosX = std::bit_cast<float>(position[0]);
@@ -1473,6 +1477,7 @@ class AlbwRuntimeHooks {
         ReadUiNavigationState(memory, snapshot);
         UpdateZoomedFieldMapFollow(memory, snapshot, shared);
         shared.Snapshot = snapshot;
+        PublishDiagnosticMarkers(snapshot, shared);
     }
 
     template <typename Memory>
@@ -2319,9 +2324,73 @@ class AlbwRuntimeHooks {
     uint8_t mPrevHp = 0U;
     uint8_t mPrevMaxHp = 0U;
     int16_t mPrevActionId = 0;
+public:
+    [[nodiscard]] const char* CurrentStageName() const noexcept {
+        const uint32_t idx = mPublishedStageNameSlot.load(std::memory_order_acquire);
+        return mStageNameSlots[idx].data();
+    }
+
+    [[nodiscard]] const char* CurrentModeMarker() const noexcept {
+        switch (mPublishedMode.load(std::memory_order_relaxed)) {
+            case 1U: return "title_or_files";
+            case 2U: return "gameplay";
+            case 3U: return "warp";
+            case 4U: return "pause_menu";
+            case 5U: return "full_map";
+            case 6U: return "pin_menu";
+            default: return "";
+        }
+    }
+
+private:
+    static constexpr uint32_t kStageNameRingSlots = 8U;
+
+    void PublishDiagnosticMarkers(const AlbwGuestSnapshot& snapshot,
+                                  const AlbwMenuShared& shared) const noexcept {
+        std::array<char, 48> name{};
+        if (!snapshot.PlayerValid) {
+            std::snprintf(name.data(), name.size(), "TitleOrFileSelect");
+        } else if (snapshot.World == 0) {
+            std::snprintf(name.data(), name.size(), "FieldLight_A%d", snapshot.Area);
+        } else if (snapshot.World == 1) {
+            std::snprintf(name.data(), name.size(), "FieldDark_A%d", snapshot.Area);
+        } else if (AlbwIsDungeon(snapshot.World)) {
+            std::snprintf(name.data(), name.size(), "DungeonW%d_A%d",
+                          static_cast<int>(snapshot.World), snapshot.Area);
+        } else if (snapshot.World >= 0) {
+            std::snprintf(name.data(), name.size(), "IndoorW%d_A%d",
+                          static_cast<int>(snapshot.World), snapshot.Area);
+        } else {
+            std::snprintf(name.data(), name.size(), "Gameplay");
+        }
+        const uint32_t cur = mPublishedStageNameSlot.load(std::memory_order_relaxed);
+        if (std::strncmp(mStageNameSlots[cur].data(), name.data(), mStageNameSlots[cur].size()) != 0) {
+            const uint32_t next = (cur + 1U) % kStageNameRingSlots;
+            mStageNameSlots[next] = name;
+            mStageNameSlots[next].back() = '\0';
+            mPublishedStageNameSlot.store(next, std::memory_order_release);
+        }
+        uint8_t mode = 2U;
+        if (!snapshot.PlayerValid) {
+            mode = 1U;
+        } else if (snapshot.WarpActive || snapshot.WarpTopUiActive) {
+            mode = 3U;
+        } else if (snapshot.PinMenuOpen) {
+            mode = 6U;
+        } else if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map) {
+            mode = 5U;
+        } else if (shared.Menu.Open || snapshot.PauseMenuActive) {
+            mode = 4U;
+        }
+        mPublishedMode.store(mode, std::memory_order_relaxed);
+    }
+
     uint32_t mDamageCooldownTicks = 0U;
     bool mHeartbeatActive = false;
     uint32_t mHeartbeatTick = 0U;
+    mutable std::array<std::array<char, 48>, kStageNameRingSlots> mStageNameSlots{};
+    mutable std::atomic<uint32_t> mPublishedStageNameSlot{0U};
+    mutable std::atomic<uint8_t> mPublishedMode{0U};
 };
 
 inline constexpr std::array<StarboardCtr::TitleCheatOption, 4> kAlbwCameraDistanceOptions{{
@@ -2441,6 +2510,12 @@ inline void OnAlbwRuntimeSettingChanged(std::string_view key, int valueIndex) no
         return detail::RuntimeState().Engine.ExecuteHook(pc, state, mem, nextPc);
     };
     provider.IsCourseTimerHidden = nullptr;
+    provider.CurrentStageName = []() noexcept -> const char* {
+        return detail::RuntimeState().Engine.CurrentStageName();
+    };
+    provider.CurrentModeMarker = []() noexcept -> const char* {
+        return detail::RuntimeState().Engine.CurrentModeMarker();
+    };
     return provider;
 }
 
