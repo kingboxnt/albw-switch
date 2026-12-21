@@ -1,0 +1,43 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "The Legend of Zelda: A Link Between Worlds",
+  "system": "3DS",
+  "type": "recomp",
+  "original": [
+    {
+      "region": "Europe",
+      "revision": "v0",
+      "serial": "CTR-P-BZLP"
+    },
+    {
+      "region": "USA",
+      "revision": "v0",
+      "serial": "CTR-P-BZLE"
+    },
+    {
+      "region": "Japan",
+      "revision": "v0",
+      "serial": "CTR-P-BZLJ"
+    }
+  ],
+  "project": "albw-switch",
+  "status": "released",
+  "targets": [
+    "Switch"
+  ],
+  "toolchain": "starboard-recomp",
+  "approach": "Static recompilation of the 3DS ARM32 code to native AArch64, on the starboard-ctr runtime with a PICA200-to-deko3d renderer",
+  "maintainers": [
+    {
+      "name": "starboard-nx",
+      "link": "https://github.com/starboard-nx"
+    }
+  ],
+  "links": [
+    {
+      "label": "GBAtemp thread",
+      "url": "https://gbatemp.net/threads/release-starboard-3ds-to-switch-static-recompiler-super-mario-3d-land-1080p60.687614/"
+    }
+  ],
+  "notes": "No game files are included. Needs a modded Switch with Atmosphere and the Homebrew Menu, and a decrypted dump of your own copy. A setup tool for Windows, macOS or Linux builds the SD folder from it."
+}
