@@ -545,29 +545,27 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
                 } else {
                     // Fit Rupees and material counters dead-centre horizontally
                     // and vertically inside the octagonal capsule wells on CIS_Base_00.
-                    // Counter sprites carry transparent horizontal padding inside their
-                    // square textures (especially the narrow Rupee), so centre using the
-                    // visible glyph width rather than the padded quad width.
+                    // Counter icons are alpha-trimmed to their exact visible bounds in
+                    // the atlas, so visual width equals rendered quad width directly.
                     std::snprintf(num, sizeof(num), "%u", static_cast<unsigned>(slot.CounterValue));
-                    const float iconSz = std::round(11.0F * px);
+                    const float iconSz = std::round(10.0F * px);
                     float iconW = iconSz;
                     if (const AlbwIconAtlas::Entry* entry = atlas.Find(slot.Icon);
                         entry != nullptr && entry->Width > 0U && entry->Height > 0U) {
                         const float longest = static_cast<float>(std::max(entry->Width, entry->Height));
                         iconW = iconSz * static_cast<float>(entry->Width) / longest;
                     }
-                    const float visualIconW = (i == 20) ? (iconW * 0.56F) : (iconW * 0.78F);
                     const float numSz = std::max(10.0F * s, 8.2F * px);
                     const auto measured = canvas.MeasureText(TitleOverlayFont::Title, numSz, num);
                     const float textW = measured.W;
                     const float textH = (measured.H > 0.0F) ? measured.H : numSz;
-                    const float gap = 2.2F * px;
-                    const float totalW = visualIconW + gap + textW;
+                    const float gap = 2.6F * px;
+                    const float totalW = iconW + gap + textW;
                     const float startX = cx - totalW * 0.5F;
-                    const float textX = startX + visualIconW + gap;
-                    const float iconY = (i == 20) ? (cy + 0.9F * px) : cy;
+                    const float textX = startX + iconW + gap;
+                    const float iconY = cy;
                     const float textY = cy - textH * 0.50F;
-                    (void)DrawIcon(canvas, slot.Icon, startX + visualIconW * 0.5F, iconY, iconSz);
+                    (void)DrawIcon(canvas, slot.Icon, startX + iconW * 0.5F, iconY, iconSz);
                     canvas.Text(TitleOverlayFont::Title, numSz, textX + 1.0F * s, textY + 1.0F * s,
                                 Rgba(22, 8, 6, 210), num);
                     canvas.Text(TitleOverlayFont::Title, numSz, textX, textY, palette.Text, num);
@@ -1434,10 +1432,35 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         snapshot.MapPaneValid && AlbwIsOverworld(snapshot.World) && snapshot.PlayerValid &&
         std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ);
     AlbwMinimapSource source = AlbwMinimapSourceForSnapshot(shared.Menu, snapshot, 42.0F);
+    // Guard against 1-frame overworld area-border discontinuities (e.g. crossing
+    // into Kakariko where guest map pane / lower marks transiently reset for 1
+    // frame): hold the last clean crop for up to 3 frames on the same world
+    // outside active zoom transitions.
+    const bool activeZoomTransition =
+        view.IsZoomTransition() || snapshot.MapZoomState == 1U || snapshot.MapZoomState == 3U;
+    if (shared.Menu.SmoothSourceValid && shared.Menu.SmoothSourceWorld == snapshot.World &&
+        !activeZoomTransition) {
+        const float prevSpan = shared.Menu.SmoothSource.Right - shared.Menu.SmoothSource.Left;
+        const float nextSpan = source.Right - source.Left;
+        const float prevCx = 0.5F * (shared.Menu.SmoothSource.Left + shared.Menu.SmoothSource.Right);
+        const float prevCy = 0.5F * (shared.Menu.SmoothSource.Top + shared.Menu.SmoothSource.Bottom);
+        const float nextCx = 0.5F * (source.Left + source.Right);
+        const float nextCy = 0.5F * (source.Top + source.Bottom);
+        const float jump = std::hypot(nextCx - prevCx, nextCy - prevCy);
+        if ((jump > 36.0F || std::fabs(nextSpan - prevSpan) > 18.0F) &&
+            shared.Menu.SmoothSourceJumpHold < 3U) {
+            source = shared.Menu.SmoothSource;
+            ++shared.Menu.SmoothSourceJumpHold;
+        } else {
+            shared.Menu.SmoothSourceJumpHold = 0U;
+        }
+    } else {
+        shared.Menu.SmoothSourceJumpHold = 0U;
+    }
     // When exact FieldMap->mapPane coordinates are available, lock centreAlpha=1.0
     // so Link stays dead-centred on every single frame zoomed out, mid-zoom, and
     // zoomed in (zero drift or lag); only damp fallback probe-based crops.
-    if (!useExactPane && shared.Menu.SmoothSourceValid) {
+    if (!useExactPane && shared.Menu.SmoothSourceValid && shared.Menu.SmoothSourceJumpHold == 0U) {
         const float prevSpan = shared.Menu.SmoothSource.Right - shared.Menu.SmoothSource.Left;
         const float nextSpan = source.Right - source.Left;
         const float prevCx = 0.5F * (shared.Menu.SmoothSource.Left + shared.Menu.SmoothSource.Right);
@@ -1472,6 +1495,7 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         }
     }
     shared.Menu.SmoothSource = source;
+    shared.Menu.SmoothSourceWorld = snapshot.World;
     shared.Menu.SmoothSourceValid = true;
 
     StarboardCtr::TitleOverlayScreenRegion region;
@@ -1721,18 +1745,18 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     EnsureIconAtlas(snapshot.Region, false);
     const AlbwIconAtlas& atlas = IconAtlas();
 
-    // Match lifted II_Rupy_00 visual height (~31 px at 720p) and T_Rupee_00's
+    // Match lifted II_Rupy_00 visual height (~34 px at 720p) and T_Rupee_00's
     // exact 1.95 px/3DS-px scale (18x24 cell -> 35.1x46.8 px, 12 px advance ->
     // 23.4 px, single black drop shadow at (+1.95, +5.85) px).
     constexpr float kRupeeScale = 1.95F;
-    const float smallH = 33.0F * s;
+    const float smallH = 34.0F * s;
     const float smallAspect =
         (atlas.KeySmallW > 0U && atlas.KeySmallH > 0U)
             ? static_cast<float>(atlas.KeySmallW) / static_cast<float>(atlas.KeySmallH)
             : 0.68F;
     const float smallW = std::round(smallH * smallAspect);
 
-    const float bossH = 35.0F * s;
+    const float bossH = 36.0F * s;
     const float bossAspect =
         (atlas.KeyBossW > 0U && atlas.KeyBossH > 0U)
             ? static_cast<float>(atlas.KeyBossW) / static_cast<float>(atlas.KeyBossH)
@@ -1749,15 +1773,18 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     const float fontSz = 36.0F * s;
     StarboardCtr::TitleOverlaySize numSize{};
     float digitsVisW = 0.0F;
+    float firstDigitLeftPad = 0.0F;
     if (hasSmall) {
         const unsigned count = static_cast<unsigned>(std::min<uint8_t>(snapshot.SmallKeys, 99U));
         std::snprintf(numBuf, sizeof(numBuf), "%u", count);
         digitCount = std::strlen(numBuf);
         if (useRupeeStrip && digitCount > 0U) {
+            const uint32_t firstD = static_cast<uint32_t>(numBuf[0] - '0');
             const uint32_t lastD = static_cast<uint32_t>(numBuf[digitCount - 1U] - '0');
+            firstDigitLeftPad = (firstD < 10U ? atlas.RupeeDigitLeftFrac[firstD] : 0.22F) * cellDrawW;
             const float lastRight =
                 (lastD < 10U ? atlas.RupeeDigitRightFrac[lastD] : 0.72F) * cellDrawW;
-            digitsVisW = static_cast<float>(digitCount - 1U) * digitStep + lastRight;
+            digitsVisW = std::max(1.0F, static_cast<float>(digitCount - 1U) * digitStep + lastRight - firstDigitLeftPad);
         } else {
             numSize = canvas.MeasureText(TitleOverlayFont::GameText, fontSz, numBuf);
             if (numSize.W <= 0.0F) numSize.W = 20.0F * s;
@@ -1766,7 +1793,9 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         }
     }
 
-    const float iconGap = 5.0F * s;
+    // Visual gap between the key icon and the first visible digit stroke matches
+    // the ~10-11 px gap between the green Rupee icon and T_Rupee_00 digits.
+    const float iconGap = 10.0F * s;
     const float bossGap = 14.0F * s;
     float totalW = 0.0F;
     if (hasBoss) {
@@ -1779,9 +1808,9 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         totalW += smallW + iconGap + digitsVisW;
     }
 
-    // Matches T_Rupee_00 exact right edge (1837 px at 1080p = 1224.7 px at 720p
-    // = width - 55.3 * s) and sits cleanly beneath Rupees (y = 133..158 at 720p).
-    const float rightEdge = width - 55.3F * s;
+    // Matches T_Rupee_00 exact right visible edge (1222 px at 720p = width - 58 * s)
+    // and sits cleanly beneath Rupees (y = 128..162 at 720p).
+    const float rightEdge = width - 58.0F * s;
     float curX = std::round(rightEdge - totalW);
     const float cy = std::round(186.0F * s);
     const float shadowDx = 1.0F * kRupeeScale * s;
@@ -1805,7 +1834,7 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     }
     if (hasSmall) {
         drawShadowedKey(atlas.KeySmallTex, curX, cy - smallH * 0.5F, smallW, smallH, Rgba(220, 226, 232, 255));
-        curX += smallW + iconGap;
+        curX += smallW + iconGap - firstDigitLeftPad;
         if (useRupeeStrip && digitCount > 0U) {
             // Visible digit core spans rows 6..18 out of 24 (center at row 12.5),
             // so cy - cellDrawH * 0.52 aligns digits dead-centre on the key icon.

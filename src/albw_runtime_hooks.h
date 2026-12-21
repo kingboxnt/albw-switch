@@ -37,8 +37,9 @@ namespace StarboardTitle {
 struct AlbwRuntimeConfig {
     bool WidescreenFrustumEnabled = true;
     bool MinimapEnabled = true;
-    // 0 = Normal (1.00x), 1 = Close (1.15x), 2 = Far (0.88x), 3 = Very far (0.80x).
-    int CameraDistanceIndex = 0;
+    // 0 = Very close (1.34x), 1 = Close (1.18x), 2 = Normal (1.00x, default),
+    // 3 = Far (0.82x), 4 = Very far (0.70x).
+    int CameraDistanceIndex = 2;
     bool LowHpRumble = false;
     bool InfiniteEnergy = false;
     bool MaxRupees = false;
@@ -53,18 +54,20 @@ struct AlbwRuntimeConfig {
     // peeking past Nintendo's 5:3 overworld region ground mesh boundaries while
     // keeping full edge-to-edge 16:9 widescreen and auto-resetting on cutscenes.
     static constexpr float kWidescreenNormalCameraZoom = 1.028F;
+    static constexpr int kNormalCameraDistanceIndex = 2;
 
     [[nodiscard]] static constexpr float ZoomForDistanceIndex(int index) noexcept {
         switch (index) {
-        case 1:  return 1.15F; // Close
-        case 2:  return 0.88F; // Far
-        case 3:  return 0.80F; // Very far
-        default: return 1.00F; // Normal
+        case 0:  return 1.34F; // Very close
+        case 1:  return 1.18F; // Close
+        case 3:  return 0.82F; // Far
+        case 4:  return 0.70F; // Very far
+        default: return 1.00F; // Normal (index 2)
         }
     }
 
     [[nodiscard]] constexpr float TargetCameraZoom() const noexcept {
-        if (CameraDistanceIndex == 0 && WidescreenFrustumEnabled) {
+        if (CameraDistanceIndex == kNormalCameraDistanceIndex && WidescreenFrustumEnabled) {
             return kWidescreenNormalCameraZoom;
         }
         return ZoomForDistanceIndex(CameraDistanceIndex);
@@ -746,10 +749,10 @@ class AlbwRuntimeHooks {
             float panY = 0.0F;
             if (req.PinColor == 99U && shared.Snapshot.PlayerValid &&
                 std::isfinite(shared.Snapshot.PosX) && std::isfinite(shared.Snapshot.PosZ)) {
-                panX = std::floor(std::clamp(shared.Snapshot.PosX * -kFieldMapWorldToPanScale,
-                                             -kFieldMapPanLimit, kFieldMapPanLimit));
-                panY = std::floor(std::clamp(shared.Snapshot.PosZ * kFieldMapWorldToPanScale,
-                                             -kFieldMapPanLimit, kFieldMapPanLimit));
+                panX = std::clamp(shared.Snapshot.PosX * -kFieldMapWorldToPanScale,
+                                  -kFieldMapPanLimit, kFieldMapPanLimit);
+                panY = std::clamp(shared.Snapshot.PosZ * kFieldMapWorldToPanScale,
+                                  -kFieldMapPanLimit, kFieldMapPanLimit);
             } else {
                 const float cx = req.ScreenX - 160.0F;
                 const float cy = 120.0F - req.ScreenY;
@@ -1284,10 +1287,24 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
+        const float targetScale =
+            (std::isfinite(mActiveTargetZoom) && mActiveTargetZoom > 0.1F)
+                ? (1.0F / mActiveTargetZoom)
+                : 1.0F;
+        const float effectiveDistScale = std::max(mSmoothDistScale, targetScale);
         const bool zoomedOut = (mActiveTargetZoom < 0.999F) || (mSmoothDistScale > 1.005F);
-        const float horizFactor = kFrustumHorizFactor;
-        const float vertFactor = zoomedOut ? kFrustumVertFactorZoomedOut : kFrustumVertFactorNormal;
-        const float farFactor = zoomedOut ? kFrustumFarFactorZoomedOut : kFrustumFarFactorNormal;
+        const float extraOut = std::max(0.0F, effectiveDistScale - 1.0F);
+        const float horizFactor =
+            zoomedOut ? std::max(kFrustumHorizFactor, kFrustumHorizFactor * (1.0F + extraOut * 0.45F))
+                      : kFrustumHorizFactor;
+        const float vertFactor =
+            zoomedOut ? std::max(kFrustumVertFactorZoomedOut,
+                                 kFrustumVertFactorNormal * (1.0F + extraOut * 0.50F))
+                      : kFrustumVertFactorNormal;
+        const float farFactor =
+            zoomedOut ? std::max(kFrustumFarFactorZoomedOut,
+                                 kFrustumFarFactorNormal * (1.0F + extraOut * 0.85F))
+                      : kFrustumFarFactorNormal;
 
         FrustumSavedState saved{};
         saved.Cam = cam;
@@ -1757,10 +1774,10 @@ class AlbwRuntimeHooks {
             std::fabs(curX) > kFieldMapPanLimit + 2.0F || std::fabs(curY) > kFieldMapPanLimit + 2.0F) {
             return;
         }
-        const float targetX = std::floor(std::clamp(snapshot.PosX * -kFieldMapWorldToPanScale,
-                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
-        const float targetY = std::floor(std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
-                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
+        const float targetX = std::clamp(snapshot.PosX * -kFieldMapWorldToPanScale,
+                                         -kFieldMapPanLimit, kFieldMapPanLimit);
+        const float targetY = std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
+                                         -kFieldMapPanLimit, kFieldMapPanLimit);
         if (zoomingIn) {
             // Keep zoom-in pan destination locked onto Link while running.
             (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, std::bit_cast<uint32_t>(targetX));
@@ -1846,6 +1863,19 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    [[nodiscard]] bool IsOverworldStage(Memory& memory) const noexcept {
+        uint32_t stageMgr = 0U;
+        if (!ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) || !IsValidHeapPtr(stageMgr)) {
+            return false;
+        }
+        uint8_t worldByte = 0xFFU;
+        if (!ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldByte)) {
+            return false;
+        }
+        return AlbwIsOverworld(static_cast<int8_t>(worldByte));
+    }
+
+    template <typename Memory>
     [[nodiscard]] bool IsOctoballDerbyStage(Memory& memory) const noexcept {
         uint32_t stageMgr = 0U;
         if (!ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) || !IsValidHeapPtr(stageMgr)) {
@@ -1910,9 +1940,17 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
+        // On the Hyrule / Lorule overworld, zone-specific follow cameras (such as
+        // Hyrule Castle moat) and seamless border scrolls use a non-default
+        // CameraState while gameplay remains active; resetting zoom on those
+        // causes jarring zoom-in / zoom-out rubber-banding at region borders.
+        // Real cutscenes (EventMgr), wall-merge, Octoball Derby, and indoor /
+        // dungeon special cameras still auto-reset to 1.0x cleanly.
+        const bool overworldPlay = IsOverworldStage(memory);
+        const bool specialCamReset = !overworldPlay && IsSpecialCameraState(memory, camera);
         const bool autoResetToNormal =
             IsCutsceneOrEventActive(memory) ||
-            IsSpecialCameraState(memory, camera) ||
+            specialCamReset ||
             IsOctoballDerbyStage(memory) ||
             IsWallMergeActive(memory, camera);
 
@@ -2393,9 +2431,10 @@ private:
     mutable std::atomic<uint8_t> mPublishedMode{0U};
 };
 
-inline constexpr std::array<StarboardCtr::TitleCheatOption, 4> kAlbwCameraDistanceOptions{{
-    {"Normal", std::nullopt},
+inline constexpr std::array<StarboardCtr::TitleCheatOption, 5> kAlbwCameraDistanceOptions{{
+    {"Very close", std::string_view("very_close")},
     {"Close", std::string_view("close")},
+    {"Normal", std::nullopt},
     {"Far", std::string_view("far")},
     {"Very far", std::string_view("very_far")},
 }};
@@ -2428,7 +2467,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwCheatRows{{
         return true;
     }
     if (key == "camera_distance") {
-        config.CameraDistanceIndex = std::clamp(valueIndex, 0, 3);
+        config.CameraDistanceIndex = std::clamp(valueIndex, 0, 4);
         return true;
     }
     if (key == "low_hp_rumble") {

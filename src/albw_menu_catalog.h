@@ -664,10 +664,10 @@ inline constexpr std::array<std::pair<float, float>, kAlbwCollectSlotCount> kAlb
     {0.6375F, 0.6682F}, // 16: Irene (bottom-left)
     {0.5313F, 0.4486F}, // 17: Osfala (mid-left)
     {0.5844F, 0.2103F}, // 18: Seres (top-left)
-    // 19..25: 7 Bottom Counter Slots (exact 40px CIS_Base_00 capsule grid)
-    {0.1031F, 0.8458F}, {0.2625F, 0.8440F}, {0.3875F, 0.8440F},
-    {0.5125F, 0.8440F}, {0.6375F, 0.8440F}, {0.7625F, 0.8440F},
-    {0.8875F, 0.8440F},
+    // 19..25: 7 Bottom Counter Slots (measured exact CIS_Base_00 octagonal well centres)
+    {0.1031F, 0.8458F}, {0.2598F, 0.8470F}, {0.3886F, 0.8470F},
+    {0.5109F, 0.8470F}, {0.6336F, 0.8470F}, {0.7557F, 0.8470F},
+    {0.8815F, 0.8470F},
 }};
 
 [[nodiscard]] inline int AlbwMoveCollectCursor(int current, uint32_t repeated) noexcept {

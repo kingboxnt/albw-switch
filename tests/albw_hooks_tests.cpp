@@ -472,10 +472,21 @@ void TestFrustumCullingAllRegions() {
                     "Post-Cull must restore exact original 32-bit words");
         }
 
-        // Zoomed-out (Far / Very far) uses vertFactor 1.10 and farFactor 1.15.
-        cfg.CameraDistanceIndex = 2; // Far
+        // Zoomed-out (Far / Very far) dynamically scales horizFactor, vertFactor, and farFactor
+        // with camera distance so even Very far never culls loaded geometry.
+        cfg.CameraDistanceIndex = 3; // Far (0.82x -> 1.2195x distance)
         hooks.Update(sim.Mem, cfg);
         {
+            const float expectedExtra = std::max(0.0F, (1.0F / 0.82F) - 1.0F);
+            const float expectedHoriz =
+                std::max(AlbwRuntimeHooks::kFrustumHorizFactor,
+                         AlbwRuntimeHooks::kFrustumHorizFactor * (1.0F + expectedExtra * 0.45F));
+            const float expectedVert =
+                std::max(AlbwRuntimeHooks::kFrustumVertFactorZoomedOut,
+                         AlbwRuntimeHooks::kFrustumVertFactorNormal * (1.0F + expectedExtra * 0.50F));
+            const float expectedFar =
+                std::max(AlbwRuntimeHooks::kFrustumFarFactorZoomedOut,
+                         AlbwRuntimeHooks::kFrustumFarFactorNormal * (1.0F + expectedExtra * 0.85F));
             FakeState st{};
             st.r[0] = SyntheticAlbw::kRenderCamStereo;
             st.r[1] = 0U;
@@ -486,12 +497,12 @@ void TestFrustumCullingAllRegions() {
                     "zoomed-out Pre-Cull succeeds");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjLM01Offset),
-                                2.50F / AlbwRuntimeHooks::kFrustumVertFactorZoomedOut),
-                    "zoomed-out Pre-Cull must divide projL_m01 by kFrustumVertFactorZoomedOut");
+                                2.50F / expectedVert),
+                    "zoomed-out Pre-Cull must divide projL_m01 by dynamic zoomed-out vert factor");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamMgr +
                                                AlbwRuntimeHooks::kRenderCamMgrCullFarOffset),
-                                4000.0F * AlbwRuntimeHooks::kFrustumFarFactorZoomedOut),
-                    "zoomed-out Pre-Cull must multiply mCullFar by kFrustumFarFactorZoomedOut");
+                                4000.0F * expectedFar),
+                    "zoomed-out Pre-Cull must multiply mCullFar by dynamic zoomed-out far factor");
             Require(sim.Mem.GetU32(SyntheticAlbw::kRenderCamMgr + 0x2C04U) == origVramCmdPtr,
                     "zoomed-out Pre-Cull must leave RenderCamMgr+0x2C04 untouched");
 
@@ -504,7 +515,7 @@ void TestFrustumCullingAllRegions() {
                     "back-to-back Pre-Cull must record stale cleanup");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjRM10Offset),
-                                1.50F / AlbwRuntimeHooks::kFrustumHorizFactor),
+                                1.50F / expectedHoriz),
                     "back-to-back Pre-Cull must NOT double-scale projR_m10");
 
             st.r[14] = sim.Build.FrustumPath2PostLr;
@@ -591,25 +602,27 @@ void TestCameraZoomAndAutoReset() {
     // Verify setting metadata.
     Require(kAlbwDisplayControlSettingRows[0].Key == "camera_distance" &&
                 kAlbwDisplayControlSettingRows[0].Category == "Camera" &&
-                kAlbwDisplayControlSettingRows[0].Options.size() == 4U &&
-                kAlbwDisplayControlSettingRows[0].Options[0].Name == "Normal" &&
-                !kAlbwDisplayControlSettingRows[0].Options[0].FileValue.has_value() &&
+                kAlbwDisplayControlSettingRows[0].Options.size() == 5U &&
+                kAlbwDisplayControlSettingRows[0].Options[0].Name == "Very close" &&
+                kAlbwDisplayControlSettingRows[0].Options[0].FileValue == "very_close" &&
                 kAlbwDisplayControlSettingRows[0].Options[1].Name == "Close" &&
                 kAlbwDisplayControlSettingRows[0].Options[1].FileValue == "close" &&
-                kAlbwDisplayControlSettingRows[0].Options[2].Name == "Far" &&
-                kAlbwDisplayControlSettingRows[0].Options[2].FileValue == "far" &&
-                kAlbwDisplayControlSettingRows[0].Options[3].Name == "Very far" &&
-                kAlbwDisplayControlSettingRows[0].Options[3].FileValue == "very_far",
+                kAlbwDisplayControlSettingRows[0].Options[2].Name == "Normal" &&
+                !kAlbwDisplayControlSettingRows[0].Options[2].FileValue.has_value() &&
+                kAlbwDisplayControlSettingRows[0].Options[3].Name == "Far" &&
+                kAlbwDisplayControlSettingRows[0].Options[3].FileValue == "far" &&
+                kAlbwDisplayControlSettingRows[0].Options[4].Name == "Very far" &&
+                kAlbwDisplayControlSettingRows[0].Options[4].FileValue == "very_far",
             "camera_distance setting spec must match expected options and Camera category");
 
     for (size_t idx = 0U; idx < 3U; ++idx) {
         SyntheticAlbw sim(idx);
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
-        // In 16:9 widescreen mode, Normal applies the subtle 1.028x edge guard
+        // In 16:9 widescreen mode, Normal (index 2) applies the subtle 1.028x edge guard
         // (hiding 6-7 px region-mesh edge slivers); when widescreen is disabled,
         // Normal is 1.00x and leaves LookAtCamera::vtable[4] untouched.
-        cfg.CameraDistanceIndex = 0; // Normal
+        cfg.CameraDistanceIndex = AlbwRuntimeConfig::kNormalCameraDistanceIndex;
         cfg.WidescreenFrustumEnabled = true;
         hooks.Update(sim.Mem, cfg);
         Require(hooks.GetStats().CameraZoomHookPatched &&
@@ -622,11 +635,12 @@ void TestCameraZoomAndAutoReset() {
                         sim.Build.LookAtCameraDoUpdateMatrixOrigPc,
                 "non-widescreen Normal camera distance must not patch LookAtCamera::vtable[4]");
 
-        // Test Close (1.15), Far (0.88), Very far (0.80).
-        constexpr std::array<std::pair<int, float>, 3> kPresets{{
-            {1, 1.15F},
-            {2, 0.88F},
-            {3, 0.80F},
+        // Test Very close (1.34), Close (1.18), Far (0.82), Very far (0.70).
+        constexpr std::array<std::pair<int, float>, 4> kPresets{{
+            {0, 1.34F},
+            {1, 1.18F},
+            {3, 0.82F},
+            {4, 0.70F},
         }};
 
         for (const auto& [distIdx, expectedZoom] : kPresets) {
@@ -680,7 +694,8 @@ void TestCameraZoomAndAutoReset() {
                     "dolly scaling scales mPos.z relative to mAt.z");
         }
 
-        // Now zoomed out at Very far (scale = 1.25). Test all 4 auto-reset conditions!
+        // Now zoomed out at Very far (scale = 1/0.70). Test all auto-reset conditions!
+        constexpr float kVeryFarScale = 1.0F / 0.70F;
         const auto runCameraTicks = [&](int count) {
             for (int t = 0; t < count; ++t) {
                 sim.SetCameraVectors(0.0F, 100.0F, 200.0F, 0.0F, 0.0F, 0.0F);
@@ -694,93 +709,101 @@ void TestCameraZoomAndAutoReset() {
 
         // 1a. EventMgr active count > 0 -> resets to 1.0x.
         sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
-        runCameraTicks(45);
+        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
                 "EventMgr active count > 0 must auto-reset camera to 1.0x");
         sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
-        runCameraTicks(45);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
-                "ending EventMgr cutscene resumes Very far 1.25x scale");
+        runCameraTicks(50);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "ending EventMgr cutscene resumes Very far scale");
 
         // 1b. EventMgr slot[14] active flag != 0 -> resets to 1.0x.
         const uint32_t lastSlot = SyntheticAlbw::kEventSlotBase + 14U * 0x200U;
         sim.Mem.PutU8(lastSlot + AlbwRuntimeHooks::kEventSlotActiveFlagOffset, 1U);
-        runCameraTicks(45);
+        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
                 "EventMgr slot 14 active flag must auto-reset camera to 1.0x");
         sim.Mem.PutU8(lastSlot + AlbwRuntimeHooks::kEventSlotActiveFlagOffset, 0U);
-        runCameraTicks(45);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
-                "clearing EventMgr slot flag resumes Very far 1.25x scale");
+        runCameraTicks(50);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "clearing EventMgr slot flag resumes Very far scale");
 
-        // 2. CameraStateMgr special camera (current != normal) -> resets to 1.0x.
+        // 2a. Overworld zone-specific CameraStateMgr state preserves chosen zoom (zero border rubber-banding).
+        sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
         sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr +
                            AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
                        0x0A009999U);
-        runCameraTicks(45);
+        runCameraTicks(20);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "overworld zone CameraStateMgr override must preserve chosen camera distance");
+
+        // 2b. Indoor/dungeon special CameraStateMgr state (current != normal) -> resets to 1.0x.
+        sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 9U);
+        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                "non-normal CameraStateMgr state must auto-reset camera to 1.0x");
+                "non-overworld CameraStateMgr special state must auto-reset camera to 1.0x");
         sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr +
                            AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
                        0x0A001000U);
-        runCameraTicks(45);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
-                "normal CameraStateMgr state resumes Very far 1.25x scale");
+        sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        runCameraTicks(50);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "normal CameraStateMgr state resumes Very far scale");
 
         // 3. Octoball Derby (StageMgr world == 1 && area == 38) -> resets to 1.0x.
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 38);
         runCameraTicks(10);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
                 "Hyrule area 38 (world == 0) must NOT trigger Octoball Derby auto-reset");
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 1U);
-        runCameraTicks(45);
+        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
                 "Octoball Derby (FieldDark38: world==1, area==38) must auto-reset to 1.0x");
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 37);
-        runCameraTicks(45);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
-                "leaving Octoball Derby resumes Very far 1.25x scale");
+        runCameraTicks(50);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "leaving Octoball Derby resumes Very far scale");
 
         // 4a. Wall-merge camera flag (camera + 0x1F4 != 0) -> resets to 1.0x.
         sim.Mem.PutU32(SyntheticAlbw::kGameCamera +
                            AlbwRuntimeHooks::kGameCameraWallMergeFlagOffset,
                        1U);
-        runCameraTicks(45);
+        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
                 "camera wall-merge flag must auto-reset camera to 1.0x");
         sim.Mem.PutU32(SyntheticAlbw::kGameCamera +
                            AlbwRuntimeHooks::kGameCameraWallMergeFlagOffset,
                        0U);
-        runCameraTicks(45);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
-                "clearing camera wall-merge flag resumes Very far 1.25x scale");
+        runCameraTicks(50);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "clearing camera wall-merge flag resumes Very far scale");
 
         // 4b. PlayerAction::ActionId == 68 or 69 -> resets to 1.0x.
         for (int16_t mergeId : {int16_t{68}, int16_t{69}}) {
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            mergeId);
-            runCameraTicks(45);
+            runCameraTicks(50);
             Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
                     "PlayerAction wall-merge 68/69 must auto-reset camera to 1.0x");
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            0);
-            runCameraTicks(45);
-            Require(ApproxEqual(hooks.SmoothDistScale(), 1.25F, 1e-4F),
-                    "exiting PlayerAction wall-merge resumes Very far 1.25x scale");
+            runCameraTicks(50);
+            Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                    "exiting PlayerAction wall-merge resumes Very far scale");
         }
 
-        // Switching back to Normal keeps vtable[4] patched until smoothDistScale settles to 1.0x,
+        // Switching back to Normal (index 2) keeps vtable[4] patched until smoothDistScale settles to 1.0x,
         // then restores original LookAtCamera::doUpdateMatrix PC cleanly.
-        cfg.CameraDistanceIndex = 0; // Normal
+        cfg.CameraDistanceIndex = AlbwRuntimeConfig::kNormalCameraDistanceIndex; // Normal
         hooks.Update(sim.Mem, cfg);
         Require(hooks.GetStats().CameraZoomHookPatched &&
                     sim.Mem.GetU32(sim.Build.LookAtCameraDoUpdateMatrixSlot) ==
                         AlbwRuntimeHooks::kCameraZoomHookPc,
                 "returning to Normal keeps vtable[4] patched while smooth scale is settling");
-        runCameraTicks(45);
+        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
                 "smoothDistScale settles to 1.0x when Normal is selected");
         hooks.Update(sim.Mem, cfg);
@@ -3813,6 +3836,8 @@ void TestMsbtParserAndWave1Extras() {
         // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
         //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
         {
+            // Multi-objective rim X test assumes no RomFS atlas is currently warming/uploaded.
+            detail::ShutdownMenuAssetWarmWorker();
             AlbwMenuShared multi{};
             multi.Snapshot.PlayerValid = true;
             multi.Snapshot.World = 0;
@@ -4083,9 +4108,16 @@ void TestMsbtParserAndWave1Extras() {
                     "LowerPopupTransform stays active through PinMenuWindow close animation");
             pm.Snapshot.PinMenuActive = false;
             pi.Seconds = 206.3;
-            const auto pResDone = AlbwMenuHandleInput(pm, pi);
+            const auto pResTail = AlbwMenuHandleInput(pm, pi);
+            Require(!pResTail.SuppressLowerPopupTransform,
+                    "LowerPopupTransform stays latched through post-close fade tail frames");
+            StarboardCtr::TitleOverlayInputResult pResDone{};
+            for (int f = 0; f < 16; ++f) {
+                pi.Seconds += 0.0167;
+                pResDone = AlbwMenuHandleInput(pm, pi);
+            }
             Require(pResDone.SuppressLowerPopupTransform,
-                    "LowerPopupTransform stays suppressed after PinMenuWindow closes");
+                    "LowerPopupTransform stays suppressed after PinMenuWindow close tail completes");
 
             // Fast Travel crop preserves exact 250x204 scroll aspect (zero map shift/resize).
             {
@@ -4098,7 +4130,9 @@ void TestMsbtParserAndWave1Extras() {
                         "Fast Travel MapRect matches normal MapRect with zero shift or resize");
             }
 
-            // Rendered map pane resolution locks to LowerMarks quad centre (zero jitter).
+            // Rendered map pane resolution uses continuous guest MapPane when MapPaneValid
+            // (eliminating 1-frame LowerMarks phase jitter while Link walks) and falls back
+            // to LowerMarks quad centre only when MapPaneValid is false.
             {
                 AlbwMapView renderedView{};
                 renderedView.Seen = true;
@@ -4113,10 +4147,17 @@ void TestMsbtParserAndWave1Extras() {
                 aheadSnap.MapPaneScaleX = 1.0F;
                 aheadSnap.MapPaneScaleY = 1.0F;
                 const auto pane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
-                Require(ApproxEqual(pane.OriginX, renderedView.CentreX(), 0.01F) &&
-                            ApproxEqual(pane.OriginY, renderedView.CentreY(), 0.01F) &&
+                Require(ApproxEqual(pane.OriginX, 95.0F, 0.01F) &&
+                            ApproxEqual(pane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(pane.ScaleX, 1.0F, 0.01F),
-                        "AlbwResolveRenderedMapPane locks to rendered LowerMarks quad when steady zoomed in");
+                        "AlbwResolveRenderedMapPane uses phase-matched guest MapPane when steady zoomed in");
+                aheadSnap.MapPaneValid = false;
+                const auto fallbackPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
+                Require(ApproxEqual(fallbackPane.OriginX, renderedView.CentreX(), 0.01F) &&
+                            ApproxEqual(fallbackPane.OriginY, renderedView.CentreY(), 0.01F) &&
+                            ApproxEqual(fallbackPane.ScaleX, 1.0F, 0.01F),
+                        "AlbwResolveRenderedMapPane falls back to LowerMarks quad when MapPaneValid is false");
+                aheadSnap.MapPaneValid = true;
                 aheadSnap.MapZoomState = 1U;
                 aheadSnap.MapPaneScaleX = 0.55F;
                 aheadSnap.MapPaneScaleY = 0.55F;
@@ -4150,6 +4191,14 @@ void TestMsbtParserAndWave1Extras() {
             dk.Menu.LowerHudPresent = true;
             Require(AlbwDungeonKeysHudVisible(dk) && AlbwOverlayVisible(dk),
                     "Dungeon Keys HUD is visible in dungeons when holding small keys");
+            dk.Menu.Open = true;
+            dk.Menu.Tab = AlbwMenuTab::Map;
+            Require(AlbwDungeonKeysHudVisible(dk),
+                    "Dungeon Keys HUD remains visible while Full Map is open in a dungeon");
+            dk.Menu.Tab = AlbwMenuTab::Items;
+            Require(!AlbwDungeonKeysHudVisible(dk),
+                    "Dungeon Keys HUD hides when paused Items/Gear/System menu is open");
+            dk.Menu.Open = false;
             RecordingCanvas dkCanvas;
             detail::DrawDungeonKeysHud(dkCanvas, dk);
             Require(dkCanvas.Fills == 0 && dkCanvas.Texts > 0,

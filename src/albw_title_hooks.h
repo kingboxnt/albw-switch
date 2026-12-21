@@ -513,10 +513,12 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.PopupTransform.ProbeTextureWidth = 64U;
     p.PopupTransform.ProbeTextureHeight = 32U;
     p.PopupTransform.ProbeMinVertexCount = 12U;
-    p.PopupTransform.ProbeMinWidth = 115.0F;
-    p.PopupTransform.ProbeMaxWidth = 200.0F;
-    p.PopupTransform.ProbeMinHeight = 42.0F;
-    p.PopupTransform.ProbeMaxHeight = 76.0F;
+    // Wide bounds cover open/close scale bounce animations cleanly while
+    // remaining strictly gated by PinMenuActive + 64x32 + >=12 vertices.
+    p.PopupTransform.ProbeMinWidth = 36.0F;
+    p.PopupTransform.ProbeMaxWidth = 260.0F;
+    p.PopupTransform.ProbeMinHeight = 14.0F;
+    p.PopupTransform.ProbeMaxHeight = 120.0F;
     p.PopupTransform.ProbeMinLeft = 0.0F;
     p.PopupTransform.ProbeMaxRight = 320.0F;
     p.PopupTransform.ProbeMinTop = 0.0F;
@@ -565,10 +567,11 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerDrawProbe(shade);
         // Probe 4: enlarged selected pin (64x32 texture, ~35.2x70.4 px) drawn right
         // before Gm_PinMenuWindow so PopupTransform locks its pointer tail onto the pin.
+        // Wide size bounds keep the anchor locked throughout open/close scale bounce.
         CtrTitleProfile::LowerDrawProbe selectedPin{};
         selectedPin.TextureWidth = 64U; selectedPin.TextureHeight = 32U;
-        selectedPin.MinWidth = 28.0F; selectedPin.MaxWidth = 44.0F;
-        selectedPin.MinHeight = 56.0F; selectedPin.MaxHeight = 84.0F;
+        selectedPin.MinWidth = 16.0F; selectedPin.MaxWidth = 56.0F;
+        selectedPin.MinHeight = 32.0F; selectedPin.MaxHeight = 100.0F;
         p.AddLowerDrawProbe(selectedPin);
     }
 
@@ -666,6 +669,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
 }
 
 inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootPrewarmTextures{{
+    // Title screen logo & emblem assets first so skipping the intro never waits behind later boot textures.
+    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U},
+    {0x825674110d1e60bdULL, true, 256U, 128U, 0U},
+    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U},
+    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U},
+    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U},
+    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U},
     {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U},
     {0x03ffc198cade288aULL, true, 64U, 64U, 13U},
     {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U},
@@ -683,10 +693,6 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootP
     {0x553d3f96ffabfc57ULL, true, 64U, 128U, 13U},
     {0xd77f64c72a650bf6ULL, true, 32U, 64U, 12U},
     {0xd13ec9b5b2267853ULL, true, 128U, 128U, 13U},
-    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U},
-    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U},
-    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U},
-    {0x825674110d1e60bdULL, true, 256U, 128U, 0U},
     {0x0dad27fd5eb60b42ULL, true, 128U, 512U, 13U},
     {0x02c2342de2ea037dULL, true, 32U, 16U, 4U},
     {0x8ef4c0b2e5500442ULL, true, 64U, 64U, 4U},
@@ -725,8 +731,6 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootP
     {0xba495cfae846cee2ULL, true, 128U, 32U, 13U},
     {0x47d3f3f2d6f1eb5dULL, true, 64U, 64U, 13U},
     {0x068471cfa027336eULL, true, 64U, 64U, 13U},
-    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U},
-    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U},
     {0x2a841253ab3111edULL, true, 32U, 16U, 9U},
     {0x55d948afeef2a7cbULL, true, 32U, 16U, 9U},
     {0x792229b01217b9f1ULL, true, 32U, 16U, 9U},
@@ -795,6 +799,7 @@ inline void RegisterTitleHooks() noexcept {
     h.Native60Hz = true;
     h.UseNw4cViewMatrixUniforms = false;
     h.ShowMiiSettings = false;
+    h.ShowDistanceFogSetting = false;
     h.DefaultTriggersAsShoulders = true;
     h.ButtonMapActionLabels = {
         "A", "B", "X", "Y",

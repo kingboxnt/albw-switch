@@ -139,9 +139,13 @@ struct AlbwMenuState {
     std::array<AlbwTrackedObjective, kAlbwMaxObjectives> Objectives{};
     uint8_t ObjectiveCount = 0U;
     int8_t LastWorld = -1;
-    // Smooth minimap crop damping during Kakariko zoom transitions.
+    // Smooth minimap crop damping during Kakariko zoom transitions & 1-frame
+    // border-crossing discontinuity suppression.
     bool SmoothSourceValid = false;
     AlbwMinimapSource SmoothSource{};
+    int8_t SmoothSourceWorld = -1;
+    uint8_t SmoothSourceJumpHold = 0U;
+    uint8_t PinMenuTailFrames = 0U;
     float CanvasAspect = 16.0F / 9.0F;
     uint64_t LastSerial = 0U;
     uint32_t StalledFrames = 0U;
@@ -409,16 +413,36 @@ struct AlbwRenderedMapPane {
     float ScaleY = kAlbwMapZoomOutScale;
 };
 
-// Locks the map origin and scale to the exact PICA-rendered lower-screen quad
-// from LowerMarks whenever present so cropping and marker projection share the
-// exact same frame as the framebuffer pixels (zero 1-frame guest/render jitter).
+// Locks the map origin and scale to FieldMap's exact continuous float pane
+// coordinates whenever MapPaneValid is available so zoomed-in and zoomed-out
+// minimap panning never inherits 1-frame LowerMarks phase jitter; falls back
+// to rendered LowerMarks quad coordinates when guest pane state is unavailable.
 [[nodiscard]] inline AlbwRenderedMapPane AlbwResolveRenderedMapPane(const AlbwMapView& view,
                                                                     const AlbwGuestSnapshot& snapshot) noexcept {
     AlbwRenderedMapPane pane{};
-    const bool steadyZoomedIn =
-        view.Seen && view.Size > 490.0F && (!snapshot.MapPaneValid || snapshot.MapZoomState == 2U);
-    const bool steadyZoomedOut =
-        view.Seen && view.Size <= kAlbwMapPictureSize + 4.0F && (!snapshot.MapPaneValid || snapshot.MapZoomState == 0U);
+    if (snapshot.MapPaneValid) {
+        if (snapshot.MapZoomState == 0U) {
+            pane.OriginX = 145.0F;
+            pane.OriginY = 104.0F;
+            pane.ScaleX = kAlbwMapZoomOutScale;
+            pane.ScaleY = kAlbwMapZoomOutScale;
+            return pane;
+        }
+        if (snapshot.MapZoomState == 2U) {
+            pane.OriginX = 145.0F + snapshot.MapPanePosX;
+            pane.OriginY = 104.0F - snapshot.MapPanePosY;
+            pane.ScaleX = 1.0F;
+            pane.ScaleY = 1.0F;
+            return pane;
+        }
+        pane.OriginX = 145.0F + snapshot.MapPanePosX;
+        pane.OriginY = 104.0F - snapshot.MapPanePosY;
+        pane.ScaleX = snapshot.MapPaneScaleX;
+        pane.ScaleY = snapshot.MapPaneScaleY;
+        return pane;
+    }
+    const bool steadyZoomedIn = view.Seen && view.Size > 490.0F;
+    const bool steadyZoomedOut = view.Seen && view.Size <= kAlbwMapPictureSize + 4.0F;
     if (steadyZoomedIn) {
         pane.OriginX = view.CentreX();
         pane.OriginY = view.CentreY();
@@ -433,10 +457,10 @@ struct AlbwRenderedMapPane {
         pane.ScaleY = kAlbwMapZoomOutScale;
         return pane;
     }
-    pane.OriginX = 145.0F + snapshot.MapPanePosX;
-    pane.OriginY = 104.0F - snapshot.MapPanePosY;
-    pane.ScaleX = snapshot.MapPaneScaleX;
-    pane.ScaleY = snapshot.MapPaneScaleY;
+    pane.OriginX = 145.0F;
+    pane.OriginY = 104.0F;
+    pane.ScaleX = kAlbwMapZoomOutScale;
+    pane.ScaleY = kAlbwMapZoomOutScale;
     return pane;
 }
 
@@ -778,8 +802,18 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         menu.WarpPending = false;
     }
     const bool warpMode = snapshot.WarpActive || menu.WarpPending;
+    if (menu.Open && menu.Tab == AlbwMenuTab::Map && !warpMode) {
+        if (snapshot.PinMenuActive) {
+            menu.PinMenuTailFrames = 14U;
+        } else if (menu.PinMenuTailFrames > 0U) {
+            --menu.PinMenuTailFrames;
+        }
+    } else {
+        menu.PinMenuTailFrames = 0U;
+    }
     result.SuppressLowerPopupTransform =
-        !(menu.Open && menu.Tab == AlbwMenuTab::Map && !warpMode && snapshot.PinMenuActive);
+        !(menu.Open && menu.Tab == AlbwMenuTab::Map && !warpMode &&
+          (snapshot.PinMenuActive || menu.PinMenuTailFrames > 0U));
     if (warpMode) {
         result.SuppressAutoModal = true;
     }
@@ -1297,11 +1331,13 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const AlbwMenuState& menu = shared.Menu;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const bool alive = snapshot.MaxHp == 0U || snapshot.Hp > 0U;
+    const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (snapshot.WarpActive || menu.WarpPending);
+    const bool mapOverlayOk = menu.Open && menu.Tab == AlbwMenuTab::Map && !warpMode;
     const bool eventGrace =
         menu.EventGrace ||
         (snapshot.EventActive && !menu.EventDialogLatched && menu.InputSeconds > 0.0 &&
          (menu.InputSeconds - menu.SteadyAt < kAlbwMinimapGraceSeconds));
-    return !menu.Open && !menu.CloseToMinimap && !menu.HideHud && snapshot.PlayerValid && alive &&
+    return (!menu.Open || mapOverlayOk) && !menu.HideHud && snapshot.PlayerValid && alive &&
            !snapshot.PauseMenuActive &&
            (!snapshot.EventActive || eventGrace) && !menu.DialogVisible && !menu.LowerScreenShown &&
            (menu.LowerHudPresent || menu.LowerHudDebounced) && snapshot.World >= 4 &&
@@ -1350,6 +1386,12 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         } else {
             shared.Menu.StalledFrames = 0U;
             shared.Menu.LastSerial = shared.Serial;
+        }
+        // Start warming menu icons and MSBT strings eagerly on Title / File Select
+        // (CPU worker only; GPU texture adoption happens on Draw) so opening (+)
+        // or (-) immediately after loading a save is instant.
+        if (input.Seconds > 0.0) {
+            detail::WarmMenuAssetsAsync(shared.Snapshot.Region, false, false);
         }
         return AlbwMenuHandleInput(shared, input);
     };
