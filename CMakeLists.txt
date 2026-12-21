@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.26.0 FATAL_ERROR)
 
-project(AlbwSwitch VERSION 0.1.0 LANGUAGES C CXX)
+project(AlbwSwitch VERSION 0.1.1 LANGUAGES C CXX)
 
 # Pin title identity & Switch metadata before loading Starboard CTR.
 set(STARBOARD_TITLE_NAME "A Link Between Worlds" CACHE STRING "" FORCE)

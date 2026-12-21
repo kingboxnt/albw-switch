@@ -76,6 +76,7 @@ jobs:
             -I deps/starboard-ctr/tools/sm3dl/native_game_runtime \
             -I deps/starboard-ctr/runtime/three_ds_recomp/include \
             tests/albw_hooks_tests.cpp \
+            src/albw_hooks_runtime.cpp \
             src/albw_native_menu_draw.cpp \
             -o "$RUNNER_TEMP/albw_hooks_tests"
           "$RUNNER_TEMP/albw_hooks_tests"

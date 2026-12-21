@@ -4316,20 +4316,61 @@ int main() {
     TestNativeMenuMapMarks();
     TestNativeMenuGuestSync();
 
-    // Native menu chrome localization covers all 5 EUR/USA languages + English fallback.
+    // Native menu chrome localization covers EN/DE/FR/ES/IT/NL/PT/JA + English fallback,
+    // and MakeAlbwSettingsProvider().TranslateText covers all 8 non-EN languages cleanly.
     {
         const auto& en = AlbwChromeLabelsForLanguage("en");
         const auto& de = AlbwChromeLabelsForLanguage("de");
         const auto& fr = AlbwChromeLabelsForLanguage("fr");
         const auto& es = AlbwChromeLabelsForLanguage("es");
         const auto& it = AlbwChromeLabelsForLanguage("it");
+        const auto& nl = AlbwChromeLabelsForLanguage("nl");
+        const auto& pt = AlbwChromeLabelsForLanguage("pt");
+        const auto& ja = AlbwChromeLabelsForLanguage("ja");
         const auto& fb = AlbwChromeLabelsForLanguage("unknown");
-        Require(en.Map == "Map" && en.Rented == "Rented" && en.SageRescued == "Sage Rescued", "EN chrome labels");
-        Require(de.Map == "Karte" && de.Rented == "Geliehen" && de.Gear == "Status" && !de.SageRescued.empty(), "DE chrome labels");
-        Require(fr.Map == "Carte" && fr.Items == "Objets" && fr.Close == "Fermer" && !fr.FoundFmt.empty(), "FR chrome labels");
-        Require(es.Map == "Mapa" && es.Items == "Objetos" && es.Rented == "Alquilado" && !es.PiecesFmt.empty(), "ES chrome labels");
-        Require(it.Map == "Mappa" && it.Items == "Oggetti" && it.Close == "Chiudi" && !it.HeldFmt.empty(), "IT chrome labels");
+        Require(en.Map == "Map" && en.Rented == "Rented" && en.SageRescued == "Sage Rescued" &&
+                    en.BannerItemsFallback == "Equip your items." && en.BannerGearFallback == "View your gear.",
+                "EN chrome labels");
+        Require(de.Map == "Karte" && de.Rented == "Geliehen" && de.Gear == "Status" && !de.SageRescued.empty() &&
+                    !de.BannerItemsFallback.empty() && !de.BannerGearFallback.empty(),
+                "DE chrome labels");
+        Require(fr.Map == "Carte" && fr.Items == "Objets" && fr.Close == "Fermer" && !fr.FoundFmt.empty() &&
+                    fr.BannerItemsFallback != en.BannerItemsFallback &&
+                    fr.BannerGearFallback != en.BannerGearFallback,
+                "FR chrome labels");
+        Require(es.Map == "Mapa" && es.Items == "Objetos" && es.Rented == "Alquilado" && !es.PiecesFmt.empty() &&
+                    !es.BannerItemsFallback.empty(),
+                "ES chrome labels");
+        Require(it.Map == "Mappa" && it.Items == "Oggetti" && it.Close == "Chiudi" && !it.HeldFmt.empty() &&
+                    !it.BannerItemsFallback.empty(),
+                "IT chrome labels");
+        Require(nl.Map == "Kaart" && nl.Items == "Voorwerpen" && nl.Close == "Sluiten" && !nl.BannerGearFallback.empty(),
+                "NL chrome labels");
+        Require(pt.Map == "Mapa" && pt.Items == "Itens" && pt.Close == "Fechar" && !pt.BannerGearFallback.empty(),
+                "PT chrome labels");
+        Require(!ja.Map.empty() && ja.Map != en.Map && !ja.Items.empty() && ja.Items != en.Items &&
+                    !ja.Close.empty() && !ja.BannerItemsFallback.empty() && !ja.BannerGearFallback.empty(),
+                "JA chrome labels");
         Require(fb.Map == en.Map && fb.Close == en.Close, "unknown language falls back to EN");
+
+        const auto settingsProvider = MakeAlbwSettingsProvider();
+        Require(settingsProvider.TranslateText != nullptr, "ALBW settings provider wires TranslateText");
+        Require(settingsProvider.TranslateText("Tunic colour", "en") == nullptr,
+                "TranslateAlbwUiText returns nullptr for English");
+        constexpr std::array<std::string_view, 8> kLangs{"de", "fr", "es", "it", "nl", "pt", "ru", "ja"};
+        constexpr std::array<std::string_view, 7> kKeys{
+            "Tunic colour", "Cap colour", "Camera distance", "Minimap",
+            "Infinite energy", "L (Boots)", "R (Shield)",
+        };
+        for (const std::string_view lang : kLangs) {
+            for (const std::string_view key : kKeys) {
+                const char* tr = settingsProvider.TranslateText(key, lang);
+                Require(tr != nullptr && tr[0] != '\0',
+                        "TranslateAlbwUiText provides non-empty translation for core ALBW keys across all 8 languages");
+            }
+            Require(settingsProvider.TranslateText("Close", lang) == nullptr,
+                    "TranslateAlbwUiText must not shadow shared 'Close' footer verb");
+        }
     }
 
     // Diagnostic stage/mode marker callbacks are wired on the cheats provider.
