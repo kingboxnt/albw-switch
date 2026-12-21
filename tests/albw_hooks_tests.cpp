@@ -1,4 +1,6 @@
 #include "albw_runtime_hooks.h"
+#include "albw_text_patches.h"
+#include "albw_texture_cosmetics.h"
 #include "albw_title_hooks.h"
 
 #include <array>
@@ -4207,6 +4209,22 @@ int main() {
     TestNativeMenuMapPointer();
     TestNativeMenuMapMarks();
     TestNativeMenuGuestSync();
+
+    // Native menu chrome localization covers all 5 EUR/USA languages + English fallback.
+    {
+        const auto& en = AlbwChromeLabelsForLanguage("en");
+        const auto& de = AlbwChromeLabelsForLanguage("de");
+        const auto& fr = AlbwChromeLabelsForLanguage("fr");
+        const auto& es = AlbwChromeLabelsForLanguage("es");
+        const auto& it = AlbwChromeLabelsForLanguage("it");
+        const auto& fb = AlbwChromeLabelsForLanguage("unknown");
+        Require(en.Map == "Map" && en.Rented == "Rented" && en.SageRescued == "Sage Rescued", "EN chrome labels");
+        Require(de.Map == "Karte" && de.Rented == "Geliehen" && de.Gear == "Status" && !de.SageRescued.empty(), "DE chrome labels");
+        Require(fr.Map == "Carte" && fr.Items == "Objets" && fr.Close == "Fermer" && !fr.FoundFmt.empty(), "FR chrome labels");
+        Require(es.Map == "Mapa" && es.Items == "Objetos" && es.Rented == "Alquilado" && !es.PiecesFmt.empty(), "ES chrome labels");
+        Require(it.Map == "Mappa" && it.Items == "Oggetti" && it.Close == "Chiudi" && !it.HeldFmt.empty(), "IT chrome labels");
+        Require(fb.Map == en.Map && fb.Close == en.Close, "unknown language falls back to EN");
+    }
 
     if (gFailures == 0) {
         std::printf("albw_hooks_tests: all passed\n");

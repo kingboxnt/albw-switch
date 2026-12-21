@@ -1352,4 +1352,38 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     return provider;
 }
 
+struct AlbwChromeLabels {
+    std::string_view Items;
+    std::string_view Gear;
+    std::string_view System;
+    std::string_view Map;
+    std::string_view Menu;
+    std::string_view Close;
+    std::string_view Cancel;
+    std::string_view Continue;
+    std::string_view Settings;
+    std::string_view ReturnToTitle;
+    std::string_view Rented;
+    std::string_view Upgraded;
+    std::string_view Bottle;
+    std::string_view EquipY;
+    std::string_view EquipX;
+    std::string_view Confirm;
+    std::string_view FastTravel;
+    std::string_view FlyHere;
+    std::string_view SelectWeatherVane;
+    std::string_view ZoomIn;
+    std::string_view ZoomOut;
+    std::string_view PlacePin;
+    std::string_view EditPin;
+    std::string_view SelectFloor;
+    std::string_view PiecesFmt;
+    std::string_view FoundFmt;
+    std::string_view HeldFmt;
+    std::string_view GreatSpinLearned;
+    std::string_view SageRescued;
+};
+
+[[nodiscard]] const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexcept;
+
 } // namespace StarboardTitle

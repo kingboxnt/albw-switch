@@ -5,7 +5,60 @@
 #include "albw_native_menu.h"
 
 namespace StarboardTitle {
+
+const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexcept {
+    static constexpr AlbwChromeLabels kEn{
+        "Items", "Gear", "System", "Map", "Menu", "Close", "Cancel",
+        "Continue", "Settings", "Return to Title",
+        "Rented", "Upgraded", "Bottle", "Equip Y", "Equip X", "Confirm",
+        "Fast Travel", "Fly Here", "Select Weather Vane",
+        "Zoom In", "Zoom Out", "Place Pin", "Edit Pin", "Select Floor",
+        "Pieces", "Found", "Held", "Great Spin Learned", "Sage Rescued",
+    };
+    static constexpr AlbwChromeLabels kDe{
+        "Items", "Status", "System", "Karte", "Men\xC3\xBC", "Zur\xC3\xBC\x63k", "Abbruch",
+        "Weiter", "Optionen", "Zum Titelbild",
+        "Geliehen", "Upgrade", "Flasche", "Y belegen", "X belegen", "OK",
+        "Reisen", "Hierher", "Wetterhahn w\xC3\xA4hlen",
+        "Zoom +", "Zoom -", "Pin setzen", "Pin \xC3\xA4ndern", "Etage",
+        "Teile", "gefunden", "Besitz", "Gro\xC3\x9F\x65 Wirbelattacke", "Weiser gerettet",
+    };
+    static constexpr AlbwChromeLabels kFr{
+        "Objets", "Statut", "Syst\xC3\xA8me", "Carte", "Menu", "Fermer", "Annuler",
+        "Continuer", "Options", "Retour au titre",
+        "Lou\xC3\xA9", "Am\xC3\xA9lior\xC3\xA9", "Flacon", "\xC3\x89quiper Y", "\xC3\x89quiper X", "Valider",
+        "Voyager", "Voler ici", "Choisir girouette",
+        "Zoom +", "Zoom -", "Placer", "Modifier", "\xC3\x89tage",
+        "fragments", "trouv\xC3\xA9s", "En poche", "Grande attaque", "Sage sauv\xC3\xA9",
+    };
+    static constexpr AlbwChromeLabels kEs{
+        "Objetos", "Equipo", "Sistema", "Mapa", "Men\xC3\xBA", "Cerrar", "Cancelar",
+        "Continuar", "Ajustes", "Volver al t\xC3\xADtulo",
+        "Alquilado", "Mejorado", "Botella", "Equipar Y", "Equipar X", "Aceptar",
+        "Viajar", "Volar aqu\xC3\xAD", "Elegir veleta",
+        "Acercar", "Alejar", "Poner pin", "Editar pin", "Planta",
+        "piezas", "hallados", "Tienes", "Gran ataque", "Sabio rescatado",
+    };
+    static constexpr AlbwChromeLabels kIt{
+        "Oggetti", "Stato", "Sistema", "Mappa", "Menu", "Chiudi", "Annulla",
+        "Continua", "Opzioni", "Torna al titolo",
+        "Noleggio", "Potenziato", "Ampolla", "Assegna Y", "Assegna X", "Conferma",
+        "Viaggia", "Vola qui", "Scegli segnavento",
+        "Zoom +", "Zoom -", "Metti pin", "Modifica", "Piano",
+        "frammenti", "trovati", "Posseduti", "Grande attacco", "Saggio salvato",
+    };
+    if (lang == "de") return kDe;
+    if (lang == "fr") return kFr;
+    if (lang == "es") return kEs;
+    if (lang == "it") return kIt;
+    return kEn;
+}
+
 namespace detail {
+
+[[nodiscard]] inline const AlbwChromeLabels& ActiveChromeLabels() noexcept {
+    return AlbwChromeLabelsForLanguage(StarboardCtr::TitleActiveLanguageCode());
+}
 
 [[nodiscard]] constexpr std::string_view ItemIcon(const AlbwMenuItemSpec& spec, uint8_t value) noexcept {
     return (spec.HasLv2 && value >= 3U) ? spec.UpgradedIcon
@@ -262,27 +315,53 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
         (void)DrawIcon(canvas, info.Icon, iconCx, iconCy, iconBox * 0.84F);
 
         const float titleX = card.X + 26.0F * s + iconBox;
-        const float titleW = card.X + card.W - 14.0F * s - titleX;
-        canvas.Text(TitleOverlayFont::Title, 21.0F * s, titleX, card.Y + 18.0F * s, palette.Accent, info.Name, titleW);
+        const float titleW = std::max(60.0F * s, card.X + card.W - 14.0F * s - titleX);
+        const float titleY = card.Y + 16.0F * s;
+        float titleSize = 21.0F * s;
+        const bool hasNewline = info.Name.find('\n') != std::string_view::npos;
+        const float fullTitleW = canvas.MeasureText(TitleOverlayFont::Title, titleSize, info.Name).W;
+        if (hasNewline || fullTitleW > titleW) {
+            titleSize = 18.5F * s;
+        }
+        canvas.Text(TitleOverlayFont::Title, titleSize, titleX, titleY, palette.Accent, info.Name, titleW);
+
+        // Estimate wrapped line count so long localized titles (e.g. French
+        // "Baguette des tornades de location") never overlap the status pill or divider.
+        int titleLines = 1;
+        if (hasNewline) {
+            for (char c : info.Name) {
+                if (c == '\n') ++titleLines;
+            }
+        } else {
+            const float curW = canvas.MeasureText(TitleOverlayFont::Title, titleSize, info.Name).W;
+            if (curW > titleW) {
+                titleLines = std::min(3, static_cast<int>(std::ceil(curW / (titleW * 0.92F))));
+            }
+        }
+        const float titleBottom = titleY + static_cast<float>(titleLines) * (titleSize * 1.18F);
+        float headerBottom = std::max(card.Y + 80.0F * s, titleBottom);
 
         if (info.Badge != AlbwItemBadge::None) {
-            std::string_view badgeText = "Bottle";
+            const AlbwChromeLabels& tr = ActiveChromeLabels();
+            std::string_view badgeText = tr.Bottle;
             uint32_t badgeCol = palette.BadgeBottle;
             if (info.Badge == AlbwItemBadge::Rented) {
-                badgeText = "Rented";
+                badgeText = tr.Rented;
                 badgeCol = palette.BadgeRented;
             } else if (info.Badge == AlbwItemBadge::Upgraded) {
-                badgeText = "Upgraded";
+                badgeText = tr.Upgraded;
                 badgeCol = palette.BadgeNice;
             }
             const float bw = canvas.MeasureText(TitleOverlayFont::Text, 14.0F * s, badgeText).W + 18.0F * s;
-            const StarboardCtr::TitleOverlayRect pill{titleX, card.Y + 52.0F * s, bw, 22.0F * s};
+            const float pillY = std::max(card.Y + 52.0F * s, titleBottom + 6.0F * s);
+            const StarboardCtr::TitleOverlayRect pill{titleX, pillY, bw, 22.0F * s};
             canvas.FillRect(pill, badgeCol, 11.0F * s);
             DrawCentredText(canvas, TitleOverlayFont::Text, 14.0F * s, pill.X + pill.W * 0.5F, pill.Y + 3.0F * s,
                             info.Badge == AlbwItemBadge::Upgraded ? palette.BarText : palette.Text, badgeText);
+            headerBottom = std::max(headerBottom, pill.Y + pill.H);
         }
 
-        const float divY = card.Y + 92.0F * s;
+        const float divY = std::max(card.Y + 92.0F * s, headerBottom + 10.0F * s);
         canvas.FillRect({card.X + 16.0F * s, divY, card.W - 32.0F * s, 1.5F * s}, palette.PanelEdgeSoft);
         if (!info.Description.empty()) {
             const std::string desc = AlbwFormatBoundButtonTokens(info.Description, menu);
@@ -459,30 +538,41 @@ inline void DrawGearTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPale
 
         const float titleY = preview.Y + preview.H + 16.0F * s;
         const std::string_view title = strings.GearText(selectedInfo.NameLabel, selectedInfo.FallbackName);
-        DrawCentredText(canvas, TitleOverlayFont::Title, 23.0F * s, card.X + card.W * 0.5F, titleY, palette.Accent,
+        float gearTitleSz = 23.0F * s;
+        const float gearTitleW = canvas.MeasureText(TitleOverlayFont::Title, gearTitleSz, title).W;
+        const float maxGearTitleW = std::max(80.0F * s, card.W - 28.0F * s);
+        if (gearTitleW > maxGearTitleW) {
+            gearTitleSz = std::max(16.0F * s, gearTitleSz * (maxGearTitleW / gearTitleW));
+        }
+        DrawCentredText(canvas, TitleOverlayFont::Title, gearTitleSz, card.X + card.W * 0.5F, titleY, palette.Accent,
                         title);
 
         // Optional crisp status pill for counters / Great Spin / Rescued Sages.
+        const AlbwChromeLabels& tr = ActiveChromeLabels();
         float divY = titleY + 36.0F * s;
-        char badgeBuf[32] = {};
+        char badgeBuf[48] = {};
         std::string_view badgeText;
         uint32_t badgeCol = palette.Wood;
         if (selectedInfo.HasCounter) {
             if (selected == 19) {
-                std::snprintf(badgeBuf, sizeof(badgeBuf), "%u / 4 Pieces",
-                              static_cast<unsigned>(selectedInfo.CounterValue));
+                std::snprintf(badgeBuf, sizeof(badgeBuf), "%u / 4 %.*s",
+                              static_cast<unsigned>(selectedInfo.CounterValue),
+                              static_cast<int>(tr.PiecesFmt.size()), tr.PiecesFmt.data());
             } else if (selected == 21) {
-                std::snprintf(badgeBuf, sizeof(badgeBuf), "%u / 100 Found",
-                              static_cast<unsigned>(selectedInfo.CounterValue));
+                std::snprintf(badgeBuf, sizeof(badgeBuf), "%u / 100 %.*s",
+                              static_cast<unsigned>(selectedInfo.CounterValue),
+                              static_cast<int>(tr.FoundFmt.size()), tr.FoundFmt.data());
             } else {
-                std::snprintf(badgeBuf, sizeof(badgeBuf), "Held: %u", static_cast<unsigned>(selectedInfo.CounterValue));
+                std::snprintf(badgeBuf, sizeof(badgeBuf), "%.*s: %u",
+                              static_cast<int>(tr.HeldFmt.size()), tr.HeldFmt.data(),
+                              static_cast<unsigned>(selectedInfo.CounterValue));
             }
             badgeText = badgeBuf;
         } else if (selectedInfo.ShowGreatSpinBadge) {
-            badgeText = "Great Spin Learned";
+            badgeText = tr.GreatSpinLearned;
             badgeCol = palette.BadgeNice;
         } else if (isSage) {
-            badgeText = "Sage Rescued";
+            badgeText = tr.SageRescued;
             badgeCol = palette.BadgeBottle;
         }
         if (!badgeText.empty()) {
@@ -527,10 +617,11 @@ inline void DrawSystemTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPa
     canvas.StrokeRect(body, palette.PanelEdgeSoft, 14.0F * s, 2.0F * s);
     DrawDecoCorners(canvas, body, 26.0F * s, 0.78F);
 
-    static constexpr std::array<std::string_view, kAlbwSystemOptionCount> kOptions{{
-        "Continue",
-        "Settings",
-        "Return to Title",
+    const AlbwChromeLabels& tr = ActiveChromeLabels();
+    const std::array<std::string_view, kAlbwSystemOptionCount> kOptions{{
+        tr.Continue,
+        tr.Settings,
+        tr.ReturnToTitle,
     }};
 
     const int selected = std::clamp(shared.Menu.SystemCursor, 0, kAlbwSystemOptionCount - 1);
@@ -767,26 +858,27 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                       palette.PanelShade, 14.0F * s, 1.5F * s);
 
     // Header bar.
+    const AlbwChromeLabels& tr = ActiveChromeLabels();
     const bool warpVaneSelected = showWarpChrome && shared.Snapshot.WarpMapState == 2U;
-    DrawHeaderPill(canvas, palette, layout.ClosePill, B::B, showWarpChrome ? "Cancel" : "Close", s);
+    DrawHeaderPill(canvas, palette, layout.ClosePill, B::B, showWarpChrome ? tr.Cancel : tr.Close, s);
     if (menu.Tab == AlbwMenuTab::Map) {
         if (showWarpChrome) {
             const float titleCx = panel.X + panel.W * 0.5F;
-            const auto measured = canvas.MeasureText(TitleOverlayFont::Title, 24.0F * s, "Fast Travel");
+            const auto measured = canvas.MeasureText(TitleOverlayFont::Title, 24.0F * s, tr.FastTravel);
             (void)DrawIcon(canvas, "II_Warp32_01", titleCx - measured.W * 0.5F - 20.0F * s,
                            layout.ClosePill.Y + layout.ClosePill.H * 0.5F, 26.0F * s);
             DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, titleCx + 10.0F * s,
-                            layout.ClosePill.Y + 3.0F * s, palette.Accent, "Fast Travel");
+                            layout.ClosePill.Y + 3.0F * s, palette.Accent, tr.FastTravel);
         } else {
             DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, panel.X + panel.W * 0.5F,
-                            layout.ClosePill.Y + 3.0F * s, palette.Accent, "Map");
-            DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Plus, "Menu", s);
+                            layout.ClosePill.Y + 3.0F * s, palette.Accent, tr.Map);
+            DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Plus, tr.Menu, s);
             if (AlbwIsOverworld(shared.Snapshot.World) && shared.Snapshot.Owns(AlbwInv::kBell)) {
-                DrawHeaderPill(canvas, palette, layout.BellPill, B::Y, "Fast Travel", s, "II_Warp32_01");
+                DrawHeaderPill(canvas, palette, layout.BellPill, B::Y, tr.FastTravel, s, "II_Warp32_01");
             }
         }
     } else {
-        static constexpr std::array<std::string_view, 3U> kPauseTabs{"Items", "Gear", "System"};
+        const std::array<std::string_view, 3U> kPauseTabs{tr.Items, tr.Gear, tr.System};
         const float pillH = layout.PauseTabs[0].H;
         const float tabY = layout.PauseTabs[0].Y;
         const float tabsX = layout.PauseTabs[0].X;
@@ -803,7 +895,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         }
         canvas.ButtonGlyph(B::L, tabsX - 26.0F * s, tabY + pillH * 0.5F, 26.0F * s);
         canvas.ButtonGlyph(B::R, tabsX + tabsW + 26.0F * s, tabY + pillH * 0.5F, 26.0F * s);
-        DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Minus, "Map", s);
+        DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Minus, tr.Map, s);
     }
 
     switch (menu.Tab) {
@@ -828,10 +920,10 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             const float bannerH = 40.0F * s;
             const float bannerY = layout.MapRect.Y + layout.MapRect.H - bannerH - 6.0F * s;
             const float bannerCx = layout.MapRect.X + layout.MapRect.W * 0.5F;
-            const std::string_view aLabel = confirmReady ? "Fly Here" : "Select Weather Vane";
+            const std::string_view aLabel = confirmReady ? tr.FlyHere : tr.SelectWeatherVane;
             const float textSz = 19.0F * s;
             const auto aText = canvas.MeasureText(TitleOverlayFont::Title, textSz, aLabel);
-            const auto bText = canvas.MeasureText(TitleOverlayFont::Title, textSz, "Cancel");
+            const auto bText = canvas.MeasureText(TitleOverlayFont::Title, textSz, tr.Cancel);
             const float glyphSz = 24.0F * s;
             const float padX = 22.0F * s;
             const float itemGap = 28.0F * s;
@@ -856,7 +948,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             cxCur += aText.W + itemGap;
             canvas.ButtonGlyph(B::B, cxCur + glyphSz * 0.5F, cy, glyphSz);
             cxCur += glyphSz + 8.0F * s;
-            canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - bText.H * 0.5F, palette.TextSoft, "Cancel");
+            canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - bText.H * 0.5F, palette.TextSoft, tr.Cancel);
         } else if (!AlbwIsDungeon(shared.Snapshot.World)) {
             const float leftW = layout.MapRect.X - panel.X - 24.0F * s;
             const float rightX = layout.MapRect.X + layout.MapRect.W + 14.0F * s;
@@ -866,20 +958,20 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
                 canvas.ButtonGlyph(menu.ZoomInGlyph, hx + 16.0F * s, hy, 24.0F * s);
                 canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy - 9.0F * s, palette.TextSoft,
-                            "Zoom In");
+                            tr.ZoomIn);
                 canvas.ButtonGlyph(menu.ZoomOutGlyph, hx + 16.0F * s, hy + 34.0F * s, 24.0F * s);
                 canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy + 25.0F * s, palette.TextSoft,
-                            "Zoom Out");
+                            tr.ZoomOut);
             }
             if (rightW >= 125.0F * s) {
                 const float hx = rightX + 8.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
                 canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
                 canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
-                            "Place Pin");
+                            tr.PlacePin);
                 canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
                 canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s, palette.TextSoft,
-                            "Edit Pin");
+                            tr.EditPin);
             }
         } else {
             const float rightX = layout.MapRect.X + layout.MapRect.W + 14.0F * s;
@@ -889,7 +981,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 30.0F * s;
                 canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy, 22.0F * s);
                 canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
-                            "Select Floor");
+                            tr.SelectFloor);
             }
         }
         break;
@@ -904,15 +996,15 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         float lx = foot.X + 22.0F * s;
         if (menu.Tab == AlbwMenuTab::Items) {
             canvas.ButtonGlyph(B::Y, lx, cy, 22.0F * s);
-            canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, "Equip Y");
-            lx += 108.0F * s;
+            canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.EquipY);
+            lx += 132.0F * s;
             const float xAlpha = shared.Snapshot.XUnlocked() ? 1.0F : 0.42F;
             canvas.ButtonGlyph(B::X, lx, cy, 22.0F * s, xAlpha);
             canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s,
-                        Fade(palette.Text, xAlpha), "Equip X");
+                        Fade(palette.Text, xAlpha), tr.EquipX);
         } else if (menu.Tab == AlbwMenuTab::System) {
             canvas.ButtonGlyph(B::A, lx, cy, 22.0F * s);
-            canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, "Confirm");
+            canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.Confirm);
         }
     }
 }

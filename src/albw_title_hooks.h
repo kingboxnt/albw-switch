@@ -1,8 +1,6 @@
 #pragma once
 
-#include "albw_runtime_hooks.h"
-#include "albw_text_patches.h"
-#include "albw_texture_cosmetics.h"
+#include "albw_hooks_entry.h"
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
 
@@ -93,27 +91,6 @@ static_assert([]() constexpr {
 
 inline constexpr uint32_t kAlbwHidA = 1U << 0U;
 inline constexpr uint32_t kAlbwHidStart = 1U << 3U;
-
-inline constexpr std::array<StarboardCtr::TitleSettingRowSpec, 5> kAlbwSettingsRows{{
-    kAlbwDisplayControlSettingRows[0],
-    kAlbwDisplayControlSettingRows[1],
-    kAlbwDisplayControlSettingRows[2],
-    kAlbwCosmeticSettingRows[0],
-    kAlbwCosmeticSettingRows[1],
-}};
-
-inline void OnAlbwSettingChanged(std::string_view key, int valueIndex) noexcept {
-    OnAlbwRuntimeSettingChanged(key, valueIndex);
-    OnAlbwCosmeticSettingChanged(key, valueIndex);
-}
-
-[[nodiscard]] inline StarboardCtr::TitleSettingsProvider MakeAlbwSettingsProvider() noexcept {
-    StarboardCtr::TitleSettingsProvider provider{};
-    provider.Rows = kAlbwSettingsRows;
-    provider.OnSettingChanged = &OnAlbwSettingChanged;
-    provider.CategoryStyles = kAlbwSettingCategoryStyles;
-    return provider;
-}
 
 inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> titleId) {
     using Sm3dl::Renderer::UiOverlayAnchor;
@@ -781,13 +758,13 @@ inline void RegisterTitleHooks() noexcept {
         "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right",
     };
     h.Settings = MakeAlbwSettingsProvider();
-    h.Cheats = MakeAlbwCheatsProvider();
-    h.NativeOverlay = MakeAlbwNativeOverlayProvider();
+    h.Cheats = MakeAlbwCheatsProviderOutOfLine();
+    h.NativeOverlay = MakeAlbwNativeOverlayProviderOutOfLine();
     h.DspHaptics = kAlbwDspHaptics;
-    h.TextureHashAliases = kAlbwTextureHashAliases;
+    h.TextureHashAliases = AlbwTextureHashAliasesOutOfLine();
     h.BootPrewarmTextures = kAlbwBootPrewarmTextures;
-    h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();
-    h.PatchDecompressedData = &AlbwPatchMessageText;
+    h.TextureColorTransform = MakeAlbwTextureColorTransformHooksOutOfLine();
+    h.PatchDecompressedData = &AlbwPatchMessageTextOutOfLine;
     StarboardCtr::SetTitleHooks(h);
 }
 
