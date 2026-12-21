@@ -301,9 +301,11 @@ inline void TrimStandaloneAlpha(AlbwIconAtlasStaging::Standalone& img) {
 inline void UploadStandaloneFrom(uint32_t& texKey, AlbwIconAtlasStaging::Standalone& src,
                                  uint32_t* outW = nullptr, uint32_t* outH = nullptr) {
     if (!src.Rgba8.empty() && src.Width > 0U && src.Height > 0U) {
-        texKey = StarboardCtr::RegisterTitleOverlayTexture(texKey, src.Rgba8, src.Width, src.Height);
-        if (outW != nullptr) *outW = src.Width;
-        if (outH != nullptr) *outH = src.Height;
+        const uint32_t w = src.Width;
+        const uint32_t h = src.Height;
+        texKey = StarboardCtr::RegisterTitleOverlayTextureMove(texKey, std::move(src.Rgba8), w, h);
+        if (outW != nullptr) *outW = w;
+        if (outH != nullptr) *outH = h;
     }
     src = {};
 }
@@ -430,7 +432,8 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
             atlas.RupeeDigitRightFrac = rupeeDigitRightFrac;
         }
         if (!atlas.Entries.empty() && pixels.size() == static_cast<size_t>(width) * height * 4U) {
-            atlas.Texture = StarboardCtr::RegisterTitleOverlayTexture(atlas.Texture, pixels, width, height);
+            atlas.Texture =
+                StarboardCtr::RegisterTitleOverlayTextureMove(atlas.Texture, std::move(pixels), width, height);
         }
         return true;
     };

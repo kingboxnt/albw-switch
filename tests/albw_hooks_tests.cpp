@@ -3012,6 +3012,7 @@ namespace StarboardCtr {
 RumbleStrength HdRumble::Strength() noexcept { return RumbleStrength::Off; }
 void HdRumble::TriggerPreset(HdRumblePreset, float, float, bool) noexcept {}
 uint32_t RegisterTitleOverlayTexture(uint32_t, std::span<const uint8_t>, uint32_t, uint32_t) { return 7U; }
+uint32_t RegisterTitleOverlayTextureMove(uint32_t, std::vector<uint8_t>&&, uint32_t, uint32_t) { return 7U; }
 void UnregisterTitleOverlayTexture(uint32_t) {}
 std::optional<std::vector<uint8_t>> ReadTitleGameFile(std::string_view) { return std::nullopt; }
 std::optional<std::vector<uint8_t>> ReadTitleGameArchive(std::string_view) { return std::nullopt; }
