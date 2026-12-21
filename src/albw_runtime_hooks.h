@@ -164,8 +164,15 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kUiMgrDynamicWidgetOffset = 0x54U;
     static constexpr uint32_t kUiMgrDynamicWidgetTypeOffset = 0x58U;
     static constexpr uint16_t kUiMgrDynamicWidgetWarpMap = 2U;
+    static constexpr uint32_t kWarpMapSelectedVaneOffset = 0x1B0U;
     static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
     static constexpr uint32_t kUiMgrPinMenuOffset = 0xA0U;
+    static constexpr uint32_t kUiMgrDestinationIconsOffset = 0xB4U;
+    static constexpr uint32_t kDestinationIconCount = 8U;
+    static constexpr uint32_t kDestinationIconWorldXOffset = 0x80U;
+    static constexpr uint32_t kDestinationIconWorldZOffset = 0x84U;
+    static constexpr uint32_t kDestinationIconIdOffset = 0x88U;
+    static constexpr uint32_t kDestinationIconActiveOffset = 0x8CU;
     static constexpr uint32_t kUiMgrPauseMenuOffset = 0xECU;
     static constexpr uint32_t kMainSystemStateMgrOffset = 0x74U;
     static constexpr uint32_t kMainSystemStateCurOffset = 0x78U;
@@ -187,14 +194,9 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapPanPaneOffset = 0x21CU;
     static constexpr uint32_t kUiWidgetCurStateOffset = 0x0DU;
     static constexpr uint32_t kUiWidgetNextStateOffset = 0x0EU;
-    static constexpr uint32_t kUiWidgetLayoutOffset = 0x1CU;
-    static constexpr uint32_t kLayoutHiddenOffset = 0x10U;
     static constexpr uint32_t kWarpMapStateCurOffset = 0xCCU;
     static constexpr uint32_t kPinMenuColorOffset = 0xE8U;
     static constexpr uint32_t kPinMenuActionMaskOffset = 0xEAU;
-    static constexpr uint32_t kFieldMapObjectivesOffset = 0x298U;
-    static constexpr uint32_t kFieldMapObjectiveSlots = 30U;
-    static constexpr uint32_t kFieldMapObjectiveStride = 12U;
     static constexpr uint32_t kFieldMapPanCurXOffset = 0x248U;
     static constexpr uint32_t kFieldMapPanCurYOffset = 0x24CU;
     static constexpr uint32_t kFieldMapPanTargetXOffset = 0x250U;
@@ -580,6 +582,7 @@ class AlbwRuntimeHooks {
         mDirectQuitToCaution = false;
         mDirectQuitEnteredCaution = false;
         mDirectQuitSawCaution = false;
+        mDirectQuitPendingReopen = false;
         mLastDungeonResetObj = 0U;
         mLastDungeonResetSelected = 0;
         mLastDungeonResetPlayer = 0;
@@ -711,6 +714,7 @@ class AlbwRuntimeHooks {
         AfterMainSystemWarp,
         AfterPauseCanToggle,
         AfterOpenPauseMenu,
+        AfterPauseFirstCalc,
         AfterPauseChangeToOutEnd,
         AfterPauseChangeToCaution,
         AfterClosePauseMenu,
@@ -811,11 +815,26 @@ class AlbwRuntimeHooks {
         };
 
         // 1. Continue direct-to-caution Return to Title state machine:
-        //    - When PauseMenu opens in state 0 (cState_BtnIn), transition
-        //      0 -> 3 (loads localized caution text & hides G_Pause_00) -> 4
-        //      (opens G_CautionWindow_00) before any Continue/Quit button draws.
-        //    - If the player chooses Cancel (state 5 -> 7 or 0), close cleanly
-        //      back to gameplay via UiMgr::closePauseMenu.
+        //    PauseMenu states (0x6a6550):
+        //      0 = cState_BtnIn, 1 = cState_SelectCnt, 2 = cState_SelectEnd,
+        //      3 = cState_BtnOutEnd, 4 = cState_BtnInEnd, 5 = cState_SelectCancel,
+        //      6 = cState_SelectOK, 7 = cState_BtnOutCancel, 8 = cState_End.
+        //    - AfterOpenPauseMenu chains 0 -> 3 -> 4 on the exact same frame so
+        //      G_Pause_00 never appears on screen.
+        //    - State 5 (SelectCancel) and state 6 (SelectOK) are both live
+        //      caution confirmation states (moving cursor to OK enters state 6).
+        //    - Only state 7 (cState_BtnOutCancel) closes the caution back to the
+        //      native System menu once PauseMenu finishes closing (openA==0 && openB==0).
+        if (mDirectQuitPendingReopen) {
+            uint8_t openA = 1U;
+            uint8_t openB = 1U;
+            if (ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
+                ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
+                openA == 0U && openB == 0U) {
+                mDirectQuitPendingReopen = false;
+                detail::MenuShared().ReopenSystemMenu = true;
+            }
+        }
         if (mDirectQuitToCaution) {
             uint8_t openA = 0U;
             uint8_t openB = 0U;
@@ -833,14 +852,13 @@ class AlbwRuntimeHooks {
                                       MenuActionStep::AfterPauseChangeToOutEnd,
                                       pauseMenu + kPauseMenuStateMgrOffset, 3U);
                     return true;
-                } else if (mDirectQuitEnteredCaution && pState == 5U) {
+                } else if (mDirectQuitEnteredCaution && (pState == 5U || pState == 6U)) {
                     mDirectQuitSawCaution = true;
-                } else if ((mDirectQuitEnteredCaution && pState == 7U) ||
-                           (mDirectQuitSawCaution && (pState == 6U || pState == 3U || pState == 0U))) {
+                } else if (mDirectQuitEnteredCaution && pState == 7U) {
                     mDirectQuitToCaution = false;
                     mDirectQuitEnteredCaution = false;
                     mDirectQuitSawCaution = false;
-                    detail::MenuShared().ReopenSystemMenu = true;
+                    mDirectQuitPendingReopen = true;
                     saveCaller();
                     InvokeGuestHelper(state, nextPc, mBuild->UiMgrClosePauseMenuPc,
                                       MenuActionStep::AfterClosePauseMenu, uiMgr);
@@ -1078,11 +1096,26 @@ class AlbwRuntimeHooks {
         case MenuActionStep::AfterFieldMapChangeState:
         case MenuActionStep::AfterPinSave:
         case MenuActionStep::AfterMainSystemWarp:
-        case MenuActionStep::AfterOpenPauseMenu:
         case MenuActionStep::AfterPauseChangeToCaution:
         case MenuActionStep::AfterClosePauseMenu:
         case MenuActionStep::AfterDungeonMapResetFloor:
             RestoreMenuActionAndBranchOrig(state, nextPc);
+            return true;
+
+        case MenuActionStep::AfterOpenPauseMenu:
+            // Run PauseMenu::calc once right now on the same frame so
+            // UIWindow::calc executes PauseMenu::onEnterOpen (initializing child
+            // layouts and entering state 0) BEFORE we transition 0 -> 3 -> 4,
+            // guaranteeing G_Pause_00 never renders a single frame.
+            InvokeGuestHelper(state, nextPc, mBuild->PauseMenuCalcOrigPc,
+                              MenuActionStep::AfterPauseFirstCalc,
+                              mMenuActionSaved.PauseMenu);
+            return true;
+
+        case MenuActionStep::AfterPauseFirstCalc:
+            InvokeGuestHelper(state, nextPc, mBuild->PauseMenuChangeStatePc,
+                              MenuActionStep::AfterPauseChangeToOutEnd,
+                              mMenuActionSaved.PauseMenu + kPauseMenuStateMgrOffset, 3U);
             return true;
 
         case MenuActionStep::AfterPinPlace:
@@ -1133,6 +1166,7 @@ class AlbwRuntimeHooks {
             mDirectQuitToCaution = true;
             mDirectQuitEnteredCaution = false;
             mDirectQuitSawCaution = false;
+            mDirectQuitPendingReopen = false;
             ++mStats.DirectMenuActions;
             InvokeGuestHelper(state, nextPc, mBuild->UiMgrOpenPauseMenuPc,
                               MenuActionStep::AfterOpenPauseMenu, mMenuActionSaved.UiMgr);
@@ -1226,11 +1260,10 @@ class AlbwRuntimeHooks {
             const int8_t pfWorld = static_cast<int8_t>(rawPfWorld);
             if ((pfArchive != 0U || (pfWorld >= 0 && pfArea >= 0)) &&
                 (pfWorld != targetWorld || pfArea != targetArea)) {
-                // Only suppress if the currently prefetched/in-flight area is ALSO
-                // being actively requested by another overlapping trigger recently
-                // (prevents 1 Hz ping-pong thrashing at overlapping border zones
-                // like south of Kakariko; cleared immediately when changing areas).
-                constexpr uint64_t kOverlapWindowTicks = 180U;
+                // Only suppress true same-frame / immediate overlapping trigger
+                // ping-pong (within 4 ticks = ~67 ms); never block a new area
+                // preload when Link walks toward a neighbouring region like Kakariko.
+                constexpr uint64_t kOverlapWindowTicks = 4U;
                 for (const PreloadSeenEntry& e : mPreloadRecent) {
                     if (e.Valid && e.World == pfWorld && e.Area == pfArea &&
                         mPreloadTick >= e.LastTick && (mPreloadTick - e.LastTick) <= kOverlapWindowTicks) {
@@ -1647,8 +1680,11 @@ class AlbwRuntimeHooks {
         if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr)) {
             return;
         }
-        // Return-to-Title caution modal visibility: wait for PauseMenu state 5
-        // (caution fully faded in and G_Pause_00 completely hidden).
+        // Return-to-Title caution modal visibility: active only once PauseMenu
+        // enters states 5 (cState_SelectCancel) or 6 (cState_SelectOK), after
+        // state 4 (cState_BtnInEnd) has finished fading out the brown "Pause"
+        // banner (r4+116) and pause buttons (r4+128) and fading in the caution
+        // box (r4+140), guaranteeing zero "Pause" banner flash with zero delay.
         uint32_t pauseMenu = 0U;
         uint8_t openA = 0U;
         uint8_t openB = 0U;
@@ -1657,7 +1693,7 @@ class AlbwRuntimeHooks {
             ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
             ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
             ReadU8(memory, pauseMenu + kPauseMenuStateCurOffset, pState) &&
-            (openA != 0U || openB != 0U) && pState == 5U) {
+            (openA != 0U || openB != 0U) && (pState == 5U || pState == 6U)) {
             snapshot.QuitCautionActive = true;
         }
         // MainSystem Warp state & exact FieldMap->mapPane transform for pixel-locked minimap centring.
@@ -1681,11 +1717,16 @@ class AlbwRuntimeHooks {
                 ReadU8(memory, warpMap + kWarpMapStateCurOffset, warpSub)) {
                 snapshot.WarpMapState = warpSub;
                 // WarpMap states: 0=Invalid, 1=Wait (picking vane), 2=Selected
-                // (vane highlighted, press A to fly / B to deselect), 3=Pushed,
-                // 4=FadeOutIcon, 5=Decided (flying), 6=AddPoint. Hide our map
-                // overlay as soon as state >= 3 so Irene's takeoff & prompts
-                // are completely unobstructed.
-                snapshot.WarpConfirmActive = (warpSub >= 3U);
+                // (vane highlighted, press A to fly / B to deselect), 3=Pushed
+                // (both OK and Cancel pass through state 3; [warpMap+0x1B0] >= 0
+                // means a destination vane was confirmed, < 0 means Cancel),
+                // 4=FadeOutIcon (Cancel close), 5=Decided (flying), 6=AddPoint.
+                // Only confirm-flight hides our overlay so pressing B to cancel
+                // returns seamlessly to our Native Map with zero prompt flash.
+                int16_t selectedVane = -1;
+                (void)ReadS16(memory, warpMap + kWarpMapSelectedVaneOffset, selectedVane);
+                snapshot.WarpConfirmActive =
+                    (warpSub == 3U && selectedVane >= 0) || warpSub == 5U || warpSub == 6U;
             }
         }
         if (mBuild->FieldMapVtable == 0U) {
@@ -1704,17 +1745,30 @@ class AlbwRuntimeHooks {
         if (!AlbwIsOverworld(snapshot.World) || snapshot.WarpActive) {
             return;
         }
-        // Authoritative overworld objective markers from FieldMap + 0x298
-        // (30 slots x 12 bytes: float worldX, float worldZ, uint8_t active).
-        snapshot.GuestObjectivesValid = true;
+        // Authoritative overworld red-X objective markers from UiMgr + 0xB4
+        // (8 Gm_DestinationIcon* slots: +0x0D curState, +0x0E nextState,
+        // +0x80 float WorldX, +0x84 float WorldZ, +0x88 int32 Id >= 0, +0x8C Active).
+        bool sawIconSlot = false;
         snapshot.GuestObjectiveCount = 0U;
-        for (uint32_t i = 0U; i < kFieldMapObjectiveSlots && snapshot.GuestObjectiveCount < kAlbwMaxObjectives; ++i) {
-            const uint32_t entry = fieldMap + kFieldMapObjectivesOffset + i * kFieldMapObjectiveStride;
-            uint8_t active = 0U;
+        for (uint32_t i = 0U; i < kDestinationIconCount && snapshot.GuestObjectiveCount < kAlbwMaxObjectives; ++i) {
+            uint32_t icon = 0U;
+            if (!ReadU32(memory, uiMgr + kUiMgrDestinationIconsOffset + i * 4U, icon) || !IsValidHeapPtr(icon)) {
+                continue;
+            }
+            sawIconSlot = true;
+            uint8_t cur = 0U;
+            uint8_t nxt = 0U;
+            int32_t id = -1;
+            uint8_t activeFlag = 0U;
             uint32_t wxBits = 0U;
             uint32_t wzBits = 0U;
-            if (!ReadU8(memory, entry + 8U, active) || active == 0U ||
-                !ReadU32(memory, entry + 0U, wxBits) || !ReadU32(memory, entry + 4U, wzBits)) {
+            if (!ReadU8(memory, icon + kUiWidgetCurStateOffset, cur) ||
+                !ReadU8(memory, icon + kUiWidgetNextStateOffset, nxt) ||
+                (cur == 0U && nxt == 0U) ||
+                !ReadS32(memory, icon + kDestinationIconIdOffset, id) || id < 0 ||
+                !ReadU8(memory, icon + kDestinationIconActiveOffset, activeFlag) || activeFlag == 0U ||
+                !ReadU32(memory, icon + kDestinationIconWorldXOffset, wxBits) ||
+                !ReadU32(memory, icon + kDestinationIconWorldZOffset, wzBits)) {
                 continue;
             }
             const float wx = std::bit_cast<float>(wxBits);
@@ -1734,6 +1788,7 @@ class AlbwRuntimeHooks {
                 snapshot.GuestObjectives[snapshot.GuestObjectiveCount++] = {wx, wz};
             }
         }
+        snapshot.GuestObjectivesValid = sawIconSlot;
         uint32_t mapPane = 0U;
         uint32_t posXBits = 0U;
         uint32_t posYBits = 0U;
@@ -1763,6 +1818,7 @@ class AlbwRuntimeHooks {
     template <typename Memory>
     void ReadPinMenuState(Memory& memory, AlbwGuestSnapshot& snapshot) const noexcept {
         snapshot.PinMenuOpen = false;
+        snapshot.PinMenuActive = false;
         snapshot.PinMenuColor = 1U;
         if (mBuild->UiMgrStaticPtr == 0U) {
             return;
@@ -1777,19 +1833,7 @@ class AlbwRuntimeHooks {
             !ReadU8(memory, pinMenu + kUiWidgetNextStateOffset, nxt)) {
             return;
         }
-        const bool activeOrClosing = (cur >= 1U && cur <= 4U) || (nxt >= 1U && nxt <= 4U);
-        // Hide only PinMenu's Layout drawing ([layout + 0x10] = 1, checked in
-        // UiWidget::draw at 0x2324B0) without setting UiWidget +0x18 bit 0x04,
-        // so PinMenu::calc() continues running normally and processes direct
-        // SetPinColor / DeletePin / ClosePinMenu actions immediately.
-        uint32_t layoutPtr = 0U;
-        if (ReadU32(memory, pinMenu + kUiWidgetLayoutOffset, layoutPtr) && IsValidHeapPtr(layoutPtr)) {
-            uint32_t hidden = 0U;
-            const uint32_t wantHidden = activeOrClosing ? 1U : 0U;
-            if (ReadU32(memory, layoutPtr + kLayoutHiddenOffset, hidden) && hidden != wantHidden) {
-                (void)WriteHostU32(memory, layoutPtr + kLayoutHiddenOffset, wantHidden);
-            }
-        }
+        snapshot.PinMenuActive = (cur >= 1U && cur <= 4U) || (nxt >= 1U && nxt <= 4U);
         if ((cur >= 1U && cur <= 3U) || (nxt >= 1U && nxt <= 3U)) {
             snapshot.PinMenuOpen = true;
             uint8_t color = 1U;
@@ -1803,7 +1847,7 @@ class AlbwRuntimeHooks {
     // while the native menu is closed, eliminating zoomed minimap boundary
     // cut-offs without injecting any synthetic touch or button input.
     template <typename Memory>
-    void UpdateZoomedFieldMapFollow(Memory& memory, const AlbwGuestSnapshot& snapshot,
+    void UpdateZoomedFieldMapFollow(Memory& memory, AlbwGuestSnapshot& snapshot,
                                     const AlbwMenuShared& shared) const noexcept {
         if (shared.Menu.Open || !snapshot.InGameplay() || !AlbwIsOverworld(snapshot.World) ||
             !std::isfinite(snapshot.PosX) || !std::isfinite(snapshot.PosZ) ||
@@ -1863,8 +1907,8 @@ class AlbwRuntimeHooks {
             }
             return cur + delta * 0.28F;
         };
-        const float nextX = std::clamp(stepToward(curX, targetX), -kFieldMapPanLimit, kFieldMapPanLimit);
-        const float nextY = std::clamp(stepToward(curY, targetY), -kFieldMapPanLimit, kFieldMapPanLimit);
+        const float nextX = std::floor(std::clamp(stepToward(curX, targetX), -kFieldMapPanLimit, kFieldMapPanLimit));
+        const float nextY = std::floor(std::clamp(stepToward(curY, targetY), -kFieldMapPanLimit, kFieldMapPanLimit));
         const uint32_t nextXBits = std::bit_cast<uint32_t>(nextX);
         const uint32_t nextYBits = std::bit_cast<uint32_t>(nextY);
         const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
@@ -1874,6 +1918,13 @@ class AlbwRuntimeHooks {
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
+        // FieldMap::calc() floors PanCur into mapPane->posX/Y later on this exact
+        // same frame before FieldMap::draw(); mirror the snapped coordinates into
+        // snapshot immediately so DrawMinimapWhole samples with zero 1-frame lag.
+        if (snapshot.MapPaneValid) {
+            snapshot.MapPanePosX = nextX;
+            snapshot.MapPanePosY = nextY;
+        }
     }
 
     template <typename Memory>
@@ -2398,6 +2449,7 @@ class AlbwRuntimeHooks {
     bool mDirectQuitToCaution = false;
     bool mDirectQuitEnteredCaution = false;
     bool mDirectQuitSawCaution = false;
+    bool mDirectQuitPendingReopen = false;
     uint32_t mLastDungeonResetObj = 0U;
     int8_t mLastDungeonResetSelected = 0;
     int8_t mLastDungeonResetPlayer = 0;

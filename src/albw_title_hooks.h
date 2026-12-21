@@ -517,27 +517,28 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     }
 
     // Compact scaling for the lower-screen pin colour/delete picker popup
-    // (Gm_PinMenuWindow.bflyt) so it stays clean and never clips at x=250.
+    // (Gm_PinMenuWindow.bflyt) so it stays clean through 0.80x..1.05x open/close
+    // animations and never clips P_BrightY_00 at x=250.
     p.PopupTransform.Enabled = true;
     p.PopupTransform.ProbeTextureWidth = 64U;
     p.PopupTransform.ProbeTextureHeight = 32U;
-    p.PopupTransform.ProbeMinWidth = 76.0F;
-    p.PopupTransform.ProbeMaxWidth = 210.0F;
-    p.PopupTransform.ProbeMinHeight = 36.0F;
-    p.PopupTransform.ProbeMaxHeight = 76.0F;
+    p.PopupTransform.ProbeMinWidth = 40.0F;
+    p.PopupTransform.ProbeMaxWidth = 220.0F;
+    p.PopupTransform.ProbeMinHeight = 16.0F;
+    p.PopupTransform.ProbeMaxHeight = 88.0F;
     p.PopupTransform.ProbeMinLeft = 0.0F;
     p.PopupTransform.ProbeMaxRight = 320.0F;
     p.PopupTransform.ProbeMinTop = 0.0F;
-    p.PopupTransform.ProbeMaxBottom = 216.0F;
-    p.PopupTransform.ChildPadLeft = 56.0F;
-    p.PopupTransform.ChildPadRight = 28.0F;
-    p.PopupTransform.ChildPadTop = 28.0F;
-    p.PopupTransform.ChildPadBottom = 64.0F;
+    p.PopupTransform.ProbeMaxBottom = 224.0F;
+    p.PopupTransform.ChildPadLeft = 80.0F;
+    p.PopupTransform.ChildPadRight = 80.0F;
+    p.PopupTransform.ChildPadTop = 80.0F;
+    p.PopupTransform.ChildPadBottom = 80.0F;
     p.PopupTransform.Scale = 0.62F;
     p.PopupTransform.ClampLeft = 48.0F;
-    p.PopupTransform.ClampTop = 8.0F;
-    p.PopupTransform.ClampRight = 250.0F;
-    p.PopupTransform.ClampBottom = 208.0F;
+    p.PopupTransform.ClampTop = 44.0F;
+    p.PopupTransform.ClampRight = 216.0F;
+    p.PopupTransform.ClampBottom = 212.0F;
     p.PopupTransform.ActiveOnlyDuringCompose = true;
 
     // What the lower screen's map shows, for the native menu and minimap (in
@@ -663,7 +664,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     return p;
 }
 
-inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 60> kAlbwBootPrewarmTextures{{
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootPrewarmTextures{{
     {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U},
     {0x03ffc198cade288aULL, true, 64U, 64U, 13U},
     {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U},
@@ -708,6 +709,10 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 60> kAlbwBootP
     {0xc97f1bab1237dce7ULL, true, 64U, 64U, 13U},
     {0x361388f57d3828efULL, true, 32U, 32U, 13U},
     {0x4405e3be18b50935ULL, true, 256U, 256U, 13U},
+    {0xa7f195a38a4cdefaULL, true, 32U, 32U, 7U},
+    {0xd372eba17e956c7cULL, true, 64U, 256U, 13U},
+    {0x5d6ec6d7f83dd9f6ULL, true, 128U, 512U, 13U},
+    {0xa64e99bd2e80b872ULL, true, 64U, 256U, 13U},
     {0xcab9a783e8ff000dULL, true, 64U, 256U, 13U},
     {0xea7a6a91d99e5bdcULL, true, 128U, 128U, 13U},
     {0x406e2186c0676ad5ULL, true, 32U, 32U, 9U},

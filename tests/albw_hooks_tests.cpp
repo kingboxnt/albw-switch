@@ -3301,7 +3301,14 @@ void TestMsbtParserAndWave1Extras() {
     game.Mem.PutU32(build.UiMgrStaticPtr, kUiMgr);
     game.Mem.PutU32(kUiMgr + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMainSys);
     game.Mem.PutU32(kMainSys + AlbwRuntimeHooks::kMainSystemFieldMapOffset, kFieldMap);
+    constexpr uint32_t kMapPane = 0x0A104000U;
+    game.Mem.MapRange(kMapPane, 0x100U);
+    game.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset, 0.0F);
+    game.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U, 0.0F);
+    game.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset, 1.0F);
+    game.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 1.0F);
     game.Mem.PutU32(kFieldMap, build.FieldMapVtable);
+    game.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanPaneOffset, kMapPane);
     game.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset, AlbwRuntimeHooks::kFieldMapZoomedState);
     game.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomTargetOffset, AlbwRuntimeHooks::kFieldMapZoomedState);
     game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset, 0.0F);
@@ -3327,8 +3334,10 @@ void TestMsbtParserAndWave1Extras() {
             "SyncNativeMenu reads EventFlagMgr bits and MaiamaisHeld accurately");
     const float panX = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset));
     const float panY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset));
-    Require(panX > 10.0F && panY > 10.0F,
-            "UpdateZoomedFieldMapFollow smoothly steers zoomed FieldMap pan toward Link with zero input injection");
+    Require(panX > 10.0F && panY > 10.0F &&
+                ApproxEqual(liveShared.Snapshot.MapPanePosX, panX, 0.01F) &&
+                ApproxEqual(liveShared.Snapshot.MapPanePosY, panY, 0.01F),
+            "UpdateZoomedFieldMapFollow smoothly steers zoomed FieldMap pan and syncs snapshot MapPanePos on the same frame");
 
     // 7. Direct guest menu hooks (ZoomInAt, ZoomOut, PlacePinAt, OpenWarp,
     //    OpenQuitConfirm -> state 3 -> state 4 caution -> Cancel close) and
@@ -3411,7 +3420,9 @@ void TestMsbtParserAndWave1Extras() {
                     next == b.PauseMenuCalcOrigPc && regs[13] == kStack + 0x800U,
                 "PlacePinAt restores stack pointer and returns to PauseMenu::calc");
 
-        // 7c. Direct OpenQuitConfirm -> openPauseMenu -> state 3 -> state 4 caution -> Cancel closes.
+        // 7c. Direct OpenQuitConfirm -> openPauseMenu -> first calc (onEnterOpen) ->
+        //     state 3 -> state 4 caution on the exact same frame -> state 6 (SelectOK)
+        //     stays open -> state 7 (Cancel) closes and waits for openA==0 && openB==0.
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 0U);
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenBOffset, 0U);
         liveShared.Action = {true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U};
@@ -3423,26 +3434,39 @@ void TestMsbtParserAndWave1Extras() {
                     next == b.UiMgrOpenPauseMenuPc,
                 "OpenQuitConfirm opens PauseMenu when allowed");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
-                    next == b.PauseMenuCalcOrigPc,
-                "OpenQuitConfirm returns cleanly after openPauseMenu");
+                    next == b.PauseMenuCalcOrigPc && regs[0] == kPause,
+                "OpenQuitConfirm runs PauseMenu::calc on the same frame to execute onEnterOpen");
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 1U);
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 0U);
-        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
                     next == b.PauseMenuChangeStatePc && regs[1] == 3U,
-                "Direct quit jumps state 0 -> 3 (loads caution string and hides pause buttons)");
+                "Direct quit jumps state 0 -> 3 (loads caution string and hides pause buttons) on the same frame");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
                     next == b.PauseMenuChangeStatePc && regs[1] == 4U,
                 "Direct quit immediately jumps 3 -> 4 (G_CautionWindow_00) on the same frame");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
                     next == b.PauseMenuCalcOrigPc,
-                "Direct quit resumes PauseMenu::calc in caution state");
+                "Direct quit resumes PauseMenu::calc in caution state with zero 3DS pause glimpse");
+        // Moving cursor to OK enters state 6 (cState_SelectOK): must NOT cancel!
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 6U);
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc,
+                "PauseMenu state 6 (cState_SelectOK) stays open and never cancels back to System");
+        // Pressing Cancel enters state 7 (cState_BtnOutCancel): closes PauseMenu and waits for openA==0 && openB==0.
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 7U);
+        liveShared.ReopenSystemMenu = false;
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
                     next == b.UiMgrClosePauseMenuPc,
-                "Cancelling caution dialog closes PauseMenu directly back to gameplay");
+                "Cancelling caution dialog (state 7) closes PauseMenu directly back to gameplay");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
-                    next == b.PauseMenuCalcOrigPc,
-                "Cancel close restores PauseMenu::calc cleanly");
+                    next == b.PauseMenuCalcOrigPc && !liveShared.ReopenSystemMenu,
+                "Cancel close waits until PauseMenu finishes closing before reopening System menu");
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 0U);
+        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenBOffset, 0U);
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
+                    next == b.PauseMenuCalcOrigPc && liveShared.ReopenSystemMenu,
+                "ReopenSystemMenu triggers once PauseMenu reports openA == 0 && openB == 0");
+        liveShared.ReopenSystemMenu = false;
 
         // 7d. Overlapping BorderPreloadTrigger anti-thrash (Kakariko 16 <-> 25).
         hookGame.Mem.PutU8(kTrigA + AlbwRuntimeHooks::kPreloadTriggerWorldOffset, 0U);
@@ -3545,8 +3569,13 @@ void TestMsbtParserAndWave1Extras() {
                 "ClosePinMenu sets PinMenuWindow nextState to 4 (native close anim)");
         hookGame.Mem.PutU8(kPinMenuAddr + 0x0DU, 4U);
         dh.Update(hookGame.Mem, pinCfg);
-        Require(!detail::MenuShared().Snapshot.PinMenuOpen,
-                "PinMenuOpen clears once PinMenuWindow enters close anim (state 4)");
+        Require(!detail::MenuShared().Snapshot.PinMenuOpen && detail::MenuShared().Snapshot.PinMenuActive,
+                "PinMenuOpen clears while PinMenuActive stays true during state 4 close anim");
+        hookGame.Mem.PutU8(kPinMenuAddr + 0x0DU, 0U);
+        hookGame.Mem.PutU8(kPinMenuAddr + 0x0EU, 0U);
+        dh.Update(hookGame.Mem, pinCfg);
+        Require(!detail::MenuShared().Snapshot.PinMenuActive,
+                "PinMenuActive clears once PinMenuWindow returns to closed state 0");
         pinClose.Snapshot.PinMenuOpen = false;
         pinClose.Action = {};
         (void)AlbwMenuHandleInput(pinClose, pinIn);
@@ -3768,11 +3797,11 @@ void TestMsbtParserAndWave1Extras() {
                     hooksReg.ButtonMapActionLabels[5] == "R (Shield)" &&
                     hooksReg.ButtonMapActionLabels[6] == "ZL (Map Out)" &&
                     hooksReg.ButtonMapActionLabels[7] == "ZR (Map In)" &&
-                    hooksReg.BootPrewarmTextures.size() == 60U &&
+                    hooksReg.BootPrewarmTextures.size() == 64U &&
                     hooksReg.MenuTheme.UseGameTitleFont &&
                     !hooksReg.MenuTheme.UseGameOverlayTitleFont &&
                     !hooksReg.MenuTheme.PreferGameBodyFont,
-                "TitleHooks configure triggers, button labels, 60 boot prewarm seeds, and Settings-only game title font");
+                "TitleHooks configure triggers, button labels, 64 boot prewarm seeds, and Settings-only game title font");
 
         // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
         //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
@@ -3924,15 +3953,42 @@ void TestMsbtParserAndWave1Extras() {
             (void)AlbwMenuHandleInput(ft, fi);
             Require(!ft.Menu.Open,
                     "Finishing a confirmed Fast Travel flight closes cleanly back to gameplay");
-            // Cancelling Fast Travel without confirming (WarpMap state 1 -> exit)
-            // returns seamlessly to Native Map.
+            // Second Fast Travel opening with stale WarpMapState == 5 from the
+            // previous flight must NOT close or hide the overlay before Wait (1) arrives.
             ft.Menu.Open = true;
             ft.Menu.Tab = AlbwMenuTab::Map;
             ft.Menu.WarpOpenedFromMap = true;
             ft.Snapshot.WarpActive = true;
+            ft.Snapshot.WarpMapState = 5U; // stale state from previous flight
+            ft.Snapshot.WarpConfirmActive = true;
+            fi.Seconds = 200.25;
+            fi.Pressed = 0U;
+            (void)AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && AlbwOverlayVisible(ft) && !ft.Menu.WarpConfirmedLatched &&
+                        !ft.Menu.WarpSawInteractive,
+                    "Stale WarpMapState == 5 on 2nd Fast Travel never latches confirm or hides overlay");
+            // Once WarpMap enters interactive Wait (state 1), pressing B cancels
+            // through state 3 (selectedVane < 0 => WarpConfirmActive == false) and
+            // state 4 (cState_FadeOutIcon) without hiding our overlay, returning
+            // seamlessly to Native Map.
             ft.Snapshot.WarpMapState = 1U;
+            ft.Snapshot.WarpConfirmActive = false;
             fi.Seconds = 200.3;
             (void)AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.WarpSawInteractive && AlbwOverlayVisible(ft),
+                    "Entering WarpMap cState_Wait (1) marks Fast Travel interactive");
+            ft.Snapshot.WarpMapState = 3U; // Cancel Pushed (selectedVane = -1)
+            ft.Snapshot.WarpConfirmActive = false;
+            fi.Seconds = 200.33;
+            (void)AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && AlbwOverlayVisible(ft) && !ft.Menu.WarpConfirmedLatched,
+                    "Cancelling Fast Travel through state 3 (selectedVane < 0) never hides overlay");
+            ft.Snapshot.WarpMapState = 4U; // cState_FadeOutIcon (Cancel close)
+            ft.Snapshot.WarpConfirmActive = false;
+            fi.Seconds = 200.36;
+            (void)AlbwMenuHandleInput(ft, fi);
+            Require(ft.Menu.Open && AlbwOverlayVisible(ft) && !ft.Menu.WarpConfirmedLatched,
+                    "Cancelling Fast Travel through state 4 (FadeOutIcon) keeps overlay up with zero prompt flash");
             ft.Snapshot.WarpActive = false;
             ft.Snapshot.WarpMapState = 0U;
             fi.Seconds = 200.4;
@@ -3970,37 +4026,42 @@ void TestMsbtParserAndWave1Extras() {
             Require(zm.Action.Pending && zm.Action.Kind == AlbwMenuActionKind::ZoomOut,
                     "Map UI L (3DS ZL) triggers ZoomOut when zoomed in");
 
-            // Native Switch Pin Edit/Remove popup: direct guest actions with zero timed injection.
+            // Non-native ALBW Gm_PinMenuWindow: PopupTransform stays enabled throughout
+            // PinMenuActive (open + close anim) so the authentic game popup scales cleanly.
             AlbwMenuShared pm{};
             pm.Snapshot.PlayerValid = true;
             pm.Snapshot.World = 0;
             pm.Snapshot.PinMenuOpen = true;
+            pm.Snapshot.PinMenuActive = true;
             pm.Snapshot.PinMenuColor = 2U;
             pm.Menu.Open = true;
             pm.Menu.Tab = AlbwMenuTab::Map;
             StarboardCtr::TitleOverlayInput pi{};
             pi.Seconds = 206.0;
             const auto pRes0 = AlbwMenuHandleInput(pm, pi);
-            Require(pRes0.SuppressLowerPopupTransform && pm.Menu.PinPopupCursor == 2,
-                    "Native Pin Edit popup syncs initial cursor to active pin colour and suppresses 3DS popup");
+            Require(!pRes0.SuppressLowerPopupTransform,
+                    "Authentic ALBW PinMenuWindow keeps LowerPopupTransform active while open");
             pi.Seconds = 206.1;
-            pi.Repeated = B::Right;
+            pi.Pressed = B::B;
             (void)AlbwMenuHandleInput(pm, pi);
-            Require(pm.Menu.PinPopupCursor == 3, "Pin Edit popup D-pad Right advances cursor to Yellow");
-            pi.Seconds = 206.2;
-            pi.Repeated = 0U;
-            pi.Pressed = B::A;
-            (void)AlbwMenuHandleInput(pm, pi);
-            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::SetPinColor && pm.Action.PinColor == 3U,
-                    "Pin Edit popup A queues direct SetPinColor action");
+            Require(pm.Menu.Open && pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::ClosePinMenu,
+                    "B while PinMenuWindow is open queues ClosePinMenu and keeps Map open");
             pm.Action = {};
+            pm.Snapshot.PinMenuOpen = false;
+            pm.Snapshot.PinMenuActive = true; // closing anim
+            pi.Seconds = 206.2;
+            pi.Pressed = 0U;
+            const auto pResClose = AlbwMenuHandleInput(pm, pi);
+            Require(!pResClose.SuppressLowerPopupTransform,
+                    "LowerPopupTransform stays active through PinMenuWindow close animation");
+            pm.Snapshot.PinMenuActive = false;
             pi.Seconds = 206.3;
-            pi.Pressed = B::X;
-            (void)AlbwMenuHandleInput(pm, pi);
-            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::DeletePin,
-                    "Pin Edit popup X queues direct DeletePin action");
+            const auto pResDone = AlbwMenuHandleInput(pm, pi);
+            Require(pResDone.SuppressLowerPopupTransform,
+                    "LowerPopupTransform suppresses once PinMenuWindow finishes closing");
 
-            // Dungeon Keys HUD visibility under Rupees in dungeons only.
+            // Dungeon Keys HUD: authentic KeySmall_00 + RP_Num_01.bflim digits with zero dark pill
+            // and zero Switch font text.
             AlbwMenuShared dk{};
             dk.Snapshot.PlayerValid = true;
             dk.Snapshot.World = kAlbwFirstDungeonWorld; // Dungeon
@@ -4008,11 +4069,19 @@ void TestMsbtParserAndWave1Extras() {
             dk.Menu.LowerHudPresent = true;
             Require(AlbwDungeonKeysHudVisible(dk) && AlbwOverlayVisible(dk),
                     "Dungeon Keys HUD is visible in dungeons when holding small keys");
+            const auto uv0 = detail::AlbwRupeeDigitUvFor(0U);
+            const auto uv9 = detail::AlbwRupeeDigitUvFor(9U);
+            Require(uv0.U0 < uv0.U1 && uv0.V0 < uv0.V1 && uv9.V0 > uv0.V1 && uv9.V0 < uv9.V1 && uv9.V1 <= 1.0F,
+                    "RP_Num_01.bflim digit UV slices map 0..9 monotonically inside atlas bounds");
+            RecordingCanvas dkCanvas;
+            detail::DrawDungeonKeysHud(dkCanvas, dk);
+            Require(dkCanvas.Fills == 0 && dkCanvas.Texts == 0,
+                    "Dungeon Keys HUD draws zero Switch font text and zero dark pill background");
             dk.Snapshot.World = 0; // Overworld
             Require(!AlbwDungeonKeysHudVisible(dk),
                     "Dungeon Keys HUD stays hidden on the overworld");
 
-            // Return to Title zero-glimpse handoff (holds 2 frames after state 5 QuitCautionActive):
+            // Return to Title zero-delay handoff: drops immediately when QuitCautionActive turns true.
             AlbwMenuShared qm{};
             qm.Snapshot.PlayerValid = true;
             qm.Snapshot.World = 0;
@@ -4030,22 +4099,53 @@ void TestMsbtParserAndWave1Extras() {
             qi.Pressed = 0U;
             qi.Seconds = 210.02;
             (void)AlbwMenuHandleInput(qm, qi);
-            Require(qm.Menu.Open && qm.Menu.ClosingToQuitConfirm,
-                    "Native System menu holds frame 1 after QuitCautionActive");
-            qi.Seconds = 210.04;
-            (void)AlbwMenuHandleInput(qm, qi);
-            Require(qm.Menu.Open && qm.Menu.ClosingToQuitConfirm,
-                    "Native System menu holds frame 2 after QuitCautionActive");
-            qi.Seconds = 210.06;
-            (void)AlbwMenuHandleInput(qm, qi);
             Require(!qm.Menu.Open && !qm.Menu.ClosingToQuitConfirm,
-                    "Native System menu drops cleanly after 2 presented caution frames");
+                    "Native System menu drops immediately on QuitCautionActive with zero enforced delay");
             qm.ReopenSystemMenu = true;
             qi.DialogVisible = true;
             qi.Seconds = 210.08;
             (void)AlbwMenuHandleInput(qm, qi);
             Require(qm.Menu.Open && qm.Menu.Tab == AlbwMenuTab::System,
                     "Cancelling Return to Title reopens System menu immediately even while dialog fades");
+
+            // 7u. Direct Gm_DestinationIcon reading from [UiMgr + 0xB4 + i*4] (8 slots).
+            constexpr uint32_t kDestIcon0 = 0x0A180000U;
+            constexpr uint32_t kDestIcon1 = 0x0A180100U;
+            constexpr uint32_t kDestIcon2 = 0x0A180200U;
+            hookGame.Mem.MapRange(kDestIcon0, 0x100U);
+            hookGame.Mem.MapRange(kDestIcon1, 0x100U);
+            hookGame.Mem.MapRange(kDestIcon2, 0x100U);
+            hookGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrDestinationIconsOffset + 0U, kDestIcon0);
+            hookGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrDestinationIconsOffset + 4U, kDestIcon1);
+            hookGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrDestinationIconsOffset + 8U, kDestIcon2);
+            // Slot 0: active Eastern Palace objective
+            hookGame.Mem.PutU8(kDestIcon0 + 0x0DU, 2U);
+            hookGame.Mem.PutU8(kDestIcon0 + 0x0EU, 2U);
+            hookGame.Mem.PutF32(kDestIcon0 + 0x80U, 95.0F);
+            hookGame.Mem.PutF32(kDestIcon0 + 0x84U, -12.5F);
+            hookGame.Mem.PutU32(kDestIcon0 + 0x88U, 1U);
+            hookGame.Mem.PutU8(kDestIcon0 + 0x8CU, 1U);
+            // Slot 1: inactive slot (id = -1)
+            hookGame.Mem.PutU8(kDestIcon1 + 0x0DU, 0U);
+            hookGame.Mem.PutU8(kDestIcon1 + 0x0EU, 0U);
+            hookGame.Mem.PutU32(kDestIcon1 + 0x88U, 0xFFFFFFFFU);
+            hookGame.Mem.PutU8(kDestIcon1 + 0x8CU, 0U);
+            // Slot 2: second active objective
+            hookGame.Mem.PutU8(kDestIcon2 + 0x0DU, 2U);
+            hookGame.Mem.PutU8(kDestIcon2 + 0x0EU, 2U);
+            hookGame.Mem.PutF32(kDestIcon2 + 0x80U, -80.0F);
+            hookGame.Mem.PutF32(kDestIcon2 + 0x84U, 45.0F);
+            hookGame.Mem.PutU32(kDestIcon2 + 0x88U, 2U);
+            hookGame.Mem.PutU8(kDestIcon2 + 0x8CU, 1U);
+            hookGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+            dh.Update(hookGame.Mem, dcfg);
+            Require(detail::MenuShared().Snapshot.GuestObjectivesValid &&
+                        detail::MenuShared().Snapshot.GuestObjectiveCount == 2U &&
+                        ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[0].WorldX, 95.0F, 0.01F) &&
+                        ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[0].WorldZ, -12.5F, 0.01F) &&
+                        ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[1].WorldX, -80.0F, 0.01F) &&
+                        ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[1].WorldZ, 45.0F, 0.01F),
+                    "Update reads live Gm_DestinationIcon world coordinates directly from [UiMgr + 0xB4]");
         }
     }
 }
