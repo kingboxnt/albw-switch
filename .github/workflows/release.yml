@@ -646,9 +646,9 @@ jobs:
           5. Controls: Plus pauses and opens Items / Gear / System (L/R switch
              tabs, Plus or B resumes, Minus flips to the Map; System holds
              Continue, Settings, and Return to Title). Minus (or tapping the
-             corner minimap) opens the live Full Map (ZR/ZL zoom at pointer,
-             X drops pins, A drags/edits, Y rings Irene's Bell outdoors).
-             L/R during play map to 3DS L/R (Pegasus Boots / Shield), ZR/ZL
+             corner minimap) opens the live Full Map (R/L zoom at pointer,
+             X drops pins, A drags/edits, Y opens Fast Travel outdoors).
+             ZL/ZR during play map to 3DS L/R (Pegasus Boots / Shield), R/L
              zoom the corner minimap live outdoors, L3 + L / L3 + R quick-save
              and quick-load (when enabled), and hold L3 + R3 for Starboard
              Settings (Display, Link, Controls, Camera, Audio, Cheats, Save

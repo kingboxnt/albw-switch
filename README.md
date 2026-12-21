@@ -14,12 +14,11 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, and adjustable Camera Distance |
-| **Switch UI Remaster** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees) & compact dialogue boxes, full-screen story subtitles in outlined text, an optional round corner minimap that keeps pins and the next destination on its rim, unobstructed File Select save preview bar, a dedicated live **Full Map** (`-` or tap minimap) with native pin editing and Fast Travel, and a paused single-screen **Items / Gear / System** menu with authentic item & gear descriptions and HD/4x icons |
-| **Controls & Haptics** | Joy-Con and Pro Controller, custom button mapping, HD Rumble (including optional low-health heartbeat), Switch keyboard (`swkbd`), and handheld touchscreen |
-| **In-Game Menu** | Hold **L3 + R3** for Display, Link (Tunic & Cap colours), Controls, Camera, Audio, Cheats, Save States, and System settings |
-| **Texture Packs** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra packs into subfolders under `textures/` and toggle or reorder priority live in **Display > Texture packs** |
-| **Updates** | Check for and install new releases directly from the in-game menu |
+| **Performance** | 1080p60 docked and 720p60 handheld with automatic dynamic resolution, low input latency, and fast loading |
+| **Visuals** | Native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, Distance Fog toggle, adjustable Camera Distance, custom Tunic & Cap colours, and Hide HUD |
+| **Single-Screen UI** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees), outlined story subtitles, compact dialogue boxes, round corner minimap with rim markers, dedicated live **Full Map** (`-` or tap minimap) with Pin Edit and Fast Travel, and a paused **Items / Gear / System** menu (`+`) |
+| **Controls** | Joy-Con and Pro Controller with custom button mapping (`ZL`/`ZR` Boots & Shield, `R`/`L` map zoom by default), handheld touchscreen, Switch keyboard (`swkbd`), and tuned HD Rumble |
+| **Extras** | Instant save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
 
 ## What you need
 
@@ -30,10 +29,10 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 ## Installation
 
 1. **Download and extract**
-   - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/albw-switch/releases) and extract it to a folder.
+   - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/albw-switch/releases/latest) and extract it to a folder.
 
 2. **Run `albw-switch-setup`**
-   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `albw-switch-setup` (or drag your dump onto it). This recompiles the game, precompiles Switch shaders, and embeds the 3DS icon.
+   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `albw-switch-setup` (or drag your dump onto it).
 
 3. **Copy to your SD card**
    - Copy the generated `sd/switch` folder to the root of your Switch SD card and merge it with your existing `switch` folder.
@@ -56,8 +55,8 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **Y / X** on Items | Assign the highlighted item to **Y** or **X** in one press |
 | **Minus (`-`)** or tap corner minimap | Open the live **Full Map** without pausing (**-** or **B** closes back into the minimap; **+** switches to the paused menu) |
 | **Left stick / D-pad** on Map | Move the pointer over the map |
-| **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map, open the native **Edit Pin** popup on a placed pin, or select dungeon floors) |
-| **X** on Map | Place a map pin directly at the pointer (or remove it immediately inside **Edit Pin**) |
+| **A** on Map | Touch the map at the pointer (hold and move to drag the zoomed-in map, open **Edit Pin** on a placed pin, or select dungeon floors) |
+| **X** on Map | Place a map pin directly at the pointer |
 | **R / L** on Map | Zoom in at the pointer (**R**) and zoom back out (**L**) (customisable in **Controls > Button mapping**) |
 | **Y** on Map (outdoors) | Open **Fast Travel** (Irene's Bell) directly inside the Map UI once unlocked (**A** to select a Weather Vane, **A** again to fly, **B** to cancel) |
 | Touchscreen in menus | Tap the corner minimap to open the Full Map; tap tabs, pills, and cards, or touch and drag the map directly |
@@ -77,7 +76,11 @@ sdmc:/
         ├── albw.nro
         ├── resources.o2r
         ├── version.txt
+        ├── boot-status.txt
         ├── config/
+        ├── cheats/
+        ├── mods/
+        ├── textures/
         ├── game/
         │   ├── albw_native_process_manifest.json
         │   ├── albw_title_aot.so
@@ -86,6 +89,7 @@ sdmc:/
         │   ├── icon.jpg
         │   └── romfs.bin
         ├── savedata/
+        ├── savestates/
         ├── shadercache/
         └── logs/
 ```
@@ -98,7 +102,7 @@ Hold **L3 + R3** in-game and select **Update game** to download and install the 
 
 - **Exits right after launching:** open the Homebrew Menu using title override (hold **R** while starting a game), not the Album.
 - **Setup says the dump is encrypted:** decrypt your dump with [GodMode9](https://github.com/d0k3/GodMode9) following the [3DS dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html).
-- **First launch compiles shaders on the Switch:** make sure you extracted the `tools/` folder alongside `albw-switch-setup` before running setup so shaders are precompiled on PC into `shadercache/deko3d-fast.pack`.
+- **First launch takes a moment:** PC setup precompiles Switch shaders into `shadercache/` automatically (keep the `tools/` folder next to `albw-switch-setup`). If that step was skipped or the cache was cleared, the Switch compiles them once on first launch and resumes if you close early.
 - **Mismatched inline icons with a texture pack:** match the texture pack's region (Europe, North America, or Japan) to your ROM dump's region so font glyph sheets align, or manage pack priority and toggles live under **Display > Texture packs** in the **L3 + R3** menu.
 - **Black screen or graphics issues:** create `sdmc:/switch/albw/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with `sdmc:/switch/albw/logs/` and `sdmc:/switch/albw/boot-status.txt`.
 
@@ -110,11 +114,10 @@ Needs [Podman](https://podman.io) or [Docker](https://www.docker.com), and [Rust
 ```bash
 git clone --recursive https://github.com/starboard-nx/albw-switch.git
 cd albw-switch
-# macOS / Linux:
 kit/build.sh "/path/to/your-game.3ds"
-# Windows:
-kit\build.cmd "C:\path\to\your-game.3ds"
 ```
+
+On Windows with Docker Desktop, run `kit\build.cmd "C:\path\to\your-game.3ds"` or drag your dump onto `kit\build.cmd`.
 
 </details>
 
