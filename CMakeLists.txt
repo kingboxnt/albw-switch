@@ -33,6 +33,7 @@ endif()
 add_subdirectory(deps/starboard-ctr "${CMAKE_BINARY_DIR}/starboard-ctr")
 
 starboard_ctr_add_title_sources(
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/albw_native_menu_draw.cpp"
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
     HOOKS_HEADER "albw_title_hooks.h"
     HOOKS_REGISTER "StarboardTitle::RegisterTitleHooks"
@@ -40,7 +41,8 @@ starboard_ctr_add_title_sources(
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
     add_executable(albw_hooks_tests EXCLUDE_FROM_ALL
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/albw_hooks_tests.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/albw_hooks_tests.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/albw_native_menu_draw.cpp")
     target_include_directories(albw_hooks_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/tools/sm3dl/native_game_runtime")
