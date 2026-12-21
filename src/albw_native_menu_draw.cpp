@@ -12,7 +12,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Continue", "Settings", "Return to Title",
         "Rented", "Upgraded", "Bottle", "Equip Y", "Equip X", "Confirm",
         "Fast Travel", "Fly Here", "Select Weather Vane",
-        "Zoom In", "Zoom Out", "Place Pin", "Edit Pin", "Select Floor",
+        "Zoom In", "Zoom Out", "Place Pin", "Edit Pin", "Colour", "Delete", "Select Floor",
         "Pieces", "Found", "Held", "Great Spin Learned", "Sage Rescued",
     };
     static constexpr AlbwChromeLabels kDe{
@@ -20,7 +20,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Weiter", "Optionen", "Zum Titelbild",
         "Geliehen", "Upgrade", "Flasche", "Y belegen", "X belegen", "OK",
         "Reisen", "Hierher", "Wetterhahn w\xC3\xA4hlen",
-        "Zoom +", "Zoom -", "Pin setzen", "Pin \xC3\xA4ndern", "Etage",
+        "Zoom +", "Zoom -", "Pin setzen", "Pin \xC3\xA4ndern", "Farbe", "L\xC3\xB6schen", "Etage",
         "Teile", "gefunden", "Besitz", "Gro\xC3\x9F\x65 Wirbelattacke", "Weiser gerettet",
     };
     static constexpr AlbwChromeLabels kFr{
@@ -28,7 +28,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Continuer", "Options", "Retour au titre",
         "Lou\xC3\xA9", "Am\xC3\xA9lior\xC3\xA9", "Flacon", "\xC3\x89quiper Y", "\xC3\x89quiper X", "Valider",
         "Voyager", "Voler ici", "Choisir girouette",
-        "Zoom +", "Zoom -", "Placer", "Modifier", "\xC3\x89tage",
+        "Zoom +", "Zoom -", "Placer", "Modifier", "Couleur", "Effacer", "\xC3\x89tage",
         "fragments", "trouv\xC3\xA9s", "En poche", "Grande attaque", "Sage sauv\xC3\xA9",
     };
     static constexpr AlbwChromeLabels kEs{
@@ -36,7 +36,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Continuar", "Ajustes", "Volver al t\xC3\xADtulo",
         "Alquilado", "Mejorado", "Botella", "Equipar Y", "Equipar X", "Aceptar",
         "Viajar", "Volar aqu\xC3\xAD", "Elegir veleta",
-        "Acercar", "Alejar", "Poner pin", "Editar pin", "Planta",
+        "Acercar", "Alejar", "Poner pin", "Editar pin", "Color", "Borrar", "Planta",
         "piezas", "hallados", "Tienes", "Gran ataque", "Sabio rescatado",
     };
     static constexpr AlbwChromeLabels kIt{
@@ -44,7 +44,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Continua", "Opzioni", "Torna al titolo",
         "Noleggio", "Potenziato", "Ampolla", "Assegna Y", "Assegna X", "Conferma",
         "Viaggia", "Vola qui", "Scegli segnavento",
-        "Zoom +", "Zoom -", "Metti pin", "Modifica", "Piano",
+        "Zoom +", "Zoom -", "Metti pin", "Modifica", "Colore", "Elimina", "Piano",
         "frammenti", "trovati", "Posseduti", "Grande attacco", "Saggio salvato",
     };
     if (lang == "de") return kDe;
@@ -806,6 +806,12 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
 
     const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (shared.Snapshot.WarpActive || menu.WarpPending);
     if (warpMode && menu.WarpConfirmedLatched) {
+        // Cover ALBW's exiting upper-screen Gm_SelectWarpPointT bar (y=181..245)
+        // cleanly until it finishes closing, leaving Link & Irene unobstructed.
+        if (shared.Snapshot.WarpTopUiActive) {
+            const float coverTop = std::round(height * 0.72F);
+            canvas.FillRect({0.0F, coverTop, width, height - coverTop}, Rgba(6, 10, 8, 248));
+        }
         return;
     }
     const bool warpCancelling =
@@ -817,12 +823,14 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
     AlbwMenuLayout layout = AlbwComputeMenuLayout(width, height, shared.Snapshot.World, menu.Tab, warpCropActive);
     if (flightCrop != nullptr) {
         layout.MapCrop = *flightCrop;
-    } else if (warpCropActive && menu.MapView.Seen && !menu.MapView.Zoomed()) {
-        // Track ALBW's live WarpMap scroll slide-in using the rendered
-        // P_SampleMapS_00 centre (145 -> 175) so the map stays rock-solid with
-        // zero horizontal shift or woodgrain exposure on every single frame.
-        const float slideX = std::clamp(menu.MapView.CentreX() - kAlbwMapPictureCentreX, 0.0F,
-                                        static_cast<float>(kAlbwWarpMapScrollLeft));
+    } else if (warpCropActive) {
+        // Read live scroll offset from the current frame's LowerMarks so the
+        // 10-frame Fast Travel slide-in tracks the GPU texture with zero lag.
+        float slideX = menu.WarpSlideX;
+        if (menu.MapView.Seen && !menu.MapView.Zoomed()) {
+            slideX = std::clamp(menu.MapView.CentreX() - kAlbwMapPictureCentreX, 0.0F,
+                                static_cast<float>(kAlbwWarpMapScrollLeft));
+        }
         layout.MapCrop.Left = static_cast<float>(kAlbwMapScrollLeft) + slideX;
         layout.MapCrop.Right = static_cast<float>(kAlbwMapScrollRight) + slideX;
     }
@@ -859,16 +867,29 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
 
     // Header bar.
     const AlbwChromeLabels& tr = ActiveChromeLabels();
+    std::string warpCaptionStr;
+    std::string warpNoVanesStr;
+    std::string warpCancelStr;
+    if (showWarpChrome) {
+        std::lock_guard<std::mutex> strLock(LocalizedStringsMutex());
+        const AlbwLocalizedStrings& strings = LocalizedStrings();
+        warpCaptionStr = std::string(strings.WarpCaptionText(tr.FastTravel));
+        warpNoVanesStr = std::string(strings.WarpNoVanesText());
+        warpCancelStr = std::string(strings.WarpCancelText(tr.Cancel));
+    }
+    const std::string_view warpCancelLabel = !warpCancelStr.empty() ? std::string_view(warpCancelStr) : tr.Cancel;
     const bool warpVaneSelected = showWarpChrome && shared.Snapshot.WarpMapState == 2U;
-    DrawHeaderPill(canvas, palette, layout.ClosePill, B::B, showWarpChrome ? tr.Cancel : tr.Close, s);
+    DrawHeaderPill(canvas, palette, layout.ClosePill, B::B, showWarpChrome ? warpCancelLabel : tr.Close, s);
     if (menu.Tab == AlbwMenuTab::Map) {
         if (showWarpChrome) {
+            const std::string_view heading =
+                !warpCaptionStr.empty() ? std::string_view(warpCaptionStr) : tr.FastTravel;
             const float titleCx = panel.X + panel.W * 0.5F;
-            const auto measured = canvas.MeasureText(TitleOverlayFont::Title, 24.0F * s, tr.FastTravel);
+            const auto measured = canvas.MeasureText(TitleOverlayFont::Title, 22.0F * s, heading);
             (void)DrawIcon(canvas, "II_Warp32_01", titleCx - measured.W * 0.5F - 20.0F * s,
                            layout.ClosePill.Y + layout.ClosePill.H * 0.5F, 26.0F * s);
-            DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, titleCx + 10.0F * s,
-                            layout.ClosePill.Y + 3.0F * s, palette.Accent, tr.FastTravel);
+            DrawCentredText(canvas, TitleOverlayFont::Title, 22.0F * s, titleCx + 10.0F * s,
+                            layout.ClosePill.Y + 4.5F * s, palette.Accent, heading);
         } else {
             DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, panel.X + panel.W * 0.5F,
                             layout.ClosePill.Y + 3.0F * s, palette.Accent, tr.Map);
@@ -911,44 +932,101 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
     case AlbwMenuTab::Map:
         DrawMapPicture(canvas, palette, layout.MapRect, layout.MapCrop, s);
         DrawMapPointer(canvas, palette, layout, shared);
-        // Clean Fast Travel prompt bar centred along the lower scroll border
-        // (y = 188..206 sits below the map parchment so zero Weather Vanes are
-        // covered) showing an unmistakable gold (A) Fly Here prompt once a vane
-        // is selected, plus (B) Cancel.
+        // Authentic 3DS-inspired Fast Travel destination & action banner along
+        // the lower scroll border (zero Weather Vanes covered): displays the
+        // live localized Weather Vane name (from Gm_SelectWarpPointT), D-Pad
+        // vane stepping arrows, and a bold gold (A) Fly Here CTA button.
         if (showWarpChrome) {
-            const bool confirmReady = warpVaneSelected;
-            const float bannerH = 40.0F * s;
-            const float bannerY = layout.MapRect.Y + layout.MapRect.H - bannerH - 6.0F * s;
+            const float bannerH = 44.0F * s;
+            const float bannerY = layout.MapRect.Y + layout.MapRect.H - bannerH - 5.0F * s;
             const float bannerCx = layout.MapRect.X + layout.MapRect.W * 0.5F;
-            const std::string_view aLabel = confirmReady ? tr.FlyHere : tr.SelectWeatherVane;
-            const float textSz = 19.0F * s;
-            const auto aText = canvas.MeasureText(TitleOverlayFont::Title, textSz, aLabel);
-            const auto bText = canvas.MeasureText(TitleOverlayFont::Title, textSz, tr.Cancel);
-            const float glyphSz = 24.0F * s;
-            const float padX = 22.0F * s;
-            const float itemGap = 28.0F * s;
-            const float aItemW = glyphSz + 8.0F * s + aText.W;
-            const float bItemW = glyphSz + 8.0F * s + bText.W;
-            const float bannerW = padX * 2.0F + aItemW + itemGap + bItemW;
-            const StarboardCtr::TitleOverlayRect banner{
-                std::round(bannerCx - bannerW * 0.5F), std::round(bannerY), std::round(bannerW), std::round(bannerH)};
             const float pulse = 0.5F + 0.5F * static_cast<float>(std::sin(seconds * 5.2));
-            canvas.FillRect({banner.X + 2.0F * s, banner.Y + 3.0F * s, banner.W, banner.H}, Rgba(4, 8, 6, 170),
-                            banner.H * 0.5F);
-            canvas.FillRect(banner, confirmReady ? Rgba(22, 46, 30, 244) : Rgba(18, 30, 24, 232), banner.H * 0.5F);
-            canvas.StrokeRect(banner,
-                              confirmReady ? Fade(palette.Accent, 0.82F + 0.18F * pulse) : palette.PanelEdgeSoft,
-                              banner.H * 0.5F, (confirmReady ? 2.4F : 1.6F) * s);
-            const float cy = banner.Y + banner.H * 0.5F;
-            float cxCur = banner.X + padX;
-            canvas.ButtonGlyph(B::A, cxCur + glyphSz * 0.5F, cy, glyphSz);
-            cxCur += glyphSz + 8.0F * s;
-            canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - aText.H * 0.5F,
-                        confirmReady ? palette.Accent : palette.Text, aLabel);
-            cxCur += aText.W + itemGap;
-            canvas.ButtonGlyph(B::B, cxCur + glyphSz * 0.5F, cy, glyphSz);
-            cxCur += glyphSz + 8.0F * s;
-            canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - bText.H * 0.5F, palette.TextSoft, tr.Cancel);
+            const float textSz = 19.0F * s;
+            const float glyphSz = 24.0F * s;
+            const bool noVanes = shared.Snapshot.WarpActive && shared.Snapshot.WarpUnlockedCount == 0U &&
+                                 shared.Snapshot.WarpMapState == 1U;
+            if (noVanes) {
+                const auto msgSz = canvas.MeasureText(TitleOverlayFont::Title, 17.5F * s, warpNoVanesStr);
+                const float w = std::min(panel.W - 44.0F * s, msgSz.W + 44.0F * s);
+                const StarboardCtr::TitleOverlayRect box{
+                    std::round(bannerCx - w * 0.5F), std::round(bannerY), std::round(w), std::round(bannerH)};
+                canvas.FillRect(box, Rgba(24, 16, 10, 238), bannerH * 0.5F);
+                canvas.StrokeRect(box, palette.PanelEdgeSoft, bannerH * 0.5F, 1.6F * s);
+                DrawCentredText(canvas, TitleOverlayFont::Title, 17.5F * s, bannerCx,
+                                box.Y + (box.H - msgSz.H) * 0.5F, palette.Text, warpNoVanesStr);
+            } else if (warpVaneSelected) {
+                const std::string_view destName = shared.Snapshot.WarpDestinationText();
+                const bool hasDest = !destName.empty();
+                const auto flySz = canvas.MeasureText(TitleOverlayFont::Title, textSz, tr.FlyHere);
+                const float ctaPadX = 16.0F * s;
+                const float ctaW = ctaPadX * 2.0F + glyphSz + 8.0F * s + flySz.W;
+                const float ctaH = 34.0F * s;
+                float destBlockW = 0.0F;
+                std::string destDisplay;
+                if (hasDest) {
+                    destDisplay = "<  ";
+                    destDisplay.append(destName);
+                    destDisplay.append("  >");
+                    const auto destSz = canvas.MeasureText(TitleOverlayFont::Title, 19.5F * s, destDisplay);
+                    destBlockW = glyphSz + 8.0F * s + destSz.W + 18.0F * s;
+                }
+                const float padX = 18.0F * s;
+                const float bannerW =
+                    std::min(panel.W - 36.0F * s, padX * 2.0F + destBlockW + ctaW);
+                const StarboardCtr::TitleOverlayRect banner{
+                    std::round(bannerCx - bannerW * 0.5F), std::round(bannerY), std::round(bannerW),
+                    std::round(bannerH)};
+                canvas.FillRect({banner.X + 2.0F * s, banner.Y + 3.0F * s, banner.W, banner.H},
+                                Rgba(4, 8, 6, 180), banner.H * 0.5F);
+                canvas.FillRect(banner, Rgba(34, 24, 14, 246), banner.H * 0.5F);
+                canvas.StrokeRect(banner, Fade(palette.Accent, 0.80F + 0.20F * pulse),
+                                  banner.H * 0.5F, 2.2F * s);
+                const float cy = banner.Y + banner.H * 0.5F;
+                float cxCur = banner.X + padX;
+                if (hasDest) {
+                    canvas.ButtonGlyph(B::Left, cxCur + glyphSz * 0.5F, cy, glyphSz * 0.90F);
+                    cxCur += glyphSz + 8.0F * s;
+                    const auto destSz = canvas.MeasureText(TitleOverlayFont::Title, 19.5F * s, destDisplay);
+                    canvas.Text(TitleOverlayFont::Title, 19.5F * s, cxCur, cy - destSz.H * 0.5F,
+                                palette.Text, destDisplay);
+                    cxCur += destSz.W + 18.0F * s;
+                }
+                const StarboardCtr::TitleOverlayRect cta{
+                    std::round(cxCur), std::round(cy - ctaH * 0.5F), std::round(ctaW), std::round(ctaH)};
+                canvas.FillRect(cta, Fade(palette.Accent, 0.90F + 0.10F * pulse), ctaH * 0.5F);
+                canvas.StrokeRect(cta, Rgba(255, 248, 200, 240), ctaH * 0.5F, 1.6F * s);
+                canvas.ButtonGlyph(B::A, cta.X + ctaPadX + glyphSz * 0.5F, cy, glyphSz * 0.92F);
+                canvas.Text(TitleOverlayFont::Title, textSz, cta.X + ctaPadX + glyphSz + 8.0F * s,
+                            cy - flySz.H * 0.5F, palette.BarText, tr.FlyHere);
+            } else {
+                const auto aText = canvas.MeasureText(TitleOverlayFont::Title, textSz, tr.SelectWeatherVane);
+                const auto bText = canvas.MeasureText(TitleOverlayFont::Title, textSz, warpCancelLabel);
+                const float padX = 20.0F * s;
+                const float itemGap = 24.0F * s;
+                const float aItemW = glyphSz * 2.0F + 12.0F * s + aText.W;
+                const float bItemW = glyphSz + 8.0F * s + bText.W;
+                const float bannerW = std::min(panel.W - 36.0F * s, padX * 2.0F + aItemW + itemGap + bItemW);
+                const StarboardCtr::TitleOverlayRect banner{
+                    std::round(bannerCx - bannerW * 0.5F), std::round(bannerY), std::round(bannerW),
+                    std::round(bannerH)};
+                canvas.FillRect({banner.X + 2.0F * s, banner.Y + 3.0F * s, banner.W, banner.H},
+                                Rgba(4, 8, 6, 170), banner.H * 0.5F);
+                canvas.FillRect(banner, Rgba(28, 22, 16, 238), banner.H * 0.5F);
+                canvas.StrokeRect(banner, palette.PanelEdgeSoft, banner.H * 0.5F, 1.8F * s);
+                const float cy = banner.Y + banner.H * 0.5F;
+                float cxCur = banner.X + padX;
+                canvas.ButtonGlyph(B::Right, cxCur + glyphSz * 0.5F, cy, glyphSz * 0.90F);
+                cxCur += glyphSz + 4.0F * s;
+                canvas.ButtonGlyph(B::A, cxCur + glyphSz * 0.5F, cy, glyphSz * 0.92F);
+                cxCur += glyphSz + 8.0F * s;
+                canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - aText.H * 0.5F,
+                            palette.Text, tr.SelectWeatherVane);
+                cxCur += aText.W + itemGap;
+                canvas.ButtonGlyph(B::B, cxCur + glyphSz * 0.5F, cy, glyphSz * 0.92F);
+                cxCur += glyphSz + 8.0F * s;
+                canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - bText.H * 0.5F,
+                            palette.TextSoft, warpCancelLabel);
+            }
         } else if (!AlbwIsDungeon(shared.Snapshot.World)) {
             const float leftW = layout.MapRect.X - panel.X - 24.0F * s;
             const float rightX = layout.MapRect.X + layout.MapRect.W + 14.0F * s;
@@ -956,22 +1034,41 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             if (leftW >= 125.0F * s) {
                 const float hx = panel.X + 20.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
-                canvas.ButtonGlyph(menu.ZoomInGlyph, hx + 16.0F * s, hy, 24.0F * s);
-                canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy - 9.0F * s, palette.TextSoft,
-                            tr.ZoomIn);
-                canvas.ButtonGlyph(menu.ZoomOutGlyph, hx + 16.0F * s, hy + 34.0F * s, 24.0F * s);
-                canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy + 25.0F * s, palette.TextSoft,
-                            tr.ZoomOut);
+                if (shared.Snapshot.PinMenuOpen) {
+                    canvas.ButtonGlyph(B::L, hx + 16.0F * s, hy, 24.0F * s);
+                    canvas.ButtonGlyph(B::R, hx + 44.0F * s, hy, 24.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 64.0F * s, hy - 9.0F * s,
+                                palette.TextSoft, tr.PinColor);
+                    canvas.ButtonGlyph(B::B, hx + 16.0F * s, hy + 34.0F * s, 24.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy + 25.0F * s,
+                                palette.TextSoft, tr.Close);
+                } else {
+                    canvas.ButtonGlyph(menu.ZoomInGlyph, hx + 16.0F * s, hy, 24.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy - 9.0F * s, palette.TextSoft,
+                                tr.ZoomIn);
+                    canvas.ButtonGlyph(menu.ZoomOutGlyph, hx + 16.0F * s, hy + 34.0F * s, 24.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 36.0F * s, hy + 25.0F * s, palette.TextSoft,
+                                tr.ZoomOut);
+                }
             }
             if (rightW >= 125.0F * s) {
                 const float hx = rightX + 8.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
-                canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
-                canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
-                            tr.PlacePin);
-                canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
-                canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s, palette.TextSoft,
-                            tr.EditPin);
+                if (shared.Snapshot.PinMenuOpen) {
+                    canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s,
+                                palette.TextSoft, tr.PinDelete);
+                    canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s,
+                                palette.TextSoft, tr.EditPin);
+                } else {
+                    canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy - 9.0F * s, palette.TextSoft,
+                                tr.PlacePin);
+                    canvas.ButtonGlyph(B::A, hx + 14.0F * s, hy + 34.0F * s, 22.0F * s);
+                    canvas.Text(TitleOverlayFont::Text, 15.0F * s, hx + 32.0F * s, hy + 25.0F * s, palette.TextSoft,
+                                tr.EditPin);
+                }
             }
         } else {
             const float rightX = layout.MapRect.X + layout.MapRect.W + 14.0F * s;
@@ -1379,7 +1476,9 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
             const float nx = (ox - 0.5F * (source.Left + source.Right)) / half;
             const float ny = (oy - 0.5F * (source.Top + source.Bottom)) / half;
             const float distance = std::hypot(nx, ny);
-            if (distance + 0.06F <= 1.0F) {
+            // Only place a rim indicator once the objective lies past the
+            // circular aperture edge so it never overlaps the map's own red X.
+            if (distance <= 1.02F) {
                 continue;
             }
             const float placed = std::min(distance, 1.0F);
@@ -1401,17 +1500,25 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     }
     const float pulse = 0.5F + 0.5F * static_cast<float>(std::sin(seconds * 5.2));
     const float xPulseScale = 0.94F + 0.10F * pulse;
+    const AlbwIconAtlas& atlas = IconAtlas();
     const auto drawAuthenticX = [&](float xPos, float yPos, float iconSz, float fallbackArm) {
-        if (!DrawIcon(canvas, "DestinationIcon", xPos, yPos, iconSz)) {
-            FillStroke(canvas, xPos - fallbackArm, yPos - fallbackArm, xPos + fallbackArm, yPos + fallbackArm,
-                       6.0F * s, Rgba(255, 255, 255, 255));
-            FillStroke(canvas, xPos - fallbackArm, yPos + fallbackArm, xPos + fallbackArm, yPos - fallbackArm,
-                       6.0F * s, Rgba(255, 255, 255, 255));
-            FillStroke(canvas, xPos - fallbackArm, yPos - fallbackArm, xPos + fallbackArm, yPos + fallbackArm,
-                       3.2F * s, Rgba(226, 38, 32, 255));
-            FillStroke(canvas, xPos - fallbackArm, yPos + fallbackArm, xPos + fallbackArm, yPos - fallbackArm,
-                       3.2F * s, Rgba(226, 38, 32, 255));
+        if (DrawIcon(canvas, "DestinationIcon", xPos, yPos, iconSz)) {
+            return;
         }
+        // Never flash crude vector Xs on initial save load while the async
+        // DestinationIcon atlas is warming or already uploaded; keep the
+        // fallback only when no RomFS atlas is loading (host unit tests).
+        if (IsMenuAssetWarmInFlight() || atlas.Texture != 0U) {
+            return;
+        }
+        FillStroke(canvas, xPos - fallbackArm, yPos - fallbackArm, xPos + fallbackArm, yPos + fallbackArm,
+                   6.0F * s, Rgba(255, 255, 255, 255));
+        FillStroke(canvas, xPos - fallbackArm, yPos + fallbackArm, xPos + fallbackArm, yPos - fallbackArm,
+                   6.0F * s, Rgba(255, 255, 255, 255));
+        FillStroke(canvas, xPos - fallbackArm, yPos - fallbackArm, xPos + fallbackArm, yPos + fallbackArm,
+                   3.2F * s, Rgba(226, 38, 32, 255));
+        FillStroke(canvas, xPos - fallbackArm, yPos + fallbackArm, xPos + fallbackArm, yPos - fallbackArm,
+                   3.2F * s, Rgba(226, 38, 32, 255));
     };
     for (size_t i = 0U; i < badgeCount; ++i) {
         drawAuthenticX(badges[i].Bx, badges[i].By, 23.0F * s * xPulseScale, 7.2F * s * xPulseScale);
@@ -1493,9 +1600,10 @@ void DrawMenuFlight(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShar
 
 // Authentic game-style Dungeon Keys counter tucked cleanly right underneath
 // Rupees at top-right: uses trimmed HD KeySmall_00 / KeyBoss_00 matched to the
-// exact 27 px green Rupee height, ALBW's own MessageFont.bffnt (GameText)
-// digits matched to T_Rupee_00's size and soft down-right drop shadow, and
-// exact right-edge alignment flush beneath the Rupee counter.
+// exact green Rupee height, and 4x MessageFont.bffnt digits processed with
+// Gm_MainSystemBaseB::T_Rupee_00's exact A4 core-only ramp (pure bright white,
+// single crisp pure-black drop shadow matching T_Rupee_00's (+1, +3) 3DS px
+// offset, and flush right-edge alignment with T_Rupee_00).
 void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared) {
     using StarboardCtr::TitleOverlayFont;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
@@ -1510,35 +1618,52 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     EnsureIconAtlas(snapshot.Region, false);
     const AlbwIconAtlas& atlas = IconAtlas();
 
-    const float smallH = 35.0F * s;
+    // Match lifted II_Rupy_00 visual height (~31 px at 720p) and T_Rupee_00's
+    // exact 1.95 px/3DS-px scale (18x24 cell -> 35.1x46.8 px, 12 px advance ->
+    // 23.4 px, single black drop shadow at (+1.95, +5.85) px).
+    constexpr float kRupeeScale = 1.95F;
+    const float smallH = 33.0F * s;
     const float smallAspect =
         (atlas.KeySmallW > 0U && atlas.KeySmallH > 0U)
             ? static_cast<float>(atlas.KeySmallW) / static_cast<float>(atlas.KeySmallH)
             : 0.68F;
     const float smallW = std::round(smallH * smallAspect);
 
-    const float bossH = 37.0F * s;
+    const float bossH = 35.0F * s;
     const float bossAspect =
         (atlas.KeyBossW > 0U && atlas.KeyBossH > 0U)
             ? static_cast<float>(atlas.KeyBossW) / static_cast<float>(atlas.KeyBossH)
             : 0.78F;
     const float bossW = std::round(bossH * bossAspect);
 
-    char numBuf[16];
-    const float fontSz = 40.0F * s;
+    char numBuf[16] = {};
+    size_t digitCount = 0U;
+    const bool useRupeeStrip =
+        atlas.RupeeDigitsTex != 0U && atlas.RupeeDigitCellW > 0U && atlas.RupeeDigitCellH > 0U;
+    const float cellDrawW = 18.0F * kRupeeScale * s;
+    const float cellDrawH = 24.0F * kRupeeScale * s;
+    const float digitStep = 12.0F * kRupeeScale * s;
+    const float fontSz = 36.0F * s;
     StarboardCtr::TitleOverlaySize numSize{};
+    float digitsVisW = 0.0F;
     if (hasSmall) {
-        std::snprintf(numBuf, sizeof(numBuf), "%u", static_cast<unsigned>(std::min<uint8_t>(snapshot.SmallKeys, 99U)));
-        numSize = canvas.MeasureText(TitleOverlayFont::GameText, fontSz, numBuf);
-        if (numSize.W <= 0.0F) {
-            numSize.W = 22.0F * s;
-        }
-        if (numSize.H <= 0.0F) {
-            numSize.H = 32.0F * s;
+        const unsigned count = static_cast<unsigned>(std::min<uint8_t>(snapshot.SmallKeys, 99U));
+        std::snprintf(numBuf, sizeof(numBuf), "%u", count);
+        digitCount = std::strlen(numBuf);
+        if (useRupeeStrip && digitCount > 0U) {
+            const uint32_t lastD = static_cast<uint32_t>(numBuf[digitCount - 1U] - '0');
+            const float lastRight =
+                (lastD < 10U ? atlas.RupeeDigitRightFrac[lastD] : 0.72F) * cellDrawW;
+            digitsVisW = static_cast<float>(digitCount - 1U) * digitStep + lastRight;
+        } else {
+            numSize = canvas.MeasureText(TitleOverlayFont::GameText, fontSz, numBuf);
+            if (numSize.W <= 0.0F) numSize.W = 20.0F * s;
+            if (numSize.H <= 0.0F) numSize.H = 28.0F * s;
+            digitsVisW = numSize.W;
         }
     }
 
-    const float iconGap = 4.0F * s;
+    const float iconGap = 5.0F * s;
     const float bossGap = 14.0F * s;
     float totalW = 0.0F;
     if (hasBoss) {
@@ -1548,22 +1673,23 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         totalW += bossGap;
     }
     if (hasSmall) {
-        totalW += smallW + iconGap + numSize.W;
+        totalW += smallW + iconGap + digitsVisW;
     }
 
-    // Matches T_Rupee_00 right edge (x = 1225 in 720p) and II_Rupy_00 35 px
-    // visual height, sitting cleanly beneath Rupees (y = 128..162 in 720p).
-    const float rightEdge = width - 54.0F * s;
+    // Matches T_Rupee_00 exact right edge (1837 px at 1080p = 1224.7 px at 720p
+    // = width - 55.3 * s) and sits cleanly beneath Rupees (y = 133..158 at 720p).
+    const float rightEdge = width - 55.3F * s;
     float curX = std::round(rightEdge - totalW);
-    const float cy = std::round(189.0F * s);
+    const float cy = std::round(186.0F * s);
+    const float shadowDx = 1.0F * kRupeeScale * s;
+    const float shadowDy = 2.6F * kRupeeScale * s;
+    const uint32_t shadowCol = Rgba(0, 0, 0, 185);
 
     const auto drawShadowedKey = [&](uint32_t tex, float x, float y, float w, float h, uint32_t fallbackCol) {
         const StarboardCtr::TitleOverlayRect dst{std::round(x), std::round(y), std::round(w), std::round(h)};
         if (tex != 0U) {
-            canvas.Image(tex, {dst.X + 2.4F * s, dst.Y + 2.6F * s, dst.W, dst.H}, 0.0F, 0.0F, 1.0F, 1.0F,
-                         Rgba(6, 4, 2, 115));
-            canvas.Image(tex, {dst.X + 1.4F * s, dst.Y + 1.6F * s, dst.W, dst.H}, 0.0F, 0.0F, 1.0F, 1.0F,
-                         Rgba(8, 6, 3, 185));
+            canvas.Image(tex, {dst.X + shadowDx, dst.Y + shadowDy * 0.65F, dst.W, dst.H}, 0.0F, 0.0F, 1.0F, 1.0F,
+                         shadowCol);
             canvas.Image(tex, dst, 0.0F, 0.0F, 1.0F, 1.0F, Rgba(255, 255, 255, 255));
         } else {
             canvas.FillCircle(dst.X + dst.W * 0.5F, dst.Y + dst.H * 0.5F, 8.0F * s, fallbackCol);
@@ -1577,11 +1703,34 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     if (hasSmall) {
         drawShadowedKey(atlas.KeySmallTex, curX, cy - smallH * 0.5F, smallW, smallH, Rgba(220, 226, 232, 255));
         curX += smallW + iconGap;
-        const float tx = std::round(curX);
-        const float ty = std::round(cy - numSize.H * 0.50F);
-        canvas.Text(TitleOverlayFont::GameText, fontSz, tx + 2.4F * s, ty + 2.6F * s, Rgba(6, 4, 2, 125), numBuf);
-        canvas.Text(TitleOverlayFont::GameText, fontSz, tx + 1.4F * s, ty + 1.6F * s, Rgba(8, 6, 3, 200), numBuf);
-        canvas.Text(TitleOverlayFont::GameText, fontSz, tx, ty, Rgba(255, 255, 255, 255), numBuf);
+        if (useRupeeStrip && digitCount > 0U) {
+            // Visible digit core spans rows 6..18 out of 24 (center at row 12.5),
+            // so cy - cellDrawH * 0.52 aligns digits dead-centre on the key icon.
+            const float dy = std::round(cy - cellDrawH * 0.52F);
+            const float padU = 2.0F / static_cast<float>(atlas.RupeeDigitCellW * 10U);
+            const float padV = 2.0F / static_cast<float>(atlas.RupeeDigitCellH);
+            const float cellU = 0.1F;
+            for (size_t i = 0U; i < digitCount; ++i) {
+                const int d = numBuf[i] - '0';
+                if (d < 0 || d > 9) {
+                    continue;
+                }
+                const float dx = std::round(curX + static_cast<float>(i) * digitStep);
+                const float u0 = static_cast<float>(d) * cellU + padU;
+                const float u1 = static_cast<float>(d + 1) * cellU - padU;
+                const float v0 = padV;
+                const float v1 = 1.0F - padV;
+                canvas.Image(atlas.RupeeDigitsTex, {dx + shadowDx, dy + shadowDy, cellDrawW, cellDrawH},
+                             u0, v0, u1, v1, shadowCol);
+                canvas.Image(atlas.RupeeDigitsTex, {dx, dy, cellDrawW, cellDrawH},
+                             u0, v0, u1, v1, Rgba(255, 255, 255, 255));
+            }
+        } else {
+            const float tx = std::round(curX);
+            const float ty = std::round(cy - numSize.H * 0.50F);
+            canvas.Text(TitleOverlayFont::GameText, fontSz, tx + shadowDx, ty + shadowDy, shadowCol, numBuf);
+            canvas.Text(TitleOverlayFont::GameText, fontSz, tx, ty, Rgba(255, 255, 255, 255), numBuf);
+        }
     }
 }
 

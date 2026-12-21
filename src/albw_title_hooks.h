@@ -493,9 +493,32 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
-    // Keep lower-screen popups (Gm_PinMenuWindow) at native 1:1 scale so
-    // editing pins never scales or shifts surrounding map icons, pins, or Xs.
-    p.PopupTransform.Enabled = false;
+    // Compact scaling strictly for Gm_PinMenuWindow (draws [56..60] at the very
+    // end of the lower map pass, anchored uniquely on W_BalloonBase_00's 12-vtx
+    // 9-slice 64x32 quad). Gated by SuppressLowerPopupTransform when PinMenuActive
+    // is false so map tiles, pins, Link's marker, and Red Xs NEVER move or shrink.
+    p.PopupTransform.Enabled = true;
+    p.PopupTransform.ProbeTextureWidth = 64U;
+    p.PopupTransform.ProbeTextureHeight = 32U;
+    p.PopupTransform.ProbeMinVertexCount = 12U;
+    p.PopupTransform.ProbeMinWidth = 115.0F;
+    p.PopupTransform.ProbeMaxWidth = 200.0F;
+    p.PopupTransform.ProbeMinHeight = 42.0F;
+    p.PopupTransform.ProbeMaxHeight = 76.0F;
+    p.PopupTransform.ProbeMinLeft = 0.0F;
+    p.PopupTransform.ProbeMaxRight = 320.0F;
+    p.PopupTransform.ProbeMinTop = 0.0F;
+    p.PopupTransform.ProbeMaxBottom = 225.0F;
+    p.PopupTransform.ChildPadLeft = 24.0F;
+    p.PopupTransform.ChildPadRight = 8.0F;
+    p.PopupTransform.ChildPadTop = 16.0F;
+    p.PopupTransform.ChildPadBottom = 16.0F;
+    p.PopupTransform.Scale = 0.56F;
+    p.PopupTransform.ClampLeft = 10.0F;
+    p.PopupTransform.ClampTop = 6.0F;
+    p.PopupTransform.ClampRight = 248.0F;
+    p.PopupTransform.ClampBottom = 200.0F;
+    p.PopupTransform.ActiveOnlyDuringCompose = true;
 
     // What the lower screen's map shows, for the native menu and minimap (in
     // the order of kAlbwProbeMapPicture / Pin / Objective / LowerShade): the

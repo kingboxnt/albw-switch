@@ -1417,8 +1417,10 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[12].RequiredTextureWidth == 32U &&
                 p.UpperHudRegions[12].RequiredTextureHeight == 32U,
             "Currency/tutorial probes, regions, off-bottom catch, and dungeon key suppressor must be configured");
-    Require(!p.PopupTransform.Enabled,
-            "LowerPopupTransform stays disabled so editing pins never moves or shrinks map icons");
+    Require(p.PopupTransform.Enabled && p.PopupTransform.ProbeTextureWidth == 64U &&
+                p.PopupTransform.ProbeTextureHeight == 32U && p.PopupTransform.ProbeMinVertexCount == 12U &&
+                p.PopupTransform.Scale > 0.45F && p.PopupTransform.Scale < 0.70F,
+            "LowerPopupTransform anchors strictly on 12-vertex W_BalloonBase_00 so map pins never shift");
     // Rupees anchor comes FIRST (ahead of Y/X slots) so its 1px drop shadow
     // is never stolen by the adjacent X-item slot region; Y/X gate on Rupees presence.
     Require(p.LowerHudRegionCount == 3U &&
@@ -2993,6 +2995,9 @@ std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::st
     pixels.Rgba8.assign(32U * 32U * 4U, 0xFFU);
     return pixels;
 }
+std::optional<TitleOverlayPixels> ReadTitleFontGlyph(std::string_view, std::string_view, uint32_t, uint32_t) {
+    return std::nullopt;
+}
 void ReleaseTitleLayoutArchive() {}
 } // namespace StarboardCtr
 
@@ -3445,20 +3450,16 @@ void TestMsbtParserAndWave1Extras() {
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
                     next == b.PauseMenuCalcOrigPc,
                 "PauseMenu state 6 (cState_SelectOK) stays open and never cancels back to System");
-        // Pressing Cancel enters state 7 (cState_BtnOutCancel): closes PauseMenu and waits for openA==0 && openB==0.
+        // Pressing Cancel enters state 7 (cState_BtnOutCancel): closes PauseMenu and immediately
+        // reopens our opaque System menu so the closing animation never leaks gameplay/HUD.
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 7U);
         liveShared.ReopenSystemMenu = false;
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
-                    next == b.UiMgrClosePauseMenuPc,
-                "Cancelling caution dialog (state 7) closes PauseMenu directly back to gameplay");
+                    next == b.UiMgrClosePauseMenuPc && liveShared.ReopenSystemMenu,
+                "Cancelling caution dialog (state 7) immediately reopens System menu and closes PauseMenu");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
-                    next == b.PauseMenuCalcOrigPc && !liveShared.ReopenSystemMenu,
-                "Cancel close waits until PauseMenu finishes closing before reopening System menu");
-        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 0U);
-        hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenBOffset, 0U);
-        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
-                    next == b.PauseMenuCalcOrigPc && liveShared.ReopenSystemMenu,
-                "ReopenSystemMenu triggers once PauseMenu reports openA == 0 && openB == 0");
+                    next == b.PauseMenuCalcOrigPc,
+                "Cancel close resumes PauseMenu::calc behind the reopened System menu");
         liveShared.ReopenSystemMenu = false;
 
         // 7d. Overlapping BorderPreloadTrigger anti-thrash (Kakariko 16 <-> 25).
@@ -4020,8 +4021,9 @@ void TestMsbtParserAndWave1Extras() {
             Require(zm.Action.Pending && zm.Action.Kind == AlbwMenuActionKind::ZoomOut,
                     "Map UI L (3DS ZL) triggers ZoomOut when zoomed in");
 
-            // Non-native ALBW Gm_PinMenuWindow: PopupTransform stays disabled/suppressed
-            // throughout pin editing so surrounding map pins, Link, and Red Xs never move.
+            // Compact ALBW Gm_PinMenuWindow: PopupTransform activates strictly
+            // while PinMenuActive is true (anchored on 12-vertex W_BalloonBase_00
+            // after all map icons/pins/Xs finish drawing) and stays suppressed otherwise.
             AlbwMenuShared pm{};
             pm.Snapshot.PlayerValid = true;
             pm.Snapshot.World = 0;
@@ -4033,8 +4035,26 @@ void TestMsbtParserAndWave1Extras() {
             StarboardCtr::TitleOverlayInput pi{};
             pi.Seconds = 206.0;
             const auto pRes0 = AlbwMenuHandleInput(pm, pi);
-            Require(pRes0.SuppressLowerPopupTransform,
-                    "Authentic ALBW PinMenuWindow suppresses LowerPopupTransform so map icons never shift");
+            Require(!pRes0.SuppressLowerPopupTransform,
+                    "Active PinMenuWindow enables compact 12-vertex LowerPopupTransform");
+            pi.Seconds = 206.02;
+            pi.Pressed = B::R;
+            (void)AlbwMenuHandleInput(pm, pi);
+            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::SetPinColor && pm.Action.PinColor == 3U,
+                    "R while PinMenuWindow is open cycles pin colour via SetPinColor");
+            pm.Action = {};
+            pi.Seconds = 206.04;
+            pi.Pressed = B::L;
+            (void)AlbwMenuHandleInput(pm, pi);
+            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::SetPinColor && pm.Action.PinColor == 1U,
+                    "L while PinMenuWindow is open reverse-cycles pin colour via SetPinColor");
+            pm.Action = {};
+            pi.Seconds = 206.06;
+            pi.Pressed = B::X;
+            (void)AlbwMenuHandleInput(pm, pi);
+            Require(pm.Action.Pending && pm.Action.Kind == AlbwMenuActionKind::DeletePin,
+                    "X while PinMenuWindow is open deletes the selected pin directly");
+            pm.Action = {};
             pi.Seconds = 206.1;
             pi.Pressed = B::B;
             (void)AlbwMenuHandleInput(pm, pi);
@@ -4046,8 +4066,8 @@ void TestMsbtParserAndWave1Extras() {
             pi.Seconds = 206.2;
             pi.Pressed = 0U;
             const auto pResClose = AlbwMenuHandleInput(pm, pi);
-            Require(pResClose.SuppressLowerPopupTransform,
-                    "LowerPopupTransform stays suppressed through PinMenuWindow close animation");
+            Require(!pResClose.SuppressLowerPopupTransform,
+                    "LowerPopupTransform stays active through PinMenuWindow close animation");
             pm.Snapshot.PinMenuActive = false;
             pi.Seconds = 206.3;
             const auto pResDone = AlbwMenuHandleInput(pm, pi);
@@ -4190,6 +4210,89 @@ void TestMsbtParserAndWave1Extras() {
                         ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[1].WorldX, -80.0F, 0.01F) &&
                         ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[1].WorldZ, 45.0F, 0.01F),
                     "Update reads live Gm_DestinationIcon world coordinates directly from [UiMgr + 0xB4]");
+
+            // 7v. StripA4FontOutlineHalo strips nibbles 0..8 (<=138) and maps core 139..255 to pure white.
+            {
+                std::vector<uint8_t> px{
+                    120U, 120U, 120U, 136U, // nibble 8 halo -> alpha 0
+                    180U, 180U, 180U, 255U, // nibble 15 core -> pure white 255
+                    150U, 150U, 150U, 197U, // mid-core -> pure white, ~50% alpha
+                };
+                detail::StripA4FontOutlineHalo(px);
+                Require(px[3] == 0U && px[4] == 255U && px[5] == 255U && px[6] == 255U && px[7] == 255U &&
+                            px[8] == 255U && px[11] > 100U && px[11] < 160U,
+                        "StripA4FontOutlineHalo strips 2-zone A4 grey halo and preserves pure white core");
+            }
+
+            // 7w. Multi-language DE/FR/ES/IT Switch button & Touch Screen text patches.
+            {
+                const auto makeMsgBlob = [](std::u16string_view s) {
+                    std::vector<uint8_t> buf{'M', 's', 'g', 'S', 't', 'd', 'B', 'n', 0, 0, 0, 0, 0, 0, 0, 0};
+                    for (char16_t u : s) {
+                        buf.push_back(static_cast<uint8_t>(static_cast<uint16_t>(u) & 0xFFU));
+                        buf.push_back(static_cast<uint8_t>(static_cast<uint16_t>(u) >> 8U));
+                    }
+                    return buf;
+                };
+                AlbwTriggersAsShouldersTextFlag().store(true, std::memory_order_relaxed);
+                auto deBlob = makeMsgBlob(u"Verwende den Touchscreen. Halte \uE004 gedr\u00FCckt, Wehre mit \uE005");
+                auto frBlob = makeMsgBlob(u"depuis l'\u00E9cran tactile. boutons X, L et R (3 s)");
+                auto esBlob = makeMsgBlob(u"Utiliza la pantalla t\u00E1ctil Mant\u00E9n \uE002, \uE004 y \uE005");
+                auto itBlob = makeMsgBlob(u"Usa il touch screen per Premi \uE002, \uE004 e \uE005 per\n3 secondi");
+                Require(AlbwPatchMessageText(deBlob) && AlbwPatchMessageText(frBlob) &&
+                            AlbwPatchMessageText(esBlob) && AlbwPatchMessageText(itBlob),
+                        "DE, FR, ES, and IT Switch button and Touch Screen wording patches apply cleanly");
+            }
+
+            // 7x. Fast Travel zero-jump WarpSlideX from zoomed-in map, D-Pad pass-through,
+            //     and Gm_SelectWarpPointT live name + exit cover suppression.
+            {
+                AlbwMenuShared wm{};
+                wm.Snapshot.PlayerValid = true;
+                wm.Snapshot.World = 0;
+                wm.Snapshot.Inventory[AlbwInv::kBell] = 1U;
+                wm.Menu.Open = true;
+                wm.Menu.Tab = AlbwMenuTab::Map;
+                wm.Menu.MapView.Seen = true;
+                wm.Menu.MapView.Size = 512.0F; // zoomed in!
+                StarboardCtr::TitleOverlayInput wi{};
+                wi.Seconds = 220.0;
+                wi.Pressed = B::Y;
+                (void)AlbwMenuHandleInput(wm, wi);
+                Require(wm.Menu.WarpPending && ApproxEqual(wm.Menu.WarpSlideX, 0.0F, 0.01F),
+                        "Opening Fast Travel from zoomed-in map anchors WarpSlideX at 0 with zero jump");
+                wm.Snapshot.WarpActive = true;
+                wm.Snapshot.WarpMapState = 1U;
+                wm.Snapshot.WarpUnlockedCount = 3U;
+                wm.Snapshot.WarpTopUiActive = true;
+                wi.Seconds = 220.1;
+                wi.Pressed = 0U;
+                const auto wResWait = AlbwMenuHandleInput(wm, wi);
+                Require((wResWait.SwallowButtons & B::Directions) == 0U &&
+                            (wResWait.SwallowButtons & B::B) == 0U &&
+                            ApproxEqual(wm.Menu.WarpSlideX, 0.0F, 0.01F),
+                        "Fast Travel passes D-Pad and B through while holding WarpSlideX steady during zoom-out");
+                // Confirm flight while Gm_SelectWarpPointT is still exiting (WarpTopUiActive == true):
+                wm.Snapshot.WarpMapState = 2U;
+                wm.Snapshot.WarpSelectedVane = 1;
+                std::snprintf(wm.Snapshot.WarpDestinationName.data(), wm.Snapshot.WarpDestinationName.size(),
+                              "Kakariko Village");
+                wm.Snapshot.WarpDestinationNameLen = 16U;
+                wi.Seconds = 220.2;
+                const auto wResSel = AlbwMenuHandleInput(wm, wi);
+                Require((wResSel.SwallowButtons & B::A) == 0U &&
+                            wm.Snapshot.WarpDestinationText() == "Kakariko Village",
+                        "Fast Travel selected vane passes A through and exposes live destination name");
+                wm.Snapshot.WarpMapState = 3U;
+                wm.Snapshot.WarpConfirmActive = true;
+                wi.Seconds = 220.3;
+                (void)AlbwMenuHandleInput(wm, wi);
+                Require(wm.Menu.WarpConfirmedLatched && !AlbwWarpDialogHidden(wm),
+                        "Exit cover stays active while Gm_SelectWarpPointT closes (zero raw 3DS bar flash)");
+                wm.Snapshot.WarpTopUiActive = false;
+                Require(AlbwWarpDialogHidden(wm),
+                        "Overlay hides cleanly the exact frame Gm_SelectWarpPointT finishes closing");
+            }
         }
     }
 }

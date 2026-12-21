@@ -39,8 +39,13 @@ struct AlbwLocalizedStrings {
     std::string LoadedLanguage;
     std::unordered_map<std::string, std::string> Items;
     std::unordered_map<std::string, std::string> Gear;
+    std::unordered_map<std::string, std::string> Locations;
     std::string BannerItems;
     std::string BannerGear;
+    std::string WarpCaption;
+    std::string WarpNoVanesInfo;
+    std::string WarpOkLabel;
+    std::string WarpCancelLabel;
 
     [[nodiscard]] std::string_view ItemText(std::string_view label, std::string_view fallback = {}) const noexcept {
         const auto it = Items.find(std::string(label));
@@ -50,6 +55,29 @@ struct AlbwLocalizedStrings {
     [[nodiscard]] std::string_view GearText(std::string_view label, std::string_view fallback = {}) const noexcept {
         const auto it = Gear.find(std::string(label));
         return (it != Gear.end() && !it->second.empty()) ? std::string_view(it->second) : fallback;
+    }
+
+    [[nodiscard]] std::string_view LocationText(std::string_view label, std::string_view fallback = {}) const noexcept {
+        const auto it = Locations.find(std::string(label));
+        return (it != Locations.end() && !it->second.empty()) ? std::string_view(it->second) : fallback;
+    }
+
+    [[nodiscard]] std::string_view WarpCaptionText(
+        std::string_view fallback = "Where do you want to go?") const noexcept {
+        return !WarpCaption.empty() ? std::string_view(WarpCaption) : fallback;
+    }
+
+    [[nodiscard]] std::string_view WarpNoVanesText(
+        std::string_view fallback = "You haven't found any weather vanes here yet.") const noexcept {
+        return !WarpNoVanesInfo.empty() ? std::string_view(WarpNoVanesInfo) : fallback;
+    }
+
+    [[nodiscard]] std::string_view WarpOkText(std::string_view fallback = "OK") const noexcept {
+        return !WarpOkLabel.empty() ? std::string_view(WarpOkLabel) : fallback;
+    }
+
+    [[nodiscard]] std::string_view WarpCancelText(std::string_view fallback = "Cancel") const noexcept {
+        return !WarpCancelLabel.empty() ? std::string_view(WarpCancelLabel) : fallback;
     }
 
     // Substitutes "{N}" placeholders (from MSBT <1:5:...>) with an integer count.
@@ -70,19 +98,29 @@ struct AlbwLocalizedStrings {
     bool LoadFromLanguageBootSarc(std::span<const uint8_t> sarc) {
         Items.clear();
         Gear.clear();
+        Locations.clear();
         BannerItems.clear();
         BannerGear.clear();
+        WarpCaption.clear();
+        WarpNoVanesInfo.clear();
+        WarpOkLabel.clear();
+        WarpCancelLabel.clear();
         Loaded = false;
 
         AlbwMsbtTable itemsTable{};
         AlbwMsbtTable gearTable{};
         AlbwMsbtTable npcTable{};
         std::vector<AlbwMsbtTable> itemNameTables;
+        std::vector<AlbwMsbtTable> locationTables;
         AlbwMsbtTable bannerTable{};
+        AlbwMsbtTable warpCaptionTable{};
+        AlbwMsbtTable warpInfoTable{};
         bool haveItems = false;
         bool haveGear = false;
         bool haveNpc = false;
         bool haveBanner = false;
+        bool haveWarpCaption = false;
+        bool haveWarpInfo = false;
 
         const bool parsedSarc = StarboardCtr::ForEachSarcEntry(
             sarc, [&](uint32_t /*nameHash*/, std::span<const uint8_t> entryBytes) {
@@ -105,6 +143,15 @@ struct AlbwLocalizedStrings {
                     haveNpc = true;
                 } else if (tbl.HasLabel("item_name_icerod")) {
                     itemNameTables.push_back(std::move(tbl));
+                } else if (tbl.HasLabel("loc_name_east")) {
+                    locationTables.push_back(std::move(tbl));
+                } else if (!haveWarpCaption && tbl.HasLabel("T_ItemNameR_00") && tbl.HasLabel("T_Caption_00")) {
+                    warpCaptionTable = std::move(tbl);
+                    haveWarpCaption = true;
+                } else if (!haveWarpInfo && tbl.HasLabel("L_BtnOK_00_T_Btn_00") &&
+                           tbl.HasLabel("L_BtnCancel_00_T_Btn_00") && tbl.HasLabel("T_Information_00")) {
+                    warpInfoTable = std::move(tbl);
+                    haveWarpInfo = true;
                 } else if (!haveBanner && tbl.HasLabel("TextBox_00") && tbl.HasLabel("TextBox_01")) {
                     const auto* b0 = tbl.Find("TextBox_00");
                     const auto* b1 = tbl.Find("TextBox_01");
@@ -224,6 +271,53 @@ struct AlbwLocalizedStrings {
             }
             if (const auto* b1 = bannerTable.Find("TextBox_01"); b1 != nullptr) {
                 BannerGear = resolveEntry(b1->Units);
+            }
+        }
+        if (!locationTables.empty()) {
+            size_t titleLocIdx = 0U;
+            if (locationTables.size() >= 2U) {
+                const auto* probe0 = locationTables[0].Find("loc_name_east");
+                if (probe0 != nullptr) {
+                    const std::string s0 = StarboardCtr::DecodePlainMsbtUnits(probe0->Units);
+                    if (!s0.empty() && !std::isupper(static_cast<unsigned char>(s0[0]))) {
+                        titleLocIdx = 1U;
+                    }
+                }
+            }
+            for (const auto& e : locationTables[titleLocIdx].Entries) {
+                if (!e.Label.empty()) {
+                    Locations.emplace(e.Label, resolveEntry(e.Units));
+                }
+            }
+        }
+        if (haveWarpCaption) {
+            if (const auto* cap = warpCaptionTable.Find("T_Caption_00"); cap != nullptr) {
+                WarpCaption = resolveEntry(cap->Units);
+            }
+        }
+        if (haveWarpInfo) {
+            const auto stripButtonPrefix = [](std::string text) {
+                if (text.size() >= 3U && text[0] == '[' && text[2] == ']') {
+                    text.erase(0U, 3U);
+                }
+                while (!text.empty() && text.front() == ' ') {
+                    text.erase(text.begin());
+                }
+                return text;
+            };
+            if (const auto* info = warpInfoTable.Find("T_Information_00"); info != nullptr) {
+                WarpNoVanesInfo = resolveEntry(info->Units);
+                for (char& ch : WarpNoVanesInfo) {
+                    if (ch == '\n') {
+                        ch = ' ';
+                    }
+                }
+            }
+            if (const auto* ok = warpInfoTable.Find("L_BtnOK_00_T_Btn_00"); ok != nullptr) {
+                WarpOkLabel = stripButtonPrefix(resolveEntry(ok->Units));
+            }
+            if (const auto* cancel = warpInfoTable.Find("L_BtnCancel_00_T_Btn_00"); cancel != nullptr) {
+                WarpCancelLabel = stripButtonPrefix(resolveEntry(cancel->Units));
             }
         }
 

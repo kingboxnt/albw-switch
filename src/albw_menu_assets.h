@@ -65,6 +65,12 @@ struct AlbwIconAtlas {
     uint32_t KeyBossTex = 0U;
     uint32_t KeyBossW = 0U;
     uint32_t KeyBossH = 0U;
+    // Crisp 4x MessageFont.bffnt digits '0'..'9' processed with Gm_MainSystemBaseB
+    // T_Rupee_00's exact A4 border-strip curve (zero grey halo, pure white core).
+    uint32_t RupeeDigitsTex = 0U;
+    uint32_t RupeeDigitCellW = 0U;
+    uint32_t RupeeDigitCellH = 0U;
+    std::array<float, 10> RupeeDigitRightFrac{};
     std::vector<Entry> Entries;
 
     [[nodiscard]] const Entry* Find(std::string_view name) const noexcept {
@@ -131,11 +137,21 @@ struct AlbwIconAtlasStaging {
     Standalone DecoCornerLB{};
     Standalone KeySmall{};
     Standalone KeyBoss{};
+    Standalone RupeeDigits{};
+    uint32_t RupeeDigitCellW = 0U;
+    uint32_t RupeeDigitCellH = 0U;
+    std::array<float, 10> RupeeDigitRightFrac{};
 };
 
 inline AlbwIconAtlasStaging& IconAtlasStaging() noexcept {
     static AlbwIconAtlasStaging* staging = new AlbwIconAtlasStaging();
     return *staging;
+}
+
+[[nodiscard]] inline bool IsMenuAssetWarmInFlight() noexcept {
+    AlbwIconAtlasStaging& staging = IconAtlasStaging();
+    std::lock_guard<std::mutex> lock(staging.Mutex);
+    return staging.InFlight || staging.Ready;
 }
 
 inline void ShutdownMenuAssetWarmWorker() noexcept {
@@ -168,6 +184,94 @@ inline void DecodeStandaloneTo(AlbwIconAtlasStaging::Standalone& out, std::strin
     }
 }
 
+// Strips the baked 2-pixel outline halo (nibble 0..8, alpha <= 138) from NW4F
+// 2-zone A4 font glyphs and maps the crisp foreground core (139..255) linearly
+// to 0..255 pure white, matching Gm_MainSystemBaseB::T_Rupee_00's material
+// (blackRGBA=(255,255,255,0), whiteRGBA=(255,255,255,255)) pixel-for-pixel.
+inline void StripA4FontOutlineHalo(std::vector<uint8_t>& rgba8) noexcept {
+    constexpr uint32_t kOutlineCut = 138U;
+    constexpr uint32_t kCoreSpan = 255U - kOutlineCut;
+    for (size_t i = 0U; i + 3U < rgba8.size(); i += 4U) {
+        const uint32_t a = rgba8[i + 3U];
+        uint8_t outA = 0U;
+        if (a > kOutlineCut) {
+            outA = static_cast<uint8_t>(std::min<uint32_t>(255U, ((a - kOutlineCut) * 255U + kCoreSpan / 2U) / kCoreSpan));
+        }
+        rgba8[i + 0U] = 255U;
+        rgba8[i + 1U] = 255U;
+        rgba8[i + 2U] = 255U;
+        rgba8[i + 3U] = outA;
+    }
+}
+
+inline void BuildRupeeDigitStrip(uint8_t regionCode, AlbwIconAtlasStaging::Standalone& outStrip,
+                                 uint32_t& outCellW, uint32_t& outCellH,
+                                 std::array<float, 10>& outRightFrac) {
+    outStrip = {};
+    outCellW = 0U;
+    outCellH = 0U;
+    outRightFrac.fill(0.75F);
+    std::array<std::string_view, 3> archives{"EU/RegionBoot.szs", "US/RegionBoot.szs", "JP/RegionBoot.szs"};
+    if (regionCode == 2U) {
+        archives = {"US/RegionBoot.szs", "EU/RegionBoot.szs", "JP/RegionBoot.szs"};
+    } else if (regionCode == 3U) {
+        archives = {"JP/RegionBoot.szs", "EU/RegionBoot.szs", "US/RegionBoot.szs"};
+    }
+    std::string_view fontArchive{};
+    std::array<StarboardCtr::TitleOverlayPixels, 10> glyphs{};
+    uint32_t maxW = 0U;
+    uint32_t maxH = 0U;
+    for (const std::string_view cand : archives) {
+        auto g0 = StarboardCtr::ReadTitleFontGlyph(cand, "@largest-font", static_cast<uint32_t>('0'), 128U);
+        if (g0.has_value() && g0->Width > 0U && g0->Height > 0U) {
+            fontArchive = cand;
+            glyphs[0] = std::move(*g0);
+            maxW = glyphs[0].Width;
+            maxH = glyphs[0].Height;
+            break;
+        }
+    }
+    if (fontArchive.empty() || maxW == 0U || maxH == 0U) {
+        return;
+    }
+    for (uint32_t d = 1U; d < 10U; ++d) {
+        auto g = StarboardCtr::ReadTitleFontGlyph(fontArchive, "@largest-font", static_cast<uint32_t>('0' + d), 128U);
+        if (!g.has_value() || g->Width == 0U || g->Height == 0U) {
+            return;
+        }
+        maxW = std::max(maxW, g->Width);
+        maxH = std::max(maxH, g->Height);
+        glyphs[d] = std::move(*g);
+    }
+    constexpr uint32_t kPad = 2U;
+    const uint32_t cellW = maxW + kPad * 2U;
+    const uint32_t cellH = maxH + kPad * 2U;
+    const uint32_t stripW = cellW * 10U;
+    outStrip.Width = stripW;
+    outStrip.Height = cellH;
+    outStrip.Rgba8.assign(static_cast<size_t>(stripW) * cellH * 4U, 0U);
+    outCellW = cellW;
+    outCellH = cellH;
+    for (uint32_t d = 0U; d < 10U; ++d) {
+        StripA4FontOutlineHalo(glyphs[d].Rgba8);
+        uint32_t maxVisibleX = 0U;
+        for (uint32_t y = 0U; y < glyphs[d].Height; ++y) {
+            const uint8_t* src = glyphs[d].Rgba8.data() + static_cast<size_t>(y) * glyphs[d].Width * 4U;
+            uint8_t* dst = outStrip.Rgba8.data() +
+                           (static_cast<size_t>(y + kPad) * stripW + d * cellW + kPad) * 4U;
+            std::copy(src, src + static_cast<size_t>(glyphs[d].Width) * 4U, dst);
+            for (uint32_t x = 0U; x < glyphs[d].Width; ++x) {
+                if (src[x * 4U + 3U] >= 64U) {
+                    maxVisibleX = std::max(maxVisibleX, x + 1U);
+                }
+            }
+        }
+        outRightFrac[d] = maxVisibleX > 0U
+                              ? static_cast<float>(maxVisibleX + kPad) / static_cast<float>(cellW)
+                              : 0.72F;
+    }
+}
+
 // Crops transparent margin pixels (leaving a 1 px transparent pad for clean
 // bilinear edges) so icons with padded square BFLIM canvases size identically
 // to tight HUD icons like II_Rupy_00.
@@ -190,7 +294,11 @@ inline void UploadStandaloneFrom(uint32_t& texKey, AlbwIconAtlasStaging::Standal
 inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = false) {
     AlbwIconAtlas& atlas = IconAtlas();
     const uint64_t gen = StarboardCtr::TitleOverlayAssetGeneration();
+    const std::string activeLang = StarboardCtr::TitleActiveLanguageCode();
     if (atlas.Tried && atlas.AssetGen == gen) {
+        if (!HasLocalizedStringsFor(activeLang)) {
+            EnsureLocalizedStrings(regionCode);
+        }
         return;
     }
 
@@ -210,6 +318,10 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
         AlbwIconAtlasStaging::Standalone decoLB = std::move(staging.DecoCornerLB);
         AlbwIconAtlasStaging::Standalone keySmall = std::move(staging.KeySmall);
         AlbwIconAtlasStaging::Standalone keyBoss = std::move(staging.KeyBoss);
+        AlbwIconAtlasStaging::Standalone rupeeDigits = std::move(staging.RupeeDigits);
+        const uint32_t rupeeDigitCellW = staging.RupeeDigitCellW;
+        const uint32_t rupeeDigitCellH = staging.RupeeDigitCellH;
+        const auto rupeeDigitRightFrac = staging.RupeeDigitRightFrac;
         staging.Ready = false;
         lock.unlock();
 
@@ -224,6 +336,12 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
         UploadStandaloneFrom(atlas.DecoCornerLB, decoLB);
         UploadStandaloneFrom(atlas.KeySmallTex, keySmall, &atlas.KeySmallW, &atlas.KeySmallH);
         UploadStandaloneFrom(atlas.KeyBossTex, keyBoss, &atlas.KeyBossW, &atlas.KeyBossH);
+        UploadStandaloneFrom(atlas.RupeeDigitsTex, rupeeDigits);
+        if (atlas.RupeeDigitsTex != 0U && rupeeDigitCellW > 0U && rupeeDigitCellH > 0U) {
+            atlas.RupeeDigitCellW = rupeeDigitCellW;
+            atlas.RupeeDigitCellH = rupeeDigitCellH;
+            atlas.RupeeDigitRightFrac = rupeeDigitRightFrac;
+        }
         if (!atlas.Entries.empty() && pixels.size() == static_cast<size_t>(width) * height * 4U) {
             atlas.Texture = StarboardCtr::RegisterTitleOverlayTexture(atlas.Texture, pixels, width, height);
         }
@@ -289,6 +407,11 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
                 }
                 AlbwIconAtlasStaging::Standalone keySmall{};
                 AlbwIconAtlasStaging::Standalone keyBoss{};
+                AlbwIconAtlasStaging::Standalone rupeeDigits{};
+                uint32_t rupeeDigitCellW = 0U;
+                uint32_t rupeeDigitCellH = 0U;
+                std::array<float, 10> rupeeDigitRightFrac{};
+                rupeeDigitRightFrac.fill(0.75F);
                 if (!cancelled()) {
                     DecodeStandaloneTo(keySmall, kGameArchive, "timg/KeySmall_00.bflim", 512U);
                     TrimStandaloneAlpha(keySmall);
@@ -296,6 +419,10 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
                 if (!cancelled()) {
                     DecodeStandaloneTo(keyBoss, kGameArchive, "timg/KeyBoss_00.bflim", 512U);
                     TrimStandaloneAlpha(keyBoss);
+                }
+                if (!cancelled()) {
+                    BuildRupeeDigitStrip(regionCode, rupeeDigits, rupeeDigitCellW, rupeeDigitCellH,
+                                         rupeeDigitRightFrac);
                 }
                 for (const std::string_view icon : {"DestinationIcon"}) {
                     if (cancelled()) break;
@@ -371,6 +498,10 @@ inline void WarmMenuAssetsAsync(uint8_t regionCode = 0U, bool waitForReady = fal
                     st.DecoCornerLB = std::move(decoLB);
                     st.KeySmall = std::move(keySmall);
                     st.KeyBoss = std::move(keyBoss);
+                    st.RupeeDigits = std::move(rupeeDigits);
+                    st.RupeeDigitCellW = rupeeDigitCellW;
+                    st.RupeeDigitCellH = rupeeDigitCellH;
+                    st.RupeeDigitRightFrac = rupeeDigitRightFrac;
                     st.AssetGen = gen;
                     st.Ready = true;
                 }

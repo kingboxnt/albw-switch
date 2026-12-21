@@ -79,8 +79,15 @@ struct AlbwGuestSnapshot {
     uint8_t PinMenuColor = 1U;
     bool WarpActive = false;
     bool WarpConfirmActive = false;
+    bool WarpTopUiActive = false;
     uint8_t WarpMapState = 0U;
+    uint8_t WarpUnlockedCount = 0U;
+    int16_t WarpSelectedVane = -1;
+    std::array<char, 96> WarpDestinationName{};
+    uint8_t WarpDestinationNameLen = 0U;
     bool QuitCautionActive = false;
+    bool PauseMenuActive = false;
+    bool PauseMenuClosing = false;
     bool MapPaneValid = false;
     uint8_t MapZoomState = 0xFFU;
     float MapPanePosX = 0.0F;
@@ -130,6 +137,9 @@ struct AlbwGuestSnapshot {
     }
     [[nodiscard]] constexpr bool InGameplay() const noexcept {
         return PlayerValid && !EventActive && (MaxHp == 0U || Hp > 0U);
+    }
+    [[nodiscard]] std::string_view WarpDestinationText() const noexcept {
+        return {WarpDestinationName.data(), WarpDestinationNameLen};
     }
 };
 

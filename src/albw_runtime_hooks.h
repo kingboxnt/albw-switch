@@ -158,7 +158,13 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kUiMgrDynamicWidgetOffset = 0x54U;
     static constexpr uint32_t kUiMgrDynamicWidgetTypeOffset = 0x58U;
     static constexpr uint16_t kUiMgrDynamicWidgetWarpMap = 2U;
+    static constexpr uint32_t kUiMgrTopDynamicWidgetOffset = 0x70U;
+    static constexpr uint32_t kUiMgrTopDynamicWidgetTypeOffset = 0x74U;
+    static constexpr uint16_t kUiMgrTopDynamicWidgetSelectWarpPoint = 3U;
+    static constexpr uint32_t kWarpMapUnlockedCountOffset = 0x160U;
     static constexpr uint32_t kWarpMapSelectedVaneOffset = 0x1B0U;
+    static constexpr uint32_t kWarpTopUiNamePtrOffset = 0xBCU;
+    static constexpr uint32_t kWarpTopUiAltNamePtrOffset = 0x148U;
     static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
     static constexpr uint32_t kUiMgrPinMenuOffset = 0xA0U;
     static constexpr uint32_t kUiMgrDestinationIconsOffset = 0xB4U;
@@ -360,6 +366,9 @@ class AlbwRuntimeHooks {
         detail::MenuShared().Action = {};
         detail::MenuShared().ReopenSystemMenu = false;
         detail::MenuShared().Menu.Open = false;
+        detail::MenuShared().Menu.Objective = {};
+        detail::MenuShared().Menu.Objectives = {};
+        detail::MenuShared().Menu.ObjectiveCount = 0U;
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.Region = AlbwBuildRegion::Unknown;
@@ -650,7 +659,10 @@ class AlbwRuntimeHooks {
                     mDirectQuitToCaution = false;
                     mDirectQuitEnteredCaution = false;
                     mDirectQuitSawCaution = false;
-                    mDirectQuitPendingReopen = true;
+                    mDirectQuitPendingReopen = false;
+                    // Reopen our opaque System menu immediately on Cancel so
+                    // PauseMenu finishes closing behind it with zero HUD leak.
+                    detail::MenuShared().ReopenSystemMenu = true;
                     saveCaller();
                     InvokeGuestHelper(state, nextPc, mBuild->UiMgrClosePauseMenuPc,
                                       MenuActionStep::AfterClosePauseMenu, uiMgr);
@@ -1485,8 +1497,12 @@ class AlbwRuntimeHooks {
             ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
             ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
             ReadU8(memory, pauseMenu + kPauseMenuStateCurOffset, pState) &&
-            (openA != 0U || openB != 0U) && (pState == 5U || pState == 6U)) {
-            snapshot.QuitCautionActive = true;
+            (openA != 0U || openB != 0U)) {
+            snapshot.PauseMenuActive = true;
+            snapshot.PauseMenuClosing = (pState == 7U);
+            if (pState == 5U || pState == 6U) {
+                snapshot.QuitCautionActive = true;
+            }
         }
         // MainSystem Warp state & exact FieldMap->mapPane transform for pixel-locked minimap centring.
         // Note: StateMgr+0x04 (+0x78) is mCurState; +0x05 (+0x79) is mPrevState (never check +0x79!).
@@ -1497,6 +1513,58 @@ class AlbwRuntimeHooks {
         uint8_t msCur = 0U;
         if (ReadU8(memory, mainSys + kMainSystemStateCurOffset, msCur)) {
             snapshot.WarpActive = (msCur == kMainSystemStateWarp);
+        }
+        // Upper-screen Gm_SelectWarpPointT dynamic widget (UiMgr + 0x70, type 3
+        // at +0x74): read unconditionally so WarpTopUiActive stays true through
+        // every exit slide-out frame and WarpDestinationName carries the live
+        // localized Weather Vane title.
+        {
+            uint16_t topDynType = 0U;
+            uint32_t warpTop = 0U;
+            if (ReadU16(memory, uiMgr + kUiMgrTopDynamicWidgetTypeOffset, topDynType) &&
+                topDynType == kUiMgrTopDynamicWidgetSelectWarpPoint &&
+                ReadU32(memory, uiMgr + kUiMgrTopDynamicWidgetOffset, warpTop) &&
+                IsValidHeapPtr(warpTop)) {
+                uint8_t topCur = 0U;
+                uint8_t topNxt = 0U;
+                if (ReadU8(memory, warpTop + kUiWidgetCurStateOffset, topCur) &&
+                    ReadU8(memory, warpTop + kUiWidgetNextStateOffset, topNxt)) {
+                    snapshot.WarpTopUiActive = (topCur != 0U || topNxt != 0U);
+                }
+                auto readWarpUtf16 = [&](uint32_t ptrOff) -> std::string {
+                    uint32_t strPtr = 0U;
+                    if (!ReadU32(memory, warpTop + ptrOff, strPtr) || !IsValidHeapPtr(strPtr)) {
+                        return {};
+                    }
+                    std::string out;
+                    out.reserve(48U);
+                    for (uint32_t idx = 0U; idx < 63U; ++idx) {
+                        uint16_t unit = 0U;
+                        if (!ReadU16(memory, strPtr + idx * 2U, unit) || unit == 0U) {
+                            break;
+                        }
+                        if (unit == 0x000AU || unit == 0x000DU) {
+                            out.push_back(' ');
+                            continue;
+                        }
+                        StarboardCtr::AppendNormalizedMsbtUnit(out, unit);
+                    }
+                    while (!out.empty() && out.back() == ' ') {
+                        out.pop_back();
+                    }
+                    return out;
+                };
+                std::string name = readWarpUtf16(kWarpTopUiNamePtrOffset);
+                if (name.empty()) {
+                    name = readWarpUtf16(kWarpTopUiAltNamePtrOffset);
+                }
+                if (!name.empty()) {
+                    const size_t n = std::min(name.size(), snapshot.WarpDestinationName.size() - 1U);
+                    std::copy_n(name.data(), n, snapshot.WarpDestinationName.data());
+                    snapshot.WarpDestinationName[n] = '\0';
+                    snapshot.WarpDestinationNameLen = static_cast<uint8_t>(n);
+                }
+            }
         }
         if (snapshot.WarpActive) {
             uint16_t dynType = 0U;
@@ -1517,6 +1585,12 @@ class AlbwRuntimeHooks {
                 // returns seamlessly to our Native Map with zero prompt flash.
                 int16_t selectedVane = -1;
                 (void)ReadS16(memory, warpMap + kWarpMapSelectedVaneOffset, selectedVane);
+                snapshot.WarpSelectedVane = selectedVane;
+                uint32_t unlockedVanes = 0U;
+                if (ReadU32(memory, warpMap + kWarpMapUnlockedCountOffset, unlockedVanes) &&
+                    unlockedVanes <= 13U) {
+                    snapshot.WarpUnlockedCount = static_cast<uint8_t>(unlockedVanes);
+                }
                 snapshot.WarpConfirmActive =
                     (warpSub == 3U && selectedVane >= 0) || warpSub == 5U || warpSub == 6U;
             }
