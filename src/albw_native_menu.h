@@ -2519,41 +2519,7 @@ inline void DecodeStandaloneTo(AlbwIconAtlasStaging::Standalone& out, std::strin
 // bilinear edges) so icons with padded square BFLIM canvases size identically
 // to tight HUD icons like II_Rupy_00.
 inline void TrimStandaloneAlpha(AlbwIconAtlasStaging::Standalone& img) {
-    if (img.Rgba8.empty() || img.Width == 0U || img.Height == 0U ||
-        img.Rgba8.size() != static_cast<size_t>(img.Width) * img.Height * 4U) {
-        return;
-    }
-    uint32_t minX = img.Width;
-    uint32_t minY = img.Height;
-    uint32_t maxX = 0U;
-    uint32_t maxY = 0U;
-    for (uint32_t y = 0U; y < img.Height; ++y) {
-        for (uint32_t x = 0U; x < img.Width; ++x) {
-            const uint8_t a = img.Rgba8[(static_cast<size_t>(y) * img.Width + x) * 4U + 3U];
-            if (a >= 16U) {
-                minX = std::min(minX, x);
-                minY = std::min(minY, y);
-                maxX = std::max(maxX, x);
-                maxY = std::max(maxY, y);
-            }
-        }
-    }
-    if (minX > maxX || minY > maxY) {
-        return;
-    }
-    const uint32_t cropW = maxX - minX + 1U;
-    const uint32_t cropH = maxY - minY + 1U;
-    const uint32_t outW = cropW + 2U;
-    const uint32_t outH = cropH + 2U;
-    std::vector<uint8_t> trimmed(static_cast<size_t>(outW) * outH * 4U, 0U);
-    for (uint32_t y = 0U; y < cropH; ++y) {
-        const uint8_t* src = img.Rgba8.data() + (static_cast<size_t>(minY + y) * img.Width + minX) * 4U;
-        uint8_t* dst = trimmed.data() + (static_cast<size_t>(y + 1U) * outW + 1U) * 4U;
-        std::copy(src, src + static_cast<size_t>(cropW) * 4U, dst);
-    }
-    img.Rgba8 = std::move(trimmed);
-    img.Width = outW;
-    img.Height = outH;
+    StarboardCtr::TrimRgba8AlphaBounds(img.Rgba8, img.Width, img.Height);
 }
 
 inline void UploadStandaloneFrom(uint32_t& texKey, AlbwIconAtlasStaging::Standalone& src,

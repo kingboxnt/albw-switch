@@ -37,3 +37,21 @@ starboard_ctr_add_title_sources(
     HOOKS_HEADER "albw_title_hooks.h"
     HOOKS_REGISTER "StarboardTitle::RegisterTitleHooks"
 )
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+    add_executable(albw_hooks_tests EXCLUDE_FROM_ALL
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/albw_hooks_tests.cpp")
+    target_include_directories(albw_hooks_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/tools/sm3dl/native_game_runtime")
+    target_compile_features(albw_hooks_tests PRIVATE cxx_std_20)
+    add_test(NAME albw_hooks_tests COMMAND albw_hooks_tests)
+
+    add_executable(albw_cosmetics_tests EXCLUDE_FROM_ALL
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/albw_cosmetics_tests.cpp")
+    target_include_directories(albw_cosmetics_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/tools/sm3dl/native_game_runtime")
+    target_compile_features(albw_cosmetics_tests PRIVATE cxx_std_20)
+    add_test(NAME albw_cosmetics_tests COMMAND albw_cosmetics_tests)
+endif()
