@@ -1131,7 +1131,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                 const float hx = panel.X + 20.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
                 const float maxLeftTxt = std::max(40.0F * s, (layout.MapRect.X - 8.0F * s) - (hx + 36.0F * s));
-                if (shared.Snapshot.PinMenuOpen) {
+                if (shared.Snapshot.PinMenuActive) {
                     canvas.ButtonGlyph(B::L, hx + 16.0F * s, hy, 24.0F * s);
                     canvas.ButtonGlyph(B::R, hx + 44.0F * s, hy, 24.0F * s);
                     DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 64.0F * s, hy,
@@ -1153,7 +1153,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                 const float hx = rightX + 8.0F * s;
                 const float hy = layout.MapRect.Y + layout.MapRect.H - 64.0F * s;
                 const float maxRightTxt = std::max(40.0F * s, (panel.X + panel.W - 10.0F * s) - (hx + 32.0F * s));
-                if (shared.Snapshot.PinMenuOpen) {
+                if (shared.Snapshot.PinMenuActive) {
                     canvas.ButtonGlyph(B::X, hx + 14.0F * s, hy, 22.0F * s);
                     DrawFittedLeftText(canvas, TitleOverlayFont::Text, 15.0F * s, 10.5F * s, hx + 32.0F * s, hy,
                                        maxRightTxt, palette.TextSoft, tr.PinDelete);
@@ -1794,8 +1794,8 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
     }
 
     // Visual gap between the key icon and the first visible digit stroke matches
-    // the ~10-11 px gap between the green Rupee icon and T_Rupee_00 digits.
-    const float iconGap = 10.0F * s;
+    // the ~9-11 px gap between the green Rupee icon and T_Rupee_00 digits.
+    const float iconGap = 9.0F * s;
     const float bossGap = 14.0F * s;
     float totalW = 0.0F;
     if (hasBoss) {
@@ -1808,9 +1808,9 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         totalW += smallW + iconGap + digitsVisW;
     }
 
-    // Matches T_Rupee_00 exact right visible edge (1222 px at 720p = width - 58 * s)
+    // Matches T_Rupee_00 exact right visible edge (1224 px at 720p = width - 56 * s)
     // and sits cleanly beneath Rupees (y = 128..162 at 720p).
-    const float rightEdge = width - 58.0F * s;
+    const float rightEdge = width - 56.0F * s;
     float curX = std::round(rightEdge - totalW);
     const float cy = std::round(186.0F * s);
     const float shadowDx = 1.0F * kRupeeScale * s;

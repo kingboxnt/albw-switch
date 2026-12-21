@@ -1424,6 +1424,12 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
         if (AlbwWarpDialogHidden(shared)) {
             return;
         }
+        // Draw Dungeon Keys beneath the translucent Full Map backdrop (same
+        // z-plane as the native 3DS Rupees counter right above it) so both
+        // fade smoothly together during map flight and never float un-dimmed.
+        if (AlbwDungeonKeysHudVisible(shared)) {
+            detail::DrawDungeonKeysHud(canvas, shared);
+        }
         if (menu.Open && flight >= 1.0) {
             detail::DrawMenu(canvas, shared, seconds);
         } else if (menu.Open || (flight > 0.0 && flight < 1.0)) {
@@ -1437,9 +1443,6 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
                 canvas.FillRect({0.0F, coverTop, canvas.Width(), canvas.Height() - coverTop},
                                 0xF8080A06U);
             }
-        }
-        if (AlbwDungeonKeysHudVisible(shared)) {
-            detail::DrawDungeonKeysHud(canvas, shared);
         }
     };
     return provider;
