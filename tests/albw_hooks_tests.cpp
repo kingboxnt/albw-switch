@@ -3167,6 +3167,8 @@ void TestMsbtParserAndWave1Extras() {
     descUnits.push_back(' ');
     descUnits.insert(descUnits.end(), {0x000EU, 2U, 2U, 4U, 0U, 1U});
     descUnits.push_back(' ');
+    descUnits.insert(descUnits.end(), {0x000EU, 2U, 1U, 4U, 1U, 0U});
+    descUnits.push_back(' ');
     descUnits.insert(descUnits.end(), {0x000EU, 1U, 5U, 0U});
     const auto itemsMsbt = makeMsbt({{"is_name_icerod_rental", u16s(u"Rented Ice Rod")},
                                      {"is_instruction_bow", descUnits}});
@@ -3175,7 +3177,10 @@ void TestMsbtParserAndWave1Extras() {
     const auto npcMsbt = makeMsbt({{"npc_name_zelda", u16s(u"Zelda")}});
     const auto itemNamesLower = makeMsbt({{"item_name_bomb", u16s(u"bombs")}, {"item_name_icerod", u16s(u"ice rod")}});
     const auto itemNamesTitle = makeMsbt({{"item_name_bomb", u16s(u"Bombs")}, {"item_name_icerod", u16s(u"Ice Rod")}});
-    const std::vector<std::vector<uint8_t>> files{itemsMsbt, gearMsbt, npcMsbt, itemNamesLower, itemNamesTitle};
+    const auto locNamesLower = makeMsbt({{"loc_name_east", u16s(u"the Eastern Palace")}, {"loc_name_gales", u16s(u"the House of Gales")}});
+    const auto locNamesTitle = makeMsbt({{"loc_name_east", u16s(u"Eastern Palace")}, {"loc_name_gales", u16s(u"House of Gales")}});
+    const std::vector<std::vector<uint8_t>> files{
+        itemsMsbt, gearMsbt, npcMsbt, itemNamesLower, itemNamesTitle, locNamesLower, locNamesTitle};
     std::vector<uint8_t> sarc;
     sarc.insert(sarc.end(), {'S', 'A', 'R', 'C'});
     putU16(sarc, 0x14U);
@@ -3207,10 +3212,12 @@ void TestMsbtParserAndWave1Extras() {
     AlbwLocalizedStrings loc{};
     Require(loc.LoadFromLanguageBootSarc(sarc), "Hash-only SARC LanguageBoot loads by anchor labels");
     Require(loc.ItemText("is_name_icerod_rental") == "Rented Ice Rod", "Items MSBT label resolves");
-    Require(loc.ItemText("is_instruction_bow") == "Hold [R] - see Zelda Bombs {N}",
-            "MSBT decodes <2:0>, <2:2>, <1:5>, button glyphs, and normalizes em-dash");
+    Require(loc.ItemText("is_instruction_bow") == "Hold [R] - see Zelda Bombs the House of Gales {N}",
+            "MSBT decodes <2:0>, <2:1>, <2:2>, <1:5>, button glyphs, and normalizes em-dash");
+    Require(loc.LocationText("loc_name_gales") == "House of Gales",
+            "Locations map uses title-case location table");
     Require(AlbwLocalizedStrings::FormatCount(loc.GearText("cl_instruction_kinstaFlagOn_01"), 7U) ==
-                "Hold [R] - see Zelda Bombs 7",
+                "Hold [R] - see Zelda Bombs the House of Gales 7",
             "FormatCount substitutes live MaiamaisHeld count into {N}");
 
     // 2. Compact pin-picker popup inverse touch mapping (#7).
@@ -4376,6 +4383,53 @@ int main() {
             Require(settingsProvider.TranslateText("Close", lang) == nullptr,
                     "TranslateAlbwUiText must not shadow shared 'Close' footer verb");
         }
+    }
+
+    // US_French, US_Spanish, and JP_Japanese handheld prompts patch cleanly with exact length.
+    {
+        auto makeMsgBuf = [](std::u16string_view body) {
+            std::vector<uint8_t> buf(8U + body.size() * 2U, 0U);
+            constexpr char kMagic[8] = {'M', 's', 'g', 'S', 't', 'd', 'B', 'n'};
+            std::memcpy(buf.data(), kMagic, 8U);
+            for (size_t i = 0U; i < body.size(); ++i) {
+                const uint16_t u = static_cast<uint16_t>(body[i]);
+                buf[8U + i * 2U] = static_cast<uint8_t>(u & 0xFFU);
+                buf[8U + i * 2U + 1U] = static_cast<uint8_t>(u >> 8U);
+            }
+            return buf;
+        };
+        auto readMsgBody = [](const std::vector<uint8_t>& buf) {
+            std::u16string out;
+            out.reserve((buf.size() - 8U) / 2U);
+            for (size_t i = 8U; i + 1U < buf.size(); i += 2U) {
+                out.push_back(static_cast<char16_t>(
+                    static_cast<uint16_t>(buf[i]) | (static_cast<uint16_t>(buf[i + 1U]) << 8U)));
+            }
+            return out;
+        };
+        AlbwTriggersAsShouldersTextFlag().store(true, std::memory_order_relaxed);
+        auto usFr = makeMsgBuf(u"Regarde l'\u00E9cran tactile, tu veux? Maintenez \uE004 enfonc\u00E9 en le levant avec \uE005!");
+        Require(AlbwPatchMessageText(usFr), "US_French prompts patched");
+        const auto usFrOut = readMsgBody(usFr);
+        Require(usFrOut.find(u"menu Objets (+)") != std::u16string::npos &&
+                    usFrOut.find(u"Appuyez fort sur ZL") != std::u16string::npos &&
+                    usFrOut.find(u"par ZR!") != std::u16string::npos,
+                "US_French prompt replacements applied");
+
+        auto usEs = makeMsgBuf(u"Si mantienes oprimido \uE004 durante unos instantes. Primero \uE045, luego \uE046, y \uE045, y \uE046. C\u00FAbrete oprimiendo \uE005.");
+        Require(AlbwPatchMessageText(usEs), "US_Spanish prompts patched");
+        const auto usEsOut = readMsgBody(usEs);
+        Require(usEsOut.find(u"mantienes pulsado ZL") != std::u16string::npos &&
+                    usEsOut.find(u"Primero R, luego L, y R, y L") != std::u16string::npos &&
+                    usEsOut.find(u"usando el ZR.") != std::u16string::npos,
+                "US_Spanish prompt replacements applied");
+
+        auto jp = makeMsgBuf(u"\u30B9\u30E9\u30A4\u30C9\u30D1\u30C3\u30C9\u3067 \u30BF\u30C3\u30C1\u3057\u3066\u30D7\u30EA\u30FC\u30BA\uFF01");
+        Require(AlbwPatchMessageText(jp), "JP_Japanese prompts patched");
+        const auto jpOut = readMsgBody(jp);
+        Require(jpOut.find(u"\u5DE6\u306E\u30B9\u30C6\u30A3\u30C3\u30AF\u3067") != std::u16string::npos &&
+                    jpOut.find(u"\u304A\u3057\u3066\u307F\u3066\u30D7\u30EA\u30FC\u30BA\uFF01") != std::u16string::npos,
+                "JP_Japanese prompt replacements applied");
     }
 
     // Diagnostic stage/mode marker callbacks are wired on the cheats provider.

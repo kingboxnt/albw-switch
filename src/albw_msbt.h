@@ -199,6 +199,31 @@ struct AlbwLocalizedStrings {
                 npcNames.push_back(StarboardCtr::DecodePlainMsbtUnits(e.Units));
             }
         }
+        std::vector<std::string> locationNamesLower;
+        std::vector<std::string> locationNamesTitle;
+        size_t titleLocIdx = 0U;
+        if (!locationTables.empty()) {
+            size_t lowerLocIdx = 0U;
+            titleLocIdx = locationTables.size() > 1U ? 1U : 0U;
+            if (locationTables.size() >= 2U) {
+                const auto* probe0 = locationTables[0].Find("loc_name_east");
+                if (probe0 != nullptr) {
+                    const std::string s0 = StarboardCtr::DecodePlainMsbtUnits(probe0->Units);
+                    if (!s0.empty() && std::isupper(static_cast<unsigned char>(s0[0]))) {
+                        lowerLocIdx = 1U;
+                        titleLocIdx = 0U;
+                    }
+                }
+            }
+            locationNamesLower.reserve(locationTables[lowerLocIdx].Entries.size());
+            for (const auto& e : locationTables[lowerLocIdx].Entries) {
+                locationNamesLower.push_back(StarboardCtr::DecodePlainMsbtUnits(e.Units));
+            }
+            locationNamesTitle.reserve(locationTables[titleLocIdx].Entries.size());
+            for (const auto& e : locationTables[titleLocIdx].Entries) {
+                locationNamesTitle.push_back(StarboardCtr::DecodePlainMsbtUnits(e.Units));
+            }
+        }
 
         const auto resolveEntry = [&](std::span<const uint16_t> units) -> std::string {
             std::string out;
@@ -223,6 +248,14 @@ struct AlbwLocalizedStrings {
                             const uint8_t variant =
                                 (paramUnits >= 2U) ? static_cast<uint8_t>(units[dataPos + 1U] & 0xFFU) : 0U;
                             const auto& bank = (variant == 0U) ? itemNamesLower : itemNamesTitle;
+                            if (idx < bank.size()) {
+                                out.append(bank[idx]);
+                            }
+                        } else if (group == 2U && type == 1U && paramUnits >= 1U) {
+                            const uint16_t idx = units[dataPos];
+                            const uint8_t variant =
+                                (paramUnits >= 2U) ? static_cast<uint8_t>(units[dataPos + 1U] & 0xFFU) : 0U;
+                            const auto& bank = (variant == 0U) ? locationNamesLower : locationNamesTitle;
                             if (idx < bank.size()) {
                                 out.append(bank[idx]);
                             }
@@ -274,16 +307,6 @@ struct AlbwLocalizedStrings {
             }
         }
         if (!locationTables.empty()) {
-            size_t titleLocIdx = 0U;
-            if (locationTables.size() >= 2U) {
-                const auto* probe0 = locationTables[0].Find("loc_name_east");
-                if (probe0 != nullptr) {
-                    const std::string s0 = StarboardCtr::DecodePlainMsbtUnits(probe0->Units);
-                    if (!s0.empty() && !std::isupper(static_cast<unsigned char>(s0[0]))) {
-                        titleLocIdx = 1U;
-                    }
-                }
-            }
             for (const auto& e : locationTables[titleLocIdx].Entries) {
                 if (!e.Label.empty()) {
                     Locations.emplace(e.Label, resolveEntry(e.Units));

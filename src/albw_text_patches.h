@@ -28,7 +28,7 @@ inline std::atomic<bool>& AlbwTriggersAsShouldersTextFlag() noexcept {
     return flag;
 }
 
-inline constexpr std::array<AlbwTextReplacement, 34U> kAlbwCommonTextReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 41U> kAlbwCommonTextReplacements{{
     // English: Getting the lamp.
     {u"Equip it\non the Touch Screen.", u"Equip it\nfrom the Items menu."},
     // English: The Maiamai Map icon on the map page.
@@ -53,8 +53,11 @@ inline constexpr std::array<AlbwTextReplacement, 34U> kAlbwCommonTextReplacement
     {u"pause avec START", u"pause avec [ + ]"},
     {u"depuis l'\u00E9cran tactile.", u"via le menu Objets (+)."},
     {u"Regarde l'\u00E9cran tactile, tu veux ?", u"Ouvre le menu Objets (+), tu veux?"},
+    {u"Regarde l'\u00E9cran tactile, tu veux?", u"Vois le menu Objets (+), tu veux?"},
     {u"avec\nle pad circulaire !", u"avec\nle stick de gauche!"},
+    {u"avec\nle pad circulaire!", u"avec\nle stick de gauche"},
     {u"sur l'\u00E9cran tactile !", u"sur la page Carte (-)"},
+    {u"sur l'\u00E9cran tactile!", u"sur la page Carte(-)"},
     {u"Tapez un nom sur l'\u00E9cran.", u"Tapez un nom au clavier !"},
     // Spanish
     {u"pulsa el bot\u00F3n START.", u"pulsa el bot\u00F3n [ + ]."},
@@ -63,6 +66,7 @@ inline constexpr std::array<AlbwTextReplacement, 34U> kAlbwCommonTextReplacement
     {u"Escribe en la pantalla t\u00E1ctil.", u"Escribe con el teclado virtual"},
     {u"con el bot\u00F3n deslizante!", u"con la palanca izquierda"},
     {u"la pantalla t\u00E1ctil, porfa!", u"el men\u00FA de Mapa (-), porfa"},
+    {u"la pantalla t\u00E1ctil, por favor!", u"el men\u00FA de Mapa (-), por favor"},
     {u"a la pantalla t\u00E1ctil?", u"al men\u00FA de Objetos +?"},
     // Italian
     {u"\u0003\u0002\u000ASTART", u"\u0003\u0002\u000A[ + ]"},
@@ -74,11 +78,14 @@ inline constexpr std::array<AlbwTextReplacement, 34U> kAlbwCommonTextReplacement
     // Japanese
     {u"START\u30DC\u30BF\u30F3\u30E1\u30CB\u30E5\u30FC", u"[ + ]\u30DC\u30BF\u30F3\u30E1\u30CB\u30E5\u30FC"},
     {u"\u30BF\u30C3\u30C1\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044", u"\u30DC\u30BF\u30F3\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044"},
+    {u"\u30B9\u30E9\u30A4\u30C9\u30D1\u30C3\u30C9\u3067", u"\u5DE6\u306E\u30B9\u30C6\u30A3\u30C3\u30AF\u3067"},
+    {u"\u3053\u306E\u30DC\u30BF\u30F3\u3092\u30BF\u30C3\u30C1\u3059\u308B\u3068", u"\u3053\u306E\u30DC\u30BF\u30F3\u3092\u304A\u3057\u3066\u307F\u308B\u3068"},
+    {u"\u30BF\u30C3\u30C1\u3057\u3066\u30D7\u30EA\u30FC\u30BA\uFF01", u"\u304A\u3057\u3066\u307F\u3066\u30D7\u30EA\u30FC\u30BA\uFF01"},
 }};
 
 // Trigger-shoulder replacements (default Switch layout: ZL=Boots, ZR=Shield,
 // L=Map Out, R=Map In). Every replacement matches the source length identically.
-inline constexpr std::array<AlbwTextReplacement, 56U> kAlbwTriggerShoulderReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 66U> kAlbwTriggerShoulderReplacements{{
     // English: Sahasrahla's map zoom tip (3DS + / - icons -> Switch R / L).
     {u"by using\n\uE045 and \uE046.", u"by using\nR and L."},
     // English: Milk Bar customer's map zoom line.
@@ -110,7 +117,9 @@ inline constexpr std::array<AlbwTextReplacement, 56U> kAlbwTriggerShoulderReplac
     {u"maintenir \uE004 enfonc\u00E9", u"tenir ZL enfonc\u00E9 l\u00E0"},
     {u"Appuyez sur \uE004 pour courir.", u"Maintenez ZL pour courir !"},
     {u"Maintenez \uE004 bri\u00E8vement", u"Tenez ZL un court laps"},
+    {u"Maintenez \uE004 enfonc\u00E9", u"Appuyez fort sur ZL"},
     {u"en le levant avec \uE005 !", u"en le levant par ZR !"},
+    {u"en le levant avec \uE005!", u"en le levant par ZR!"},
     {u"Levez-le avec \uE005.", u"Levez-le par ZR."},
     {u"Brandissez-le avec \uE005.", u"Brandissez-le par ZR."},
     {u"Utilisez-le avec \uE005.", u"Utilisez-le par ZR."},
@@ -118,14 +127,22 @@ inline constexpr std::array<AlbwTextReplacement, 56U> kAlbwTriggerShoulderReplac
     // Spanish
     {u"con \uE045 y quitarla con \uE046", u"con R y quitarla con L"},
     {u"si \uE045, que si \uE046,\nque si \uE045, que si \uE046", u"si R, que si L,\nque si R, que si L"},
+    {u"Primero \uE045, luego \uE046, y \uE045, y \uE046", u"Primero R, luego L, y R, y L"},
     {u"pulsado \uE004 durante", u"pulsado ZL un par"},
+    {u"mantienes oprimido \uE004", u"mantienes pulsado ZL"},
     {u"Mant\u00E9n pulsado \uE004 para salir", u"Mant\u00E9n ZL apretado al salir"},
+    {u"Mant\u00E9n oprimido \uE004 para", u"Mant\u00E9n pulsado ZL para"},
     {u"\u00A1Pulsa \uE004 y sal corriendo!", u"Mant\u00E9n ZL y sal corriendo"},
+    {u"\u00A1Oprime \uE004 y sal corriendo!", u"Oprime ZL y sal corriendo!"},
     {u"protegerte pulsando \uE005!", u"cubrirte usando el ZR!"},
+    {u"protegerte\noprimiendo \uE005!", u"protegerte\nusando el ZR!"},
     {u"\u00C1lzalo pulsando \uE005.", u"Usando ZR lo alzas"},
+    {u"\u00C1lzalo oprimiendo \uE005.", u"\u00C1lzalo usando el ZR."},
     {u"C\u00FAbrete pulsando \uE005.", u"Prot\u00E9gete usando ZR"},
+    {u"C\u00FAbrete oprimiendo \uE005.", u"C\u00FAbrete usando el ZR."},
     {u"alzas con \uE005.", u"alzas con ZR"},
     {u"\u00C1lzalo con \uE005 para", u"Alza con ZR y as\u00ED"},
+    {u"\u00C1lzalo con \uE005\npara rechazar", u"\u00C1lzalo con ZR\npara impedir"},
     {u"Mant\u00E9n \uE002, \uE004 y \uE005", u"Pulsa X, ZL, ZR"},
     // Italian
     {u"con \uE045 puoi ingrandire\ne con \uE046", u"con R puoi ingrandire\ne con L"},
@@ -149,7 +166,7 @@ inline constexpr std::array<AlbwTextReplacement, 56U> kAlbwTriggerShoulderReplac
 
 // Classic shoulder replacements when the player rebinds 3DS L/R back to L/R
 // and map zoom to ZR/ZL in Button Mapping.
-inline constexpr std::array<AlbwTextReplacement, 12U> kAlbwClassicShoulderReplacements{{
+inline constexpr std::array<AlbwTextReplacement, 13U> kAlbwClassicShoulderReplacements{{
     {u"by using\n\uE045 and \uE046.", u"by using\nZR & ZL."},
     {u"going all \uE045\uE046\uE045\uE046", u"using ZR or ZL"},
     {u"\uE045 vergr\u00F6\u00DFern und mit \uE046", u"ZR vergr\u00F6\u00DFern & mit ZL"},
@@ -158,6 +175,7 @@ inline constexpr std::array<AlbwTextReplacement, 12U> kAlbwClassicShoulderReplac
     {u"\uE045, \uE046, \uE045, \uE046...", u"ZR, ZL, ZR..."},
     {u"con \uE045 y quitarla con \uE046", u"con ZR y quitar con ZL"},
     {u"si \uE045, que si \uE046,\nque si \uE045, que si \uE046", u"si ZR, que si ZL,\nque ZR, y que ZL"},
+    {u"Primero \uE045, luego \uE046, y \uE045, y \uE046", u"Con ZR, luego ZL, y ZR y ZL!"},
     {u"con \uE045 puoi ingrandire\ne con \uE046", u"con ZR puoi ingrandire\ncon ZL"},
     {u"usare \uE045 e \uE046, \uE045 e \uE046", u"usare ZR/ZL, ZR/ZL"},
     // Japanese
