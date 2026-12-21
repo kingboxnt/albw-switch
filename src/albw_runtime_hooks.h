@@ -1896,21 +1896,12 @@ class AlbwRuntimeHooks {
             (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, std::bit_cast<uint32_t>(targetY));
             return;
         }
-        if (std::fabs(targetX - curX) < 0.5F && std::fabs(targetY - curY) < 0.5F) {
-            return;
-        }
-        // Smooth follow so the zoomed minimap glides naturally without snapping.
-        const auto stepToward = [](float cur, float dst) noexcept -> float {
-            const float delta = dst - cur;
-            if (std::fabs(delta) <= 2.0F) {
-                return dst;
-            }
-            return cur + delta * 0.28F;
-        };
-        const float nextX = std::floor(std::clamp(stepToward(curX, targetX), -kFieldMapPanLimit, kFieldMapPanLimit));
-        const float nextY = std::floor(std::clamp(stepToward(curY, targetY), -kFieldMapPanLimit, kFieldMapPanLimit));
-        const uint32_t nextXBits = std::bit_cast<uint32_t>(nextX);
-        const uint32_t nextYBits = std::bit_cast<uint32_t>(nextY);
+        // Track Link directly every frame with zero lag or deadzone so the
+        // zoomed map never freezes and snaps; DrawMinimapWhole reads the exact
+        // rendered mapPane quad centre from LowerMarks to eliminate 1-frame
+        // guest-vs-render phase jitter.
+        const uint32_t nextXBits = std::bit_cast<uint32_t>(targetX);
+        const uint32_t nextYBits = std::bit_cast<uint32_t>(targetY);
         const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
@@ -1918,12 +1909,9 @@ class AlbwRuntimeHooks {
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
-        // FieldMap::calc() floors PanCur into mapPane->posX/Y later on this exact
-        // same frame before FieldMap::draw(); mirror the snapped coordinates into
-        // snapshot immediately so DrawMinimapWhole samples with zero 1-frame lag.
         if (snapshot.MapPaneValid) {
-            snapshot.MapPanePosX = nextX;
-            snapshot.MapPanePosY = nextY;
+            snapshot.MapPanePosX = targetX;
+            snapshot.MapPanePosY = targetY;
         }
     }
 

@@ -516,30 +516,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
-    // Compact scaling for the lower-screen pin colour/delete picker popup
-    // (Gm_PinMenuWindow.bflyt) so it stays clean through 0.80x..1.05x open/close
-    // animations and never clips P_BrightY_00 at x=250.
-    p.PopupTransform.Enabled = true;
-    p.PopupTransform.ProbeTextureWidth = 64U;
-    p.PopupTransform.ProbeTextureHeight = 32U;
-    p.PopupTransform.ProbeMinWidth = 40.0F;
-    p.PopupTransform.ProbeMaxWidth = 220.0F;
-    p.PopupTransform.ProbeMinHeight = 16.0F;
-    p.PopupTransform.ProbeMaxHeight = 88.0F;
-    p.PopupTransform.ProbeMinLeft = 0.0F;
-    p.PopupTransform.ProbeMaxRight = 320.0F;
-    p.PopupTransform.ProbeMinTop = 0.0F;
-    p.PopupTransform.ProbeMaxBottom = 224.0F;
-    p.PopupTransform.ChildPadLeft = 80.0F;
-    p.PopupTransform.ChildPadRight = 80.0F;
-    p.PopupTransform.ChildPadTop = 80.0F;
-    p.PopupTransform.ChildPadBottom = 80.0F;
-    p.PopupTransform.Scale = 0.62F;
-    p.PopupTransform.ClampLeft = 48.0F;
-    p.PopupTransform.ClampTop = 44.0F;
-    p.PopupTransform.ClampRight = 216.0F;
-    p.PopupTransform.ClampBottom = 212.0F;
-    p.PopupTransform.ActiveOnlyDuringCompose = true;
+    // Keep lower-screen popups (Gm_PinMenuWindow) at native 1:1 scale so
+    // editing pins never scales or shifts surrounding map icons, pins, or Xs.
+    p.PopupTransform.Enabled = false;
 
     // What the lower screen's map shows, for the native menu and minimap (in
     // the order of kAlbwProbeMapPicture / Pin / Objective / LowerShade): the

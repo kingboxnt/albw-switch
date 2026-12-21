@@ -1415,9 +1415,8 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[12].RequiredTextureWidth == 32U &&
                 p.UpperHudRegions[12].RequiredTextureHeight == 32U,
             "Currency/tutorial probes, regions, off-bottom catch, and dungeon key suppressor must be configured");
-    Require(p.PopupTransform.Valid() && p.PopupTransform.Scale < 0.70F &&
-                p.PopupTransform.ClampRight <= 250.0F && p.PopupTransform.ChildPadLeft >= 50.0F,
-            "Compact LowerPopupTransform must scale the pin picker including left D-cap and clamp inside map scroll");
+    Require(!p.PopupTransform.Enabled,
+            "LowerPopupTransform stays disabled so editing pins never moves or shrinks map icons");
     // Rupees anchor comes FIRST (ahead of Y/X slots) so its 1px drop shadow
     // is never stolen by the adjacent X-item slot region; Y/X gate on Rupees presence.
     Require(p.LowerHudRegionCount == 3U &&
@@ -2207,17 +2206,9 @@ void TestNativeMenuMapMarks() {
         Require(plainCanvas.Triangles == 0, "A minimap without marks draws none");
         return plainCanvas.Discs.size();
     }();
-    Require(canvas.Regions.size() == 1U && canvas.Discs.size() == plainDiscs + 1U,
-            "The zoomed-out cross past the rim gets a solid parchment medallion with red X (never a hollow lens crop)");
-    {
-        const auto& mini = canvas.Regions[0];
-        const auto& disc = canvas.Discs[plainDiscs - 1U];
-        const float cx = mini.Target.X + mini.Target.W * 0.5F;
-        const float cy = mini.Target.Y + mini.Target.H * 0.5F;
-        Require(disc.X > cx && disc.Y < cy && std::fabs(std::hypot(disc.X - cx, disc.Y - cy) - mini.Target.W * 0.5F) < 0.5F,
-                "The medallion sits on the rim towards the cross");
-        Require(canvas.Triangles > 0, "The rim leaves room for the medallion and draws the X");
-    }
+    Require(canvas.Regions.size() == 1U && canvas.Discs.size() == plainDiscs &&
+                (canvas.Images >= 1 || canvas.Triangles >= 8),
+            "The zoomed-out cross past the rim draws a bare authentic red X directly on the rim with no backing circle");
     {
         // A cross the rim only begins to cut: the lens is exactly over it,
         // at the minimap's own scale, so nothing is seen twice.
@@ -2248,8 +2239,8 @@ void TestNativeMenuMapMarks() {
     (void)AlbwMenuHandleInput(shared, in);
     RecordingCanvas withPin;
     detail::DrawMinimap(withPin, shared);
-    Require(withPin.Discs.size() == plainDiscs + 5U && withPin.Regions.size() == 1U,
-            "A pin past the rim is drawn as a pin head on it alongside the objective medallion");
+    Require(withPin.Discs.size() == plainDiscs + 4U && withPin.Regions.size() == 1U,
+            "A pin past the rim is drawn as a pin head on it alongside the bare objective X");
     {
         const auto& head = withPin.Discs[plainDiscs];
         const auto& region = withPin.Regions[0];
@@ -3829,9 +3820,9 @@ void TestMsbtParserAndWave1Extras() {
             Require(multi.Menu.ObjectiveCount == 2U, "Both overworld objective X markers are tracked simultaneously");
             RecordingCanvas multiOutCanvas;
             detail::DrawMinimap(multiOutCanvas, multi, 100.0);
-            Require(multiOutCanvas.Regions.size() == 1U && multiOutCanvas.Discs.size() >= 5U &&
-                        multiOutCanvas.Triangles > 16,
-                    "Zoomed-out minimap draws both off-circle objective X parchment medallions on the rim");
+            Require(multiOutCanvas.Regions.size() == 1U && multiOutCanvas.Discs.size() == 3U &&
+                        multiOutCanvas.Triangles >= 16,
+                    "Zoomed-out minimap draws both off-circle bare red X markers on the rim with no backing circles");
 
             // Now enter ZoomIn frame 1 (MapZoomState == 1, picture still 256px, Xs gone) ->
             // objectives must NOT be cleared, and zoomed-in minimap stays dead-centred on Link!
@@ -3841,13 +3832,14 @@ void TestMsbtParserAndWave1Extras() {
             (void)AlbwMenuHandleInput(multi, mo);
             Require(multi.Menu.ObjectiveCount == 2U, "Frame-1 ZoomIn never clears tracked objective Xs");
 
-            // Steady zoomed-in centred on Link (panX = -38, panY = -19, scale = 1.0):
+            // Steady zoomed-in centred on Link (panX = -38.125, panY = -19.0625, scale = 1.0):
+            // Rendered P_SampleMapL_00 (512x512) centre = (145 + panX, 104 - panY) = (106.875, 123.0625).
             multi.Snapshot.MapZoomState = 2U;
             multi.Snapshot.MapPanePosX = -38.125F;
             multi.Snapshot.MapPanePosY = -19.0625F;
             multi.Snapshot.MapPaneScaleX = 1.0F;
             multi.Snapshot.MapPaneScaleY = 1.0F;
-            mo.LowerMarks[0] = {kAlbwProbeMapPicture, -150.0F, -220.0F, 362.0F, 292.0F};
+            mo.LowerMarks[0] = {kAlbwProbeMapPicture, -149.125F, -132.9375F, 362.875F, 379.0625F};
             (void)AlbwMenuHandleInput(multi, mo);
             const auto exactSrc = AlbwMinimapSourceForSnapshot(multi.Menu, multi.Snapshot, 42.0F);
             const float exactCx = 0.5F * (exactSrc.Left + exactSrc.Right);
@@ -4026,8 +4018,8 @@ void TestMsbtParserAndWave1Extras() {
             Require(zm.Action.Pending && zm.Action.Kind == AlbwMenuActionKind::ZoomOut,
                     "Map UI L (3DS ZL) triggers ZoomOut when zoomed in");
 
-            // Non-native ALBW Gm_PinMenuWindow: PopupTransform stays enabled throughout
-            // PinMenuActive (open + close anim) so the authentic game popup scales cleanly.
+            // Non-native ALBW Gm_PinMenuWindow: PopupTransform stays disabled/suppressed
+            // throughout pin editing so surrounding map pins, Link, and Red Xs never move.
             AlbwMenuShared pm{};
             pm.Snapshot.PlayerValid = true;
             pm.Snapshot.World = 0;
@@ -4039,8 +4031,8 @@ void TestMsbtParserAndWave1Extras() {
             StarboardCtr::TitleOverlayInput pi{};
             pi.Seconds = 206.0;
             const auto pRes0 = AlbwMenuHandleInput(pm, pi);
-            Require(!pRes0.SuppressLowerPopupTransform,
-                    "Authentic ALBW PinMenuWindow keeps LowerPopupTransform active while open");
+            Require(pRes0.SuppressLowerPopupTransform,
+                    "Authentic ALBW PinMenuWindow suppresses LowerPopupTransform so map icons never shift");
             pi.Seconds = 206.1;
             pi.Pressed = B::B;
             (void)AlbwMenuHandleInput(pm, pi);
@@ -4052,16 +4044,70 @@ void TestMsbtParserAndWave1Extras() {
             pi.Seconds = 206.2;
             pi.Pressed = 0U;
             const auto pResClose = AlbwMenuHandleInput(pm, pi);
-            Require(!pResClose.SuppressLowerPopupTransform,
-                    "LowerPopupTransform stays active through PinMenuWindow close animation");
+            Require(pResClose.SuppressLowerPopupTransform,
+                    "LowerPopupTransform stays suppressed through PinMenuWindow close animation");
             pm.Snapshot.PinMenuActive = false;
             pi.Seconds = 206.3;
             const auto pResDone = AlbwMenuHandleInput(pm, pi);
             Require(pResDone.SuppressLowerPopupTransform,
-                    "LowerPopupTransform suppresses once PinMenuWindow finishes closing");
+                    "LowerPopupTransform stays suppressed after PinMenuWindow closes");
 
-            // Dungeon Keys HUD: authentic KeySmall_00 + RP_Num_01.bflim digits with zero dark pill
-            // and zero Switch font text.
+            // Fast Travel crop preserves exact 250x204 scroll aspect (zero map shift/resize).
+            {
+                const auto normalMap = AlbwComputeMenuLayout(1280.0F, 720.0F, 0, AlbwMenuTab::Map, false);
+                const auto warpMap = AlbwComputeMenuLayout(1280.0F, 720.0F, 0, AlbwMenuTab::Map, true);
+                Require(ApproxEqual(normalMap.MapRect.X, warpMap.MapRect.X, 0.01F) &&
+                            ApproxEqual(normalMap.MapRect.Y, warpMap.MapRect.Y, 0.01F) &&
+                            ApproxEqual(normalMap.MapRect.W, warpMap.MapRect.W, 0.01F) &&
+                            ApproxEqual(normalMap.MapRect.H, warpMap.MapRect.H, 0.01F),
+                        "Fast Travel MapRect matches normal MapRect with zero shift or resize");
+            }
+
+            // Rendered map pane resolution locks to LowerMarks quad centre (zero jitter).
+            {
+                AlbwMapView renderedView{};
+                renderedView.Seen = true;
+                renderedView.Left = -140.0F;
+                renderedView.Top = -170.0F;
+                renderedView.Size = 512.0F;
+                AlbwGuestSnapshot aheadSnap{};
+                aheadSnap.MapPaneValid = true;
+                aheadSnap.MapZoomState = 2U;
+                aheadSnap.MapPanePosX = -50.0F;
+                aheadSnap.MapPanePosY = 30.0F;
+                aheadSnap.MapPaneScaleX = 1.0F;
+                aheadSnap.MapPaneScaleY = 1.0F;
+                const auto pane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
+                Require(ApproxEqual(pane.OriginX, renderedView.CentreX(), 0.01F) &&
+                            ApproxEqual(pane.OriginY, renderedView.CentreY(), 0.01F) &&
+                            ApproxEqual(pane.ScaleX, 1.0F, 0.01F),
+                        "AlbwResolveRenderedMapPane locks to rendered LowerMarks quad when steady zoomed in");
+                aheadSnap.MapZoomState = 1U;
+                aheadSnap.MapPaneScaleX = 0.55F;
+                aheadSnap.MapPaneScaleY = 0.55F;
+                const auto animPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
+                Require(ApproxEqual(animPane.OriginX, 95.0F, 0.01F) &&
+                            ApproxEqual(animPane.OriginY, 74.0F, 0.01F) &&
+                            ApproxEqual(animPane.ScaleX, 0.55F, 0.01F),
+                        "AlbwResolveRenderedMapPane uses continuous guest MapPane during zoom transition");
+            }
+
+            // Dungeon Keys HUD: trimmed HD KeySmall_00 + authentic MessageFont.bffnt (GameText)
+            // digits right underneath Rupees with zero dark pill background.
+            {
+                detail::AlbwIconAtlasStaging::Standalone padImg{};
+                padImg.Width = 16U;
+                padImg.Height = 16U;
+                padImg.Rgba8.assign(16U * 16U * 4U, 0U);
+                for (uint32_t y = 4U; y <= 11U; ++y) {
+                    for (uint32_t x = 6U; x <= 9U; ++x) {
+                        padImg.Rgba8[(y * 16U + x) * 4U + 3U] = 255U;
+                    }
+                }
+                detail::TrimStandaloneAlpha(padImg);
+                Require(padImg.Width == 6U && padImg.Height == 10U,
+                        "TrimStandaloneAlpha crops transparent margins while preserving 1px bilinear pad");
+            }
             AlbwMenuShared dk{};
             dk.Snapshot.PlayerValid = true;
             dk.Snapshot.World = kAlbwFirstDungeonWorld; // Dungeon
@@ -4069,14 +4115,10 @@ void TestMsbtParserAndWave1Extras() {
             dk.Menu.LowerHudPresent = true;
             Require(AlbwDungeonKeysHudVisible(dk) && AlbwOverlayVisible(dk),
                     "Dungeon Keys HUD is visible in dungeons when holding small keys");
-            const auto uv0 = detail::AlbwRupeeDigitUvFor(0U);
-            const auto uv9 = detail::AlbwRupeeDigitUvFor(9U);
-            Require(uv0.U0 < uv0.U1 && uv0.V0 < uv0.V1 && uv9.V0 > uv0.V1 && uv9.V0 < uv9.V1 && uv9.V1 <= 1.0F,
-                    "RP_Num_01.bflim digit UV slices map 0..9 monotonically inside atlas bounds");
             RecordingCanvas dkCanvas;
             detail::DrawDungeonKeysHud(dkCanvas, dk);
-            Require(dkCanvas.Fills == 0 && dkCanvas.Texts == 0,
-                    "Dungeon Keys HUD draws zero Switch font text and zero dark pill background");
+            Require(dkCanvas.Fills == 0 && dkCanvas.Texts > 0,
+                    "Dungeon Keys HUD draws zero dark pill background and renders count via GameText font");
             dk.Snapshot.World = 0; // Overworld
             Require(!AlbwDungeonKeysHudVisible(dk),
                     "Dungeon Keys HUD stays hidden on the overworld");
