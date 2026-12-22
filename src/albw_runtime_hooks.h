@@ -37,8 +37,8 @@ namespace StarboardTitle {
 struct AlbwRuntimeConfig {
     bool WidescreenFrustumEnabled = true;
     bool MinimapEnabled = true;
-    // 0 = Very close (1.24x), 1 = Close (1.12x), 2 = Normal (1.00x, default),
-    // 3 = Far (0.86x), 4 = Very far (0.75x).
+    // 0 = Very close (1.22x), 1 = Close (1.11x), 2 = Normal (1.00x, default),
+    // 3 = Far (0.84x), 4 = Very far (0.70x).
     int CameraDistanceIndex = 2;
     bool LowHpRumble = false;
     bool InfiniteEnergy = false;
@@ -60,8 +60,8 @@ struct AlbwRuntimeConfig {
         switch (index) {
         case 0:  return 1.22F; // Very close
         case 1:  return 1.11F; // Close
-        case 3:  return 0.90F; // Far
-        case 4:  return 0.81F; // Very far
+        case 3:  return 0.84F; // Far
+        case 4:  return 0.70F; // Very far
         default: return 1.00F; // Normal (index 2)
         }
     }
@@ -407,6 +407,7 @@ class AlbwRuntimeHooks {
         mStats.PreloadHookPatched = false;
         mBuild = nullptr;
         mFrustumSaved = {};
+        mGameCameraProjSaved = {};
         mMenuActionStep = MenuActionStep::Idle;
         mMenuActionSaved = {};
         mDirectQuitToCaution = false;
@@ -439,10 +440,15 @@ class AlbwRuntimeHooks {
             return;
         }
 
-        // Always restore any orphaned Pre-Cull frustum modification before the next
-        // guest refresh so widened floats can never leak across frames or savestates.
+        // Always restore any orphaned Pre-Cull frustum modification and keep
+        // GameCamera::mProjection at native unscaled FOV between frames so
+        // ALBW's border/dungeon camera transitions (CameraMgr::getCurrentCameraParam)
+        // never read an already-zoomed FOV and double-scale it across regions.
         if (mFrustumSaved.Active) {
             RestoreFrustumSaved(memory, true);
+        }
+        if (mGameCameraProjSaved.Active) {
+            RestoreGameCameraProjection(memory);
         }
 
         // 1. Sync RenderCameraStereo::vtable[6] (16:9 widescreen frustum culling).
@@ -619,6 +625,9 @@ class AlbwRuntimeHooks {
     // Title straight to G_CautionWindow_00) without any timed input injection.
     template <typename GuestState, typename Memory>
     bool ExecuteMenuActionHook(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        if (mGameCameraProjSaved.Active) {
+            RestoreGameCameraProjection(memory);
+        }
         const uint32_t origPc = mBuild->PauseMenuCalcOrigPc;
         const auto branchOrig = [&]() noexcept -> bool {
             state.r[15] = origPc;
@@ -1138,6 +1147,15 @@ class AlbwRuntimeHooks {
         uint32_t CullFarBits = 0U;
     };
 
+    struct GameCameraProjSavedState {
+        bool Active = false;
+        uint32_t Camera = 0U;
+        uint32_t AngleBits = 0U;
+        uint32_t SinBits = 0U;
+        uint32_t CosBits = 0U;
+        uint32_t TanBits = 0U;
+    };
+
     struct PlayerContext {
         uint32_t PlayerMgr = 0U;
         uint32_t PlayerData = 0U;
@@ -1311,7 +1329,13 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
-        // Pre-Cull: restore any stale saved state from an interrupted previous pass first
+        // Pre-Cull: RenderCameraMgr::setProjection has already copied this
+        // frame's scaled projection into RenderCameraStereo, so restore
+        // GameCamera::mProjection back to native FOV immediately.
+        if (mGameCameraProjSaved.Active) {
+            RestoreGameCameraProjection(memory);
+        }
+        // Restore any stale saved frustum state from an interrupted previous pass first
         // so values are never double-scaled.
         if (mFrustumSaved.Active) {
             RestoreFrustumSaved(memory, true);
@@ -2144,6 +2168,25 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    void RestoreGameCameraProjection(Memory& memory) noexcept {
+        if (!mGameCameraProjSaved.Active) {
+            return;
+        }
+        const uint32_t camera = mGameCameraProjSaved.Camera;
+        uint32_t camVt = 0U;
+        if (mBuild != nullptr && IsValidHeapPtr(camera) &&
+            ReadU32(memory, camera, camVt) && camVt == mBuild->GameCameraVtable) {
+            (void)WriteU32(memory, camera + kGameCameraProjAngleOffset, mGameCameraProjSaved.AngleBits);
+            (void)WriteU32(memory, camera + kGameCameraProjSinOffset, mGameCameraProjSaved.SinBits);
+            (void)WriteU32(memory, camera + kGameCameraProjCosOffset, mGameCameraProjSaved.CosBits);
+            (void)WriteU32(memory, camera + kGameCameraProjTanOffset, mGameCameraProjSaved.TanBits);
+            (void)WriteHostU8(memory, camera + kGameCameraProjDirtyOffset, 1U);
+            (void)WriteHostU8(memory, camera + kGameCameraProjDeviceDirtyOffset, 1U);
+        }
+        mGameCameraProjSaved = {};
+    }
+
+    template <typename Memory>
     bool ApplyCameraFovZoom(Memory& memory, uint32_t camera, float distScale) noexcept {
         uint32_t camVt = 0U;
         if (!ReadU32(memory, camera, camVt) || camVt != mBuild->GameCameraVtable) {
@@ -2159,7 +2202,11 @@ class AlbwRuntimeHooks {
         }
         constexpr float kDegToRad = 3.14159265358979323846F / 180.0F;
         const float baseHalfRad = fovyDeg * 0.5F * kDegToRad;
-        const float scaledTan = std::tan(baseHalfRad) * distScale;
+        const float nativeAngle = baseHalfRad * 2.0F;
+        const float nativeSin = std::sin(baseHalfRad);
+        const float nativeCos = std::cos(baseHalfRad);
+        const float nativeTan = std::tan(baseHalfRad);
+        const float scaledTan = nativeTan * distScale;
         const float newHalfRad = std::clamp(std::atan(scaledTan), 0.04F, 1.15F);
         const float newAngle = newHalfRad * 2.0F;
         const float newSin = std::sin(newHalfRad);
@@ -2168,6 +2215,16 @@ class AlbwRuntimeHooks {
         if (!std::isfinite(newAngle) || !std::isfinite(newSin) ||
             !std::isfinite(newCos) || !std::isfinite(newTan)) {
             return false;
+        }
+        if (std::fabs(distScale - 1.0F) >= kCameraZoomSnapEpsilon) {
+            mGameCameraProjSaved.Active = true;
+            mGameCameraProjSaved.Camera = camera;
+            mGameCameraProjSaved.AngleBits = std::bit_cast<uint32_t>(nativeAngle);
+            mGameCameraProjSaved.SinBits = std::bit_cast<uint32_t>(nativeSin);
+            mGameCameraProjSaved.CosBits = std::bit_cast<uint32_t>(nativeCos);
+            mGameCameraProjSaved.TanBits = std::bit_cast<uint32_t>(nativeTan);
+        } else {
+            mGameCameraProjSaved = {};
         }
         (void)WriteU32(memory, camera + kGameCameraProjAngleOffset, std::bit_cast<uint32_t>(newAngle));
         (void)WriteU32(memory, camera + kGameCameraProjSinOffset, std::bit_cast<uint32_t>(newSin));
@@ -2508,6 +2565,7 @@ class AlbwRuntimeHooks {
     bool mCameraZoomSnapNextGameplay = true;
     bool mCameraFovModified = false;
     FrustumSavedState mFrustumSaved{};
+    GameCameraProjSavedState mGameCameraProjSaved{};
     MenuActionStep mMenuActionStep = MenuActionStep::Idle;
     MenuActionSavedState mMenuActionSaved{};
     bool mDirectQuitToCaution = false;

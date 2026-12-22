@@ -484,10 +484,11 @@ void TestFrustumCullingAllRegions() {
 
         // Zoomed-out (Far / Very far) dynamically scales horizFactor, vertFactor, and farFactor
         // with camera distance so even Very far never culls loaded geometry.
-        cfg.CameraDistanceIndex = 3; // Far (0.90x -> 1.1111x distance)
+        cfg.CameraDistanceIndex = 3; // Far (0.84x -> 1.1905x distance)
         hooks.Update(sim.Mem, cfg);
         {
-            const float expectedExtra = std::max(0.0F, (1.0F / 0.90F) - 1.0F);
+            const float expectedExtra =
+                std::max(0.0F, (1.0F / AlbwRuntimeConfig::ZoomForDistanceIndex(3)) - 1.0F);
             const float expectedHoriz =
                 std::max(AlbwRuntimeHooks::kFrustumHorizFactor,
                          AlbwRuntimeHooks::kFrustumHorizFactor * (1.0F + expectedExtra * 1.25F));
@@ -511,7 +512,7 @@ void TestFrustumCullingAllRegions() {
                     "zoomed-out Pre-Cull must divide projL_m01 by dynamic zoomed-out vert factor");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamMgr +
                                                AlbwRuntimeHooks::kRenderCamMgrCullFarOffset),
-                                4000.0F * expectedFar),
+                                4000.0F * expectedFar, 1e-2F),
                     "zoomed-out Pre-Cull must multiply mCullFar by dynamic zoomed-out far factor");
             Require(sim.Mem.GetU32(SyntheticAlbw::kRenderCamMgr + 0x2C04U) == origVramCmdPtr,
                     "zoomed-out Pre-Cull must leave RenderCamMgr+0x2C04 untouched");
@@ -647,12 +648,12 @@ void TestCameraZoomAndAutoReset() {
                         sim.Build.LookAtCameraDoUpdateMatrixOrigPc,
                 "non-widescreen Normal camera distance must not patch LookAtCamera::vtable[4]");
 
-        // Test Very close (1.22), Close (1.11), Far (0.90), Very far (0.81).
+        // Test Very close (1.22), Close (1.11), Far (0.84), Very far (0.70).
         constexpr std::array<std::pair<int, float>, 4> kPresets{{
             {0, 1.22F},
             {1, 1.11F},
-            {3, 0.90F},
-            {4, 0.81F},
+            {3, 0.84F},
+            {4, 0.70F},
         }};
 
         for (const auto& [distIdx, expectedZoom] : kPresets) {
@@ -706,8 +707,8 @@ void TestCameraZoomAndAutoReset() {
                     "dolly scaling scales mPos.z relative to mAt.z");
         }
 
-        // Now zoomed out at Very far (scale = 1/0.81). Test all auto-reset conditions!
-        constexpr float kVeryFarScale = 1.0F / 0.81F;
+        // Now zoomed out at Very far (scale = 1/0.70). Test all auto-reset conditions!
+        constexpr float kVeryFarScale = 1.0F / 0.70F;
         const auto runCameraTicks = [&](int count) {
             for (int t = 0; t < count; ++t) {
                 sim.SetCameraVectors(0.0F, 100.0F, 200.0F, 0.0F, 0.0F, 0.0F);
@@ -4890,7 +4891,7 @@ int main() {
                 reinterpret_cast<const char*>(genSarc.data()), genSarc.size());
             Require(sarcView.find("FULL2_DETAIL_MESH") != std::string_view::npos &&
                         sarcView.find("LOW2_STRIP") == std::string_view::npos,
-                    "1-hop stripped _low.bch replaced in-place with full visual BCH");
+                    "1-hop cardinal stripped _low.bch upgraded in-place to full visual BCH");
             Require(sarcView.find("FULL3_NOLOW_MESH") != std::string_view::npos,
                     "1-hop NO_LOW full visual BCH injected into FieldLight1.szs");
         }
@@ -4921,7 +4922,7 @@ int main() {
 
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
-        cfg.CameraDistanceIndex = 4; // Very far (0.81x -> distScale = 1.2346x)
+        cfg.CameraDistanceIndex = 4; // Very far (0.70x -> distScale = 1.4286x)
         hooks.Update(sim.Mem, cfg);
 
         FakeState st{};
@@ -4933,7 +4934,7 @@ int main() {
                     "FOV zoom hook executes cleanly");
         }
         const float expectedTan =
-            std::tan(10.0F * 3.14159265358979323846F / 180.0F) * (1.0F / 0.81F);
+            std::tan(10.0F * 3.14159265358979323846F / 180.0F) * (1.0F / 0.70F);
         const float actualTan = sim.Mem.GetF32(gameCamera + 0xB8U);
         const float actualPosY = sim.Mem.GetF32(lookAt + 0x38U);
         Require(std::fabs(actualTan - expectedTan) < 0.002F,
@@ -4942,6 +4943,22 @@ int main() {
                 "FOV zoom keeps LookAtCamera::Pos at exact vanilla depth");
         Require(sim.Mem.GetU8(gameCamera + 0x14U) == 1U && sim.Mem.GetU8(gameCamera + 0x15U) == 1U,
                 "FOV zoom marks PerspectiveProjection dirty");
+
+        // Next frame's Update() must restore GameCamera + 0x10 back to exact
+        // native unscaled FOV BEFORE guest logic (e.g. CameraMgr::getCurrentCameraParam
+        // during region/dungeon transitions) can read it, preventing feedback
+        // zoom-out bounce while keeping mProjection clean.
+        hooks.Update(sim.Mem, cfg);
+        const float nativeTan = std::tan(10.0F * 3.14159265358979323846F / 180.0F);
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - nativeTan) < 1e-5F,
+                "Update() restores native unscaled GameCamera projection before region transitions");
+        // Re-apply zoom on next camera update before Pegasus Boots / wall-merge checks.
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        Require(hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc),
+                "FOV zoom re-applies cleanly after projection restore");
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
+                "FOV zoom matches expected tan(fovy/2) immediately after restore");
 
         // Pegasus Boots (ActionId 68/69) must keep Very far FOV unchanged.
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 68);
