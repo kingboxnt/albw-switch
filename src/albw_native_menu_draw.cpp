@@ -4,6 +4,8 @@
 
 #include "albw_native_menu.h"
 
+#include <cstring>
+
 namespace StarboardTitle {
 
 const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexcept {
