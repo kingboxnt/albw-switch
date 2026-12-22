@@ -754,6 +754,12 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     result.SuppressLowerPopupTransform = true;
     const bool dead = snapshot.PlayerValid && snapshot.MaxHp > 0U && snapshot.Hp == 0U;
     result.SuppressLowerHud = dead;
+    result.SuppressAutoModal = dead;
+    if (!dead && !menu.Open && !input.HideHud && (minimapOnlyNow || menu.CloseToMinimap)) {
+        // Clear bottom-left circular minimap (x=48..224 at 720p) and FPS pill
+        // so host status toasts sit cleanly along the bottom edge beside them.
+        result.BottomLeftAvoidWidth = 238.0F;
+    }
 
     const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
                          input.LowerHudPresent;

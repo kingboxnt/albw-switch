@@ -475,6 +475,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.LowerHudRequiresUpper3dScene = true;
     // Region 0: Rupees (N_Rupee_00: [250..326, 0..35.5]) placed FIRST so its 1px
     // drop shadow can never be matched by the adjacent X-item slot region below it.
+    // Stays cleanly at top-right (flush to y=9 when X/Y hide during top dialogues
+    // or dungeon title banners) instead of nudging down onto the bottom-right [A] prompt.
     {
         CtrTitleProfile::LowerHudRegion r{};
         r.SrcLeft = 250.0F; r.SrcTop = 0.0F; r.SrcRight = 326.0F; r.SrcBottom = 35.5F;
@@ -482,8 +484,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 320.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 40.5F;
         r.Scale = 0.65F; r.WideSide = 1.0F;
         r.YieldToUpperUi = false;
-        r.DialogReaction = HudDialogReaction::NudgeOnTopDialog;
-        r.DialogNudgeY = 168.0F;
+        r.DialogReaction = HudDialogReaction::None;
+        r.DialogNudgeY = 0.0F;
         r.AlignWhenGroupAbsent = 1U;
         r.AbsentTargetY = 9.0F;
         r.OffscreenSlideMargin = 32.0F;
@@ -838,6 +840,24 @@ inline void RegisterTitleHooks() noexcept {
     h.TextureColorTransform = MakeAlbwTextureColorTransformHooksOutOfLine();
     h.PatchDecompressedData = &AlbwPatchMessageTextOutOfLine;
     h.BuildVirtualRomFsFiles = &BuildAlbwOverworldLodVirtualRomFsFiles;
+    // Standard CTR Memory Mode 2 (96 MiB) + two targeted heap sizing patches:
+    //  1. ResMgr::initialize (0x00103E9C, identical across EU/NA/JP): expand
+    //     Res:Root from 0x01A60000 -> 0x03260000 (+24 MiB), growing ping-pong
+    //     Res:Stage0 / Res:Stage1 from 4.915 MiB -> 16.915 MiB each so full-
+    //     detail 1-hop + 2-hop overworld neighbour archives fit comfortably.
+    //  2. ActorMgr::initialize (EU 0x004C58C8 / NA 0x004C58F0 / JP 0x004C70CC):
+    //     double ActorUnitHeap's per-actor block size from 32 KiB (0x8000) ->
+    //     64 KiB (0x10000) so dense full-detail 1-hop terrain models (such as
+    //     Kakariko Village's ~400-submesh BCH) never exhaust a 32 KiB
+    //     ActorAdditionalHeap during nw::gfx::Model construction.
+    static constexpr std::array<StarboardCtr::TitleAotImm32Patch, 4> kAlbwAotImm32Patches{{
+        {0x00103E9CU, 0x01A60000U, 0x03260000U, 4U},
+        {0x004C58C8U, 0x00008000U, 0x00010000U, 2U},
+        {0x004C58F0U, 0x00008000U, 0x00010000U, 2U},
+        {0x004C70CCU, 0x00008000U, 0x00010000U, 2U},
+    }};
+    h.MinAppMemoryBytes = 96U << 20U;
+    h.AotImm32Patches = kAlbwAotImm32Patches;
     StarboardCtr::SetTitleHooks(h);
 }
 

@@ -264,6 +264,7 @@ struct SyntheticAlbw {
                    Build.LookAtCameraDoUpdateMatrixOrigPc);
 
         // RenderCameraStereo & RenderCameraMgr frustum fields.
+        Mem.PutF32(kRenderCamStereo + AlbwRuntimeHooks::kCamProjRM01Offset, 2.50F);
         Mem.PutF32(kRenderCamStereo + AlbwRuntimeHooks::kCamProjRM10Offset, 1.50F);
         Mem.PutF32(kRenderCamStereo + AlbwRuntimeHooks::kCamProjLM10Offset, -1.50F);
         Mem.PutF32(kRenderCamStereo + AlbwRuntimeHooks::kCamProjLM01Offset, 2.50F);
@@ -406,6 +407,8 @@ void TestFrustumCullingAllRegions() {
         AlbwRuntimeConfig cfg{};
         hooks.Update(sim.Mem, cfg);
 
+        const uint32_t origProjRM01 =
+            sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo + AlbwRuntimeHooks::kCamProjRM01Offset);
         const uint32_t origProjRM10 =
             sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo + AlbwRuntimeHooks::kCamProjRM10Offset);
         const uint32_t origProjLM10 =
@@ -443,6 +446,10 @@ void TestFrustumCullingAllRegions() {
                                 -1.50F / AlbwRuntimeHooks::kFrustumHorizFactor),
                     "Pre-Cull must divide negative projL_m10 by kFrustumHorizFactor preserving sign");
             Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
+                                               AlbwRuntimeHooks::kCamProjRM01Offset),
+                                2.50F / AlbwRuntimeHooks::kFrustumVertFactorNormal),
+                    "Pre-Cull normal zoom must divide projR_m01 by kFrustumVertFactorNormal");
+            Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kRenderCamStereo +
                                                AlbwRuntimeHooks::kCamProjLM01Offset),
                                 2.50F / AlbwRuntimeHooks::kFrustumVertFactorNormal),
                     "Pre-Cull normal zoom must divide projL_m01 by kFrustumVertFactorNormal");
@@ -462,7 +469,9 @@ void TestFrustumCullingAllRegions() {
                         next == sim.Build.RenderCameraStereoGetCameraOrigPc,
                     "Post-Cull must branch to original getCamera");
             Require(sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo +
-                                   AlbwRuntimeHooks::kCamProjRM10Offset) == origProjRM10 &&
+                                   AlbwRuntimeHooks::kCamProjRM01Offset) == origProjRM01 &&
+                        sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo +
+                                       AlbwRuntimeHooks::kCamProjRM10Offset) == origProjRM10 &&
                         sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo +
                                        AlbwRuntimeHooks::kCamProjLM10Offset) == origProjLM10 &&
                         sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo +
@@ -475,19 +484,19 @@ void TestFrustumCullingAllRegions() {
 
         // Zoomed-out (Far / Very far) dynamically scales horizFactor, vertFactor, and farFactor
         // with camera distance so even Very far never culls loaded geometry.
-        cfg.CameraDistanceIndex = 3; // Far (0.82x -> 1.2195x distance)
+        cfg.CameraDistanceIndex = 3; // Far (0.90x -> 1.1111x distance)
         hooks.Update(sim.Mem, cfg);
         {
-            const float expectedExtra = std::max(0.0F, (1.0F / 0.82F) - 1.0F);
+            const float expectedExtra = std::max(0.0F, (1.0F / 0.90F) - 1.0F);
             const float expectedHoriz =
                 std::max(AlbwRuntimeHooks::kFrustumHorizFactor,
-                         AlbwRuntimeHooks::kFrustumHorizFactor * (1.0F + expectedExtra * 0.45F));
+                         AlbwRuntimeHooks::kFrustumHorizFactor * (1.0F + expectedExtra * 1.25F));
             const float expectedVert =
                 std::max(AlbwRuntimeHooks::kFrustumVertFactorZoomedOut,
-                         AlbwRuntimeHooks::kFrustumVertFactorNormal * (1.0F + expectedExtra * 0.50F));
+                         AlbwRuntimeHooks::kFrustumVertFactorNormal * (1.0F + expectedExtra * 1.35F));
             const float expectedFar =
                 std::max(AlbwRuntimeHooks::kFrustumFarFactorZoomedOut,
-                         AlbwRuntimeHooks::kFrustumFarFactorNormal * (1.0F + expectedExtra * 0.85F));
+                         AlbwRuntimeHooks::kFrustumFarFactorNormal * (1.0F + expectedExtra * 1.35F));
             FakeState st{};
             st.r[0] = SyntheticAlbw::kRenderCamStereo;
             st.r[1] = 0U;
@@ -523,7 +532,9 @@ void TestFrustumCullingAllRegions() {
             Require(hooks.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, st, sim.Mem, &next),
                     "Post-Cull after stale recovery succeeds");
             Require(sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo +
-                                   AlbwRuntimeHooks::kCamProjRM10Offset) == origProjRM10 &&
+                                   AlbwRuntimeHooks::kCamProjRM01Offset) == origProjRM01 &&
+                        sim.Mem.GetU32(SyntheticAlbw::kRenderCamStereo +
+                                       AlbwRuntimeHooks::kCamProjRM10Offset) == origProjRM10 &&
                         sim.Mem.GetU32(SyntheticAlbw::kRenderCamMgr +
                                        AlbwRuntimeHooks::kRenderCamMgrCullFarOffset) == origCullFar,
                     "Post-Cull after stale recovery restores exact original bits");
@@ -636,12 +647,12 @@ void TestCameraZoomAndAutoReset() {
                         sim.Build.LookAtCameraDoUpdateMatrixOrigPc,
                 "non-widescreen Normal camera distance must not patch LookAtCamera::vtable[4]");
 
-        // Test Very close (1.34), Close (1.18), Far (0.82), Very far (0.70).
+        // Test Very close (1.22), Close (1.11), Far (0.90), Very far (0.81).
         constexpr std::array<std::pair<int, float>, 4> kPresets{{
-            {0, 1.34F},
-            {1, 1.18F},
-            {3, 0.82F},
-            {4, 0.70F},
+            {0, 1.22F},
+            {1, 1.11F},
+            {3, 0.90F},
+            {4, 0.81F},
         }};
 
         for (const auto& [distIdx, expectedZoom] : kPresets) {
@@ -695,8 +706,8 @@ void TestCameraZoomAndAutoReset() {
                     "dolly scaling scales mPos.z relative to mAt.z");
         }
 
-        // Now zoomed out at Very far (scale = 1/0.70). Test all auto-reset conditions!
-        constexpr float kVeryFarScale = 1.0F / 0.70F;
+        // Now zoomed out at Very far (scale = 1/0.81). Test all auto-reset conditions!
+        constexpr float kVeryFarScale = 1.0F / 0.81F;
         const auto runCameraTicks = [&](int count) {
             for (int t = 0; t < count; ++t) {
                 sim.SetCameraVectors(0.0F, 100.0F, 200.0F, 0.0F, 0.0F, 0.0F);
@@ -808,20 +819,21 @@ void TestCameraZoomAndAutoReset() {
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
 
         // 4c. True 2D wall-merge (category 15: ActionId 103..106, plus PaintIn 166..167)
-        //     must smoothly auto-reset camera to 1.0x and resume Very far upon exit.
+        //     must preserve the proportional camera distance (FOV zoom keeps
+        //     LookAtCamera::Pos at exact vanilla depth with no 2x zoom whiplash).
         for (int16_t mergeId : {int16_t{103}, int16_t{104}, int16_t{105}, int16_t{106}, int16_t{166}, int16_t{167}}) {
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            mergeId);
             runCameraTicks(50);
-            Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                    "PlayerAction wall-merge (103..106, 166..167) must auto-reset camera to 1.0x");
+            Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                    "PlayerAction wall-merge (103..106, 166..167) must preserve Very far scale");
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            0);
             runCameraTicks(50);
             Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                    "exiting PlayerAction wall-merge resumes Very far scale");
+                    "exiting PlayerAction wall-merge stays at Very far scale");
         }
 
         // Switching back to Normal (index 2) keeps vtable[4] patched until smoothDistScale settles to 1.0x,
@@ -1768,6 +1780,10 @@ void TestNativeMenuLogic() {
     Require(!shared.Request.Pending, "An empty cell assigns nothing");
 
     // Drawing: Items, Gear, System, Map, and the minimap.
+    // Ensure both async icon-atlas phases finish deterministically before asserting icon draws.
+    for (int attempt = 0; attempt < 20 && !detail::IconAtlas().Phase2Uploaded; ++attempt) {
+        detail::EnsureIconAtlas(0U, true);
+    }
     RecordingCanvas canvas;
     shared.Menu.Tab = AlbwMenuTab::Items;
     shared.Menu.Cursor = 9;
@@ -3851,6 +3867,8 @@ void TestMsbtParserAndWave1Extras() {
                 "Fast Travel pill has full width for text + icon without overlapping Menu pill");
         const auto albwProfile = SelectProfile(0x00040000000EC400ULL);
         Require(albwProfile.LowerHudRegionCount == 3U &&
+                    albwProfile.LowerHudRegions[0].DialogReaction == Sm3dlNativeGame::HudDialogReaction::None &&
+                    albwProfile.LowerHudRegions[0].DialogNudgeY == 0.0F &&
                     albwProfile.LowerHudRegions[1].TargetX == 384.0F &&
                     albwProfile.LowerHudRegions[2].TargetX == 356.0F &&
                     albwProfile.LowerHudRegions[2].AlignXWhenRegionMask == (1U << 1U) &&
@@ -4607,6 +4625,275 @@ int main() {
         std::vector<uint8_t> fastDec;
         Require(DecompressAlbwYaz0(fastComp, fastDec) && fastDec == rep,
                 "DecompressAlbwYaz0 round-trips CompressAlbwYaz0Fast byte-for-byte");
+
+        // End-to-end synthetic 3-area BuildAlbwOverworldLodVirtualRomFsFiles test:
+        // verifies 1-hop stripped _low.bch is replaced in-place with FULL .bch and
+        // 1-hop NO_LOW areas are injected under *_low.bch / NME="*_low" (isLow=1).
+        auto buildTestSarc = [](std::initializer_list<std::pair<std::string_view, std::string_view>> items) {
+            struct Entry {
+                uint32_t Hash;
+                std::string_view Data;
+            };
+            std::vector<Entry> sorted;
+            for (const auto& [name, data] : items) {
+                sorted.push_back({CalcAlbwSarcHash(name), data});
+            }
+            std::sort(sorted.begin(), sorted.end(),
+                      [](const Entry& a, const Entry& b) { return a.Hash < b.Hash; });
+            const uint32_t sfntOff = 32U + static_cast<uint32_t>(sorted.size()) * 16U;
+            const uint32_t dataOff = (sfntOff + 8U + 127U) & ~127U;
+            uint32_t cursor = 0U;
+            std::vector<std::pair<uint32_t, uint32_t>> ranges;
+            for (const auto& e : sorted) {
+                cursor = (cursor + 127U) & ~127U;
+                ranges.push_back({cursor, cursor + static_cast<uint32_t>(e.Data.size())});
+                cursor += static_cast<uint32_t>(e.Data.size());
+            }
+            const uint32_t total = (dataOff + cursor + 3U) & ~3U;
+            std::vector<uint8_t> buf(total, 0U);
+            auto put32 = [&](size_t o, uint32_t v) {
+                buf[o] = static_cast<uint8_t>(v & 0xFFU);
+                buf[o + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+                buf[o + 2U] = static_cast<uint8_t>((v >> 16U) & 0xFFU);
+                buf[o + 3U] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
+            };
+            std::memcpy(buf.data(), "SARC", 4U);
+            buf[4] = 0x14U; buf[6] = 0xFFU; buf[7] = 0xFEU;
+            put32(8U, total); put32(12U, dataOff); put32(16U, 0x100U);
+            std::memcpy(buf.data() + 20U, "SFAT", 4U);
+            buf[24] = 0x0CU;
+            buf[26] = static_cast<uint8_t>(sorted.size() & 0xFFU);
+            put32(28U, 0x65U);
+            for (size_t i = 0U; i < sorted.size(); ++i) {
+                const size_t p = 32U + i * 16U;
+                put32(p, sorted[i].Hash);
+                put32(p + 8U, ranges[i].first);
+                put32(p + 12U, ranges[i].second);
+            }
+            std::memcpy(buf.data() + sfntOff, "SFNT\x08\x00\x00\x00", 8U);
+            for (size_t i = 0U; i < sorted.size(); ++i) {
+                std::memcpy(buf.data() + dataOff + ranges[i].first,
+                            sorted[i].Data.data(), sorted[i].Data.size());
+            }
+            std::vector<uint8_t> szs;
+            EncodeAlbwYaz0Store(buf, szs);
+            return szs;
+        };
+        // Minimal BYAML v1 builder helpers for course + stage files.
+        auto makeStringTable = [](const std::vector<std::string>& strs) {
+            std::vector<uint8_t> t;
+            const uint32_t cnt = static_cast<uint32_t>(strs.size());
+            t.push_back(0xC2U);
+            t.push_back(static_cast<uint8_t>(cnt & 0xFFU));
+            t.push_back(static_cast<uint8_t>((cnt >> 8U) & 0xFFU));
+            t.push_back(static_cast<uint8_t>((cnt >> 16U) & 0xFFU));
+            uint32_t off = 4U + (cnt + 1U) * 4U;
+            auto push32 = [&](uint32_t v) {
+                t.push_back(static_cast<uint8_t>(v & 0xFFU));
+                t.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+                t.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
+                t.push_back(static_cast<uint8_t>((v >> 24U) & 0xFFU));
+            };
+            for (const auto& s : strs) {
+                push32(off);
+                off += static_cast<uint32_t>(s.size()) + 1U;
+            }
+            push32(off);
+            for (const auto& s : strs) {
+                t.insert(t.end(), s.begin(), s.end());
+                t.push_back(0U);
+            }
+            while ((t.size() & 3U) != 0U) t.push_back(0U);
+            return t;
+        };
+        auto buildCourseByaml = [&]() {
+            // Root dict: {"SET": [{"NME": "FieldLight1", "POS": [16,0,16]}, ...]}
+            const std::vector<std::string> keys{"NME", "POS", "SET"};
+            const std::vector<std::string> strs{"FieldLight1", "FieldLight2", "FieldLight3"};
+            std::vector<uint8_t> out(16U, 0U);
+            out[0] = 'Y'; out[1] = 'B'; out[2] = 1U;
+            auto push32 = [&](uint32_t v) {
+                out.push_back(static_cast<uint8_t>(v & 0xFFU));
+                out.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+                out.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
+                out.push_back(static_cast<uint8_t>((v >> 24U) & 0xFFU));
+            };
+            auto put32At = [&](size_t o, uint32_t v) {
+                out[o] = static_cast<uint8_t>(v & 0xFFU);
+                out[o + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+                out[o + 2U] = static_cast<uint8_t>((v >> 16U) & 0xFFU);
+                out[o + 3U] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
+            };
+            const uint32_t keyOff = static_cast<uint32_t>(out.size());
+            const auto kt = makeStringTable(keys);
+            out.insert(out.end(), kt.begin(), kt.end());
+            const uint32_t strOff = static_cast<uint32_t>(out.size());
+            const auto st = makeStringTable(strs);
+            out.insert(out.end(), st.begin(), st.end());
+            const std::array<std::array<float, 3>, 3> coords{{{16.0F, 0.0F, 16.0F},
+                                                              {48.0F, 0.0F, 16.0F},
+                                                              {16.0F, 0.0F, 48.0F}}};
+            std::array<uint32_t, 3> dictOffs{};
+            for (size_t i = 0U; i < 3U; ++i) {
+                const uint32_t posOff = static_cast<uint32_t>(out.size());
+                out.push_back(0xC0U); out.push_back(3U); out.push_back(0U); out.push_back(0U);
+                out.push_back(0xD2U); out.push_back(0xD2U); out.push_back(0xD2U); out.push_back(0U);
+                for (float v : coords[i]) push32(std::bit_cast<uint32_t>(v));
+                dictOffs[i] = static_cast<uint32_t>(out.size());
+                out.push_back(0xC1U); out.push_back(2U); out.push_back(0U); out.push_back(0U);
+                // Entry 0: NME (key 0), String (0xA0), value i
+                out.push_back(0U); out.push_back(0U); out.push_back(0U); out.push_back(0xA0U);
+                push32(static_cast<uint32_t>(i));
+                // Entry 1: POS (key 1), Array (0xC0), posOff
+                out.push_back(1U); out.push_back(0U); out.push_back(0U); out.push_back(0xC0U);
+                push32(posOff);
+            }
+            const uint32_t setOff = static_cast<uint32_t>(out.size());
+            out.push_back(0xC0U); out.push_back(3U); out.push_back(0U); out.push_back(0U);
+            out.push_back(0xC1U); out.push_back(0xC1U); out.push_back(0xC1U); out.push_back(0U);
+            for (uint32_t o : dictOffs) push32(o);
+            const uint32_t rootOff = static_cast<uint32_t>(out.size());
+            out.push_back(0xC1U); out.push_back(1U); out.push_back(0U); out.push_back(0U);
+            out.push_back(2U); out.push_back(0U); out.push_back(0U); out.push_back(0xC0U);
+            push32(setOff);
+            put32At(4U, keyOff); put32At(8U, strOff); put32At(12U, rootOff);
+            return out;
+        };
+        auto buildStageByaml = [&](const std::vector<std::string>& objNames) {
+            const std::vector<std::string> keys{"ID", "NME", "Objs", "SER", "UNQ"};
+            std::vector<uint8_t> out(16U, 0U);
+            out[0] = 'Y'; out[1] = 'B'; out[2] = 1U;
+            auto push32 = [&](uint32_t v) {
+                out.push_back(static_cast<uint8_t>(v & 0xFFU));
+                out.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+                out.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
+                out.push_back(static_cast<uint8_t>((v >> 24U) & 0xFFU));
+            };
+            auto put32At = [&](size_t o, uint32_t v) {
+                out[o] = static_cast<uint8_t>(v & 0xFFU);
+                out[o + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+                out[o + 2U] = static_cast<uint8_t>((v >> 16U) & 0xFFU);
+                out[o + 3U] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
+            };
+            const uint32_t keyOff = static_cast<uint32_t>(out.size());
+            const auto kt = makeStringTable(keys);
+            out.insert(out.end(), kt.begin(), kt.end());
+            const uint32_t strOff = static_cast<uint32_t>(out.size());
+            const auto st = makeStringTable(objNames);
+            out.insert(out.end(), st.begin(), st.end());
+            std::vector<uint32_t> objOffs;
+            for (size_t i = 0U; i < objNames.size(); ++i) {
+                objOffs.push_back(static_cast<uint32_t>(out.size()));
+                out.push_back(0xC1U); out.push_back(4U); out.push_back(0U); out.push_back(0U);
+                out.push_back(0U); out.push_back(0U); out.push_back(0U); out.push_back(0xD1U);
+                push32(25U); // ID=25
+                out.push_back(1U); out.push_back(0U); out.push_back(0U); out.push_back(0xA0U);
+                push32(static_cast<uint32_t>(i)); // NME
+                out.push_back(3U); out.push_back(0U); out.push_back(0U); out.push_back(0xD1U);
+                push32(static_cast<uint32_t>(i + 1U)); // SER
+                out.push_back(4U); out.push_back(0U); out.push_back(0U); out.push_back(0xD1U);
+                push32(static_cast<uint32_t>(i + 1U)); // UNQ
+            }
+            const uint32_t objsOff = static_cast<uint32_t>(out.size());
+            out.push_back(0xC0U);
+            out.push_back(static_cast<uint8_t>(objOffs.size()));
+            out.push_back(0U); out.push_back(0U);
+            for (size_t i = 0U; i < objOffs.size(); ++i) out.push_back(0xC1U);
+            while ((out.size() & 3U) != 0U) out.push_back(0U);
+            for (uint32_t o : objOffs) push32(o);
+            const uint32_t rootOff = static_cast<uint32_t>(out.size());
+            out.push_back(0xC1U); out.push_back(1U); out.push_back(0U); out.push_back(0U);
+            out.push_back(2U); out.push_back(0U); out.push_back(0U); out.push_back(0xC0U);
+            push32(objsOff);
+            put32At(4U, keyOff); put32At(8U, strOff); put32At(12U, rootOff);
+            return out;
+        };
+        struct SyntheticRomFs {
+            struct Entry {
+                std::string Path;
+                uint64_t Offset = 0U;
+                uint64_t Size = 0U;
+            };
+            std::vector<uint8_t> Blob;
+            std::vector<Entry> Files;
+            void Add(std::string path, const std::vector<uint8_t>& data) {
+                const uint64_t off = Blob.size();
+                Blob.insert(Blob.end(), data.begin(), data.end());
+                Files.push_back({std::move(path), off, uint64_t{data.size()}});
+            }
+        } romfs;
+        romfs.Add("/World/Byaml/FieldLight_course.byaml", buildCourseByaml());
+        romfs.Add("/World/Byaml/FieldLight1_stage.byaml",
+                  buildStageByaml({"fld_o_01", "fld_o_02_low"}));
+        romfs.Add("/World/Byaml/FieldLight2_stage.byaml",
+                  buildStageByaml({"fld_o_02", "fld_o_01_low"}));
+        romfs.Add("/World/Byaml/FieldLight3_stage.byaml", buildStageByaml({"fld_o_03"}));
+        romfs.Add("/Archive/FieldLight1.szs",
+                  buildTestSarc({{"World/MapActor/fld_o_01.bch", "FULL1_ORIG_MESH"},
+                                 {"World/MapActor/fld_o_02_low.bch", "LOW2_STRIP"}}));
+        romfs.Add("/Archive/FieldLight2.szs",
+                  buildTestSarc({{"World/MapActor/fld_o_02.bch", "FULL2_DETAIL_MESH"},
+                                 {"World/MapActor/fld_o_01_low.bch", "LOW1_STRIP"}}));
+        romfs.Add("/Archive/FieldLight3.szs",
+                  buildTestSarc({{"World/MapActor/fld_o_03.bch", "FULL3_NOLOW_MESH"}}));
+
+        StarboardCtr::TitleRomFsReader reader{};
+        reader.Context = &romfs;
+        reader.LocateFile = [](void* ctx, std::string_view p, uint64_t* outOff, uint64_t* outSz) -> bool {
+            const auto* r = static_cast<const SyntheticRomFs*>(ctx);
+            for (const auto& e : r->Files) {
+                if (e.Path == p) {
+                    *outOff = e.Offset;
+                    *outSz = e.Size;
+                    return true;
+                }
+            }
+            return false;
+        };
+        reader.ReadRange = [](void* ctx, uint64_t off, std::span<uint8_t> dst) -> bool {
+            const auto* r = static_cast<const SyntheticRomFs*>(ctx);
+            if (off + dst.size() > r->Blob.size()) return false;
+            std::memcpy(dst.data(), r->Blob.data() + off, dst.size());
+            return true;
+        };
+        std::vector<StarboardCtr::TitleVirtualRomFsFile> virtualFiles;
+        BuildAlbwOverworldLodVirtualRomFsFiles(reader, virtualFiles);
+        const auto findVfile = [&](std::string_view path) -> const StarboardCtr::TitleVirtualRomFsFile* {
+            for (const auto& vf : virtualFiles) {
+                if (vf.Path == path) return &vf;
+            }
+            return nullptr;
+        };
+        const auto* stage1Byaml = findVfile("/World/Byaml/FieldLight1_stage.byaml");
+        const auto* area1Szs = findVfile("/Archive/FieldLight1.szs");
+        Require(stage1Byaml != nullptr && !stage1Byaml->StaticData.empty(),
+                "BuildAlbwOverworldLodVirtualRomFsFiles emits patched FieldLight1_stage.byaml");
+        Require(area1Szs != nullptr && static_cast<bool>(area1Szs->LazyGenerator),
+                "BuildAlbwOverworldLodVirtualRomFsFiles emits lazy FieldLight1.szs");
+        if (stage1Byaml != nullptr && area1Szs != nullptr && area1Szs->LazyGenerator) {
+            const std::string_view byamlView(
+                reinterpret_cast<const char*>(stage1Byaml->StaticData.data()),
+                stage1Byaml->StaticData.size());
+            Require(byamlView.find("fld_o_03_low") != std::string_view::npos,
+                    "1-hop NO_LOW neighbour injected with _low suffix so ID=25 sets isLow=1");
+            std::vector<uint8_t> genSzs;
+            const bool genOk = area1Szs->LazyGenerator(
+                [&](uint64_t off, std::span<uint8_t> dst) -> bool {
+                    return reader.ReadRange(reader.Context, off, dst);
+                },
+                genSzs);
+            Require(genOk && genSzs.size() == area1Szs->VirtualSize,
+                    "LazyGenerator synthesizes exact VirtualSize for FieldLight1.szs");
+            std::vector<uint8_t> genSarc;
+            Require(DecompressAlbwYaz0(genSzs, genSarc), "Synthesized FieldLight1.szs decompresses");
+            const std::string_view sarcView(
+                reinterpret_cast<const char*>(genSarc.data()), genSarc.size());
+            Require(sarcView.find("FULL2_DETAIL_MESH") != std::string_view::npos &&
+                        sarcView.find("LOW2_STRIP") == std::string_view::npos,
+                    "1-hop stripped _low.bch replaced in-place with full visual BCH");
+            Require(sarcView.find("FULL3_NOLOW_MESH") != std::string_view::npos,
+                    "1-hop NO_LOW full visual BCH injected into FieldLight1.szs");
+        }
     }
 
     // Proportional FOV camera zoom keeps LookAtCamera::Pos at vanilla depth (so
@@ -4634,7 +4921,7 @@ int main() {
 
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
-        cfg.CameraDistanceIndex = 4; // Very far (0.70x -> distScale = 1.4286x)
+        cfg.CameraDistanceIndex = 4; // Very far (0.81x -> distScale = 1.2346x)
         hooks.Update(sim.Mem, cfg);
 
         FakeState st{};
@@ -4646,7 +4933,7 @@ int main() {
                     "FOV zoom hook executes cleanly");
         }
         const float expectedTan =
-            std::tan(10.0F * 3.14159265358979323846F / 180.0F) * (1.0F / 0.70F);
+            std::tan(10.0F * 3.14159265358979323846F / 180.0F) * (1.0F / 0.81F);
         const float actualTan = sim.Mem.GetF32(gameCamera + 0xB8U);
         const float actualPosY = sim.Mem.GetF32(lookAt + 0x38U);
         Require(std::fabs(actualTan - expectedTan) < 0.002F,
@@ -4666,17 +4953,56 @@ int main() {
         Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
                 "Pegasus Boots ActionId 68 preserves Very far FOV");
 
-        // Entering true 2D wall-merge (ActionId 104) restores native 20-deg FOV cleanly.
+        // Entering 2D wall-merge (ActionId 104) preserves proportional FOV so there
+        // is no 2x zoom whiplash (LookAtCamera::Pos stays at exact vanilla depth).
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 104);
         for (int i = 0; i < 60; ++i) {
             st.r[0] = lookAt;
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        const float restoredTan = sim.Mem.GetF32(gameCamera + 0xB8U);
-        const float baseTan = std::tan(10.0F * 3.14159265358979323846F / 180.0F);
-        Require(std::fabs(restoredTan - baseTan) < 0.002F,
-                "Wall-merge restores native PerspectiveProjection tan(fovy/2)");
+        const float wallMergeTan = sim.Mem.GetF32(gameCamera + 0xB8U);
+        Require(std::fabs(wallMergeTan - expectedTan) < 0.002F,
+                "Wall-merge preserves proportional PerspectiveProjection tan(fovy/2)");
+
+        // NoteStateRestored snaps to the configured camera distance on frame 1
+        // instead of visibly ramping from 1.0x across 30 frames.
+        hooks.NoteStateRestored();
+        hooks.Update(sim.Mem, cfg);
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        Require(hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc),
+                "post-restore FOV zoom hook executes cleanly");
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
+                "NoteStateRestored snaps camera distance on frame 1");
+    }
+
+    // Death (Hp == 0 with valid player) suppresses both lower HUD and AutoModal
+    // so the dimmed 3DS bottom screen never pops up over the Game Over fade, and
+    // active minimap reports BottomLeftAvoidWidth so bottom-edge toasts stay clear.
+    {
+        AlbwMenuShared shared{};
+        shared.Snapshot.PlayerValid = true;
+        shared.Snapshot.Hp = 8U;
+        shared.Snapshot.MaxHp = 16U;
+        shared.Snapshot.World = 1; // FieldLight
+        shared.Menu.MinimapEnabled = true;
+        shared.Menu.MapOnLower = true;
+        StarboardCtr::TitleOverlayInput in{};
+        in.Seconds = 2.0;
+        in.LowerHudPresent = true;
+        const auto aliveRes = AlbwMenuHandleInput(shared, in);
+        Require(!aliveRes.SuppressLowerHud && !aliveRes.SuppressAutoModal,
+                "alive gameplay keeps lower HUD and auto-modal active");
+        Require(aliveRes.BottomLeftAvoidWidth >= 220.0F,
+                "visible minimap reports bottom-left toast clearance width");
+
+        shared.Snapshot.Hp = 0U;
+        const auto deadRes = AlbwMenuHandleInput(shared, in);
+        Require(deadRes.SuppressLowerHud && deadRes.SuppressAutoModal,
+                "death suppresses both lower HUD and auto-modal so bottom screen stays hidden");
+        Require(deadRes.BottomLeftAvoidWidth == 0.0F,
+                "death clears bottom-left toast avoidance width");
     }
 
     // Stamina empty-energy red caution animation (P_Caution_00: 32x128 at [4..36, 129..257])

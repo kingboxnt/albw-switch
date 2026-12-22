@@ -37,8 +37,8 @@ namespace StarboardTitle {
 struct AlbwRuntimeConfig {
     bool WidescreenFrustumEnabled = true;
     bool MinimapEnabled = true;
-    // 0 = Very close (1.34x), 1 = Close (1.18x), 2 = Normal (1.00x, default),
-    // 3 = Far (0.82x), 4 = Very far (0.70x).
+    // 0 = Very close (1.24x), 1 = Close (1.12x), 2 = Normal (1.00x, default),
+    // 3 = Far (0.86x), 4 = Very far (0.75x).
     int CameraDistanceIndex = 2;
     bool LowHpRumble = false;
     bool InfiniteEnergy = false;
@@ -58,10 +58,10 @@ struct AlbwRuntimeConfig {
 
     [[nodiscard]] static constexpr float ZoomForDistanceIndex(int index) noexcept {
         switch (index) {
-        case 0:  return 1.34F; // Very close
-        case 1:  return 1.18F; // Close
-        case 3:  return 0.82F; // Far
-        case 4:  return 0.70F; // Very far
+        case 0:  return 1.22F; // Very close
+        case 1:  return 1.11F; // Close
+        case 3:  return 0.90F; // Far
+        case 4:  return 0.81F; // Very far
         default: return 1.00F; // Normal (index 2)
         }
     }
@@ -102,6 +102,7 @@ class AlbwRuntimeHooks {
 
     // RenderCameraStereo / RenderCameraMgr frustum field offsets.
     // Note: RenderCamMgr+0x2C04 holds a VRAM PICA command buffer pointer and must never be modified.
+    static constexpr uint32_t kCamProjRM01Offset = 0x574U;
     static constexpr uint32_t kCamProjRM10Offset = 0x580U;
     static constexpr uint32_t kCamProjLM10Offset = 0x654U;
     static constexpr uint32_t kCamProjLM01Offset = 0x648U;
@@ -420,7 +421,7 @@ class AlbwRuntimeHooks {
         mPreloadLastWorld = -1;
         mPreloadLastArea = -1;
         mSmoothDistScale = 1.0F;
-        mCameraZoomSnapNextGameplay = false;
+        mCameraZoomSnapNextGameplay = true;
         mCameraFovModified = false;
         mInvincibleWasApplied = false;
         ResetRumbleState();
@@ -1125,10 +1126,12 @@ class AlbwRuntimeHooks {
         bool Active = false;
         uint32_t Cam = 0U;
         uint32_t RenderCamMgr = 0U;
+        bool HasProjRM01 = false;
         bool HasProjRM10 = false;
         bool HasProjLM10 = false;
         bool HasProjLM01 = false;
         bool HasCullFar = false;
+        uint32_t ProjRM01Bits = 0U;
         uint32_t ProjRM10Bits = 0U;
         uint32_t ProjLM10Bits = 0U;
         uint32_t ProjLM01Bits = 0U;
@@ -1245,6 +1248,9 @@ class AlbwRuntimeHooks {
         const uint32_t cam = mFrustumSaved.Cam;
         const uint32_t r9 = mFrustumSaved.RenderCamMgr;
         if (IsValidHeapPtr(cam)) {
+            if (mFrustumSaved.HasProjRM01) {
+                (void)WriteU32(memory, cam + kCamProjRM01Offset, mFrustumSaved.ProjRM01Bits);
+            }
             if (mFrustumSaved.HasProjRM10) {
                 (void)WriteU32(memory, cam + kCamProjRM10Offset, mFrustumSaved.ProjRM10Bits);
             }
@@ -1326,16 +1332,20 @@ class AlbwRuntimeHooks {
         const float effectiveDistScale = std::max(mSmoothDistScale, targetScale);
         const bool zoomedOut = (mActiveTargetZoom < 0.999F) || (mSmoothDistScale > 1.005F);
         const float extraOut = std::max(0.0F, effectiveDistScale - 1.0F);
+        // Camera zoom uses proportional FOV scaling (tan(fovy/2) *= effectiveDistScale),
+        // so both horizontal and vertical culling frustum planes must expand by at least
+        // the full effectiveDistScale (1.0 + extraOut) plus safety margin to prevent
+        // submesh culling along screen edges when zoomed out.
         const float horizFactor =
-            zoomedOut ? std::max(kFrustumHorizFactor, kFrustumHorizFactor * (1.0F + extraOut * 0.45F))
+            zoomedOut ? std::max(kFrustumHorizFactor, kFrustumHorizFactor * (1.0F + extraOut * 1.25F))
                       : kFrustumHorizFactor;
         const float vertFactor =
             zoomedOut ? std::max(kFrustumVertFactorZoomedOut,
-                                 kFrustumVertFactorNormal * (1.0F + extraOut * 0.50F))
+                                 kFrustumVertFactorNormal * (1.0F + extraOut * 1.35F))
                       : kFrustumVertFactorNormal;
         const float farFactor =
             zoomedOut ? std::max(kFrustumFarFactorZoomedOut,
-                                 kFrustumFarFactorNormal * (1.0F + extraOut * 0.85F))
+                                 kFrustumFarFactorNormal * (1.0F + extraOut * 1.35F))
                       : kFrustumFarFactorNormal;
 
         FrustumSavedState saved{};
@@ -1364,6 +1374,8 @@ class AlbwRuntimeHooks {
             }
         };
 
+        tryScaleField(cam + kCamProjRM01Offset, vertFactor, true,
+                      saved.HasProjRM01, saved.ProjRM01Bits);
         tryScaleField(cam + kCamProjRM10Offset, horizFactor, true,
                       saved.HasProjRM10, saved.ProjRM10Bits);
         tryScaleField(cam + kCamProjLM10Offset, horizFactor, true,
@@ -2034,17 +2046,17 @@ class AlbwRuntimeHooks {
 
         // Apply the user's chosen camera distance as a pure proportional
         // multiplier everywhere during gameplay (overworld, dungeons, indoor
-        // rooms, events, Pegasus Boots dashes, and cutscenes), so whenever the
-        // original game zooms in or out it scales proportionately instead of
-        // snapping back to native 1.0x. Only reset on Title / File Select
-        // (!PlayerValid), fixed-framing minigames (Octoball Derby), and 2D
-        // wall-merge where pulling the camera backward can clip opposing walls.
+        // rooms, events, Pegasus Boots dashes, wall-merge, and cutscenes), so
+        // whenever the original game zooms in or out it scales proportionately
+        // instead of snapping back to native 1.0x. Only reset on Title / File
+        // Select (!PlayerValid) and fixed-framing minigames (Octoball Derby).
+        // Because ApplyCameraFovZoom keeps LookAtCamera::Pos at exact vanilla
+        // 3D depth, wall-merge never clips opposing walls.
         PlayerContext playerCtx{};
         const bool inTitleOrMenu = !ReadValidPlayerContext(memory, playerCtx);
         const bool autoResetToNormal =
             inTitleOrMenu ||
-            IsOctoballDerbyStage(memory) ||
-            IsWallMergeActive(memory, camera);
+            IsOctoballDerbyStage(memory);
 
         if (autoResetToNormal) {
             ++mStats.CameraZoomAutoResetCalls;
@@ -2493,7 +2505,7 @@ class AlbwRuntimeHooks {
     bool mWidescreenFrustumEnabled = true;
     float mActiveTargetZoom = 1.0F;
     float mSmoothDistScale = 1.0F;
-    bool mCameraZoomSnapNextGameplay = false;
+    bool mCameraZoomSnapNextGameplay = true;
     bool mCameraFovModified = false;
     FrustumSavedState mFrustumSaved{};
     MenuActionStep mMenuActionStep = MenuActionStep::Idle;
