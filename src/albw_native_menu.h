@@ -785,6 +785,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const bool dead = snapshot.PlayerValid && snapshot.MaxHp > 0U && snapshot.Hp == 0U;
     result.SuppressLowerHud = dead;
     result.SuppressAutoModal = dead;
+    result.SuppressSubtitleStrip = snapshot.CutsceneSkipActive;
     if (!dead && !menu.Open && !input.HideHud &&
         (minimapOnlyNow || menu.CloseToMinimap ||
          (AlbwKinstaTutorialOverlayVisible(shared) && !snapshot.KinstaMapOpen))) {

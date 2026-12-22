@@ -1754,9 +1754,9 @@ class AlbwRuntimeHooks {
         uint8_t skipCur = 0U;
         if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr) &&
             ReadU32(memory, uiMgr + kUiMgrSkipBtnOffset, skipBtn) && IsValidHeapPtr(skipBtn) &&
-            ReadU8(memory, skipBtn + kSkipBtnStateCurOffset, skipCur) &&
-            skipCur == kSkipBtnWaitState) {
-            snapshot.CutsceneSkipWaiting = true;
+            ReadU8(memory, skipBtn + kSkipBtnStateCurOffset, skipCur)) {
+            snapshot.CutsceneSkipActive = (skipCur >= 1U && skipCur <= kSkipBtnOutState);
+            snapshot.CutsceneSkipWaiting = (skipCur == kSkipBtnWaitState);
         }
     }
 

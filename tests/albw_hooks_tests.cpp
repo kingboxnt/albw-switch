@@ -5365,9 +5365,10 @@ int main() {
         skipIn.Pressed = B::Plus;
         skipIn.Held = B::Plus;
         const auto skipRes = AlbwMenuHandleInput(liveShared, skipIn);
-        Require((skipRes.SwallowButtons & B::Plus) != 0U && liveShared.Action.Pending &&
+        Require((skipRes.SwallowButtons & B::Plus) != 0U && skipRes.SuppressSubtitleStrip &&
+                    liveShared.Action.Pending &&
                     liveShared.Action.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip,
-                "Pressing (+) while CutsceneSkipWaiting queues ConfirmCutsceneSkip");
+                "Pressing (+) while CutsceneSkipWaiting queues ConfirmCutsceneSkip and suppresses duplicate SubtitleStrip");
         Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                     knext == kb.SkipBtnChangeStatePc &&
                     kregs[0] == kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateMgrOffset &&
