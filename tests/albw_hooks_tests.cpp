@@ -5073,12 +5073,14 @@ int main() {
                     kinstaCrop.Bottom > normalCrop.Bottom && kinstaCrop.Bottom <= 208U,
                 "AlbwMapTabCropFor uses 208px bottom when KinstaMap is active");
 
-        // 2. All 11 supported languages define a non-empty Maiamai pill label.
+        // 2. All 11 supported languages define non-empty Maiamai, Skip, Hyrule, Lorule labels.
         constexpr std::array<const char*, 12> kLangs = {
             "en", "de", "fr", "es", "it", "nl", "pt", "ru", "ja", "ko", "zh-Hans", "zh-Hant"};
         for (const char* lang : kLangs) {
             const auto& labels = AlbwChromeLabelsForLanguage(lang);
-            Require(!labels.Maiamai.empty(), "AlbwChromeLabelsForLanguage has non-empty Maiamai label");
+            Require(!labels.Maiamai.empty() && !labels.Skip.empty() &&
+                        !labels.Hyrule.empty() && !labels.Lorule.empty(),
+                    "AlbwChromeLabelsForLanguage has non-empty Maiamai, Skip, Hyrule, and Lorule labels");
         }
 
         // 3. Mother Maiamai cave tutorial input flow (CaveLight World == 2,
@@ -5135,7 +5137,9 @@ int main() {
         shared.Action = {};
 
         // Guest enters KinstaMapOpen -> Full Map yields automatically WITHOUT
-        // closing KinstaMap, and preview card stays visible.
+        // closing KinstaMap, and preview card stays visible even after Mother
+        // Maiamai's script calls endKinstaTutorial (KinstaTutorialActive=false)
+        // while EventActive && KinstaMapOpen remain true for her explanation lines.
         shared.Snapshot.KinstaMapActive = true;
         shared.Snapshot.KinstaMapOpen = true;
         in.Seconds = 10.3;
@@ -5146,9 +5150,15 @@ int main() {
                     AlbwKinstaTutorialOverlayVisible(shared) && AlbwOverlayVisible(shared),
                 "KinstaMapOpen during tutorial yields Full Map cleanly without closing KinstaMap");
 
+        shared.Snapshot.KinstaTutorialActive = false;
+        in.Seconds = 10.35;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(!shared.Action.Pending && AlbwKinstaTutorialOverlayVisible(shared) &&
+                    AlbwLowerPictureMode(shared) == StarboardCtr::TitleOverlayLowerPicture::Fresh,
+                "Preview card stays visible during Mother Maiamai explanation lines while EventActive && KinstaMapOpen");
+
         // Tutorial finishes (KinstaTutorialActive=false, EventActive=false) while
         // KinstaMapOpen is still true -> auto-queues CloseKinstaMap once back in play.
-        shared.Snapshot.KinstaTutorialActive = false;
         shared.Snapshot.EventActive = false;
         in.Seconds = 10.4;
         in.DialogVisible = false;
@@ -5328,6 +5338,88 @@ int main() {
         Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
                     knext == kb.PauseMenuCalcOrigPc,
                 "Lamp equip tutorial resume returns cleanly to PauseMenu::calc");
+
+        // 6. Native Cutscene Skip (Cm_SkipB):
+        //    Works both during gameplay and when PlayerValid == false (scene 8 / 38).
+        constexpr uint32_t kSkipBtn = 0x0A280000U;
+        kinstaGame.Mem.MapRange(kSkipBtn, 0x100U);
+        kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrSkipBtnOffset, kSkipBtn);
+        kinstaGame.Mem.PutU8(kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateCurOffset,
+                             AlbwRuntimeHooks::kSkipBtnWaitState);
+        // Drop PlayerValid (maxHp = 0) to prove ReadCutsceneSkipState still runs in scenes 8/38.
+        kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 0U);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(!liveShared.Snapshot.PlayerValid && liveShared.Snapshot.CutsceneSkipWaiting &&
+                    AlbwCutsceneSkipOverlayVisible(liveShared) && AlbwOverlayVisible(liveShared),
+                "CutsceneSkipWaiting is detected and overlay becomes visible even when PlayerValid is false");
+
+        // Pressing A does NOT accidentally skip; pressing (+) queues ConfirmCutsceneSkip.
+        StarboardCtr::TitleOverlayInput skipIn{};
+        skipIn.Seconds = 20.0;
+        skipIn.Pressed = B::A;
+        skipIn.Held = B::A;
+        (void)AlbwMenuHandleInput(liveShared, skipIn);
+        Require(!liveShared.Action.Pending,
+                "Pressing A while CutsceneSkipWaiting does not accidentally skip cutscene");
+        skipIn.Seconds = 20.1;
+        skipIn.Pressed = B::Plus;
+        skipIn.Held = B::Plus;
+        const auto skipRes = AlbwMenuHandleInput(liveShared, skipIn);
+        Require((skipRes.SwallowButtons & B::Plus) != 0U && liveShared.Action.Pending &&
+                    liveShared.Action.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip,
+                "Pressing (+) while CutsceneSkipWaiting queues ConfirmCutsceneSkip");
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.SkipBtnChangeStatePc &&
+                    kregs[0] == kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateMgrOffset &&
+                    kregs[1] == AlbwRuntimeHooks::kSkipBtnOutState,
+                "ConfirmCutsceneSkip invokes StateMgr<Cm_SkipB>::changeState(3=BtnOut)");
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.PauseMenuCalcOrigPc,
+                "ConfirmCutsceneSkip resume returns cleanly to PauseMenu::calc");
+        // Verify USA & JPN SkipBtnChangeStatePc addresses are non-zero and distinct.
+        Require(AlbwRuntimeHooks::kKnownBuilds[1].SkipBtnChangeStatePc == 0x0066F2B8U &&
+                    AlbwRuntimeHooks::kKnownBuilds[2].SkipBtnChangeStatePc == 0x00670FF0U,
+                "USA and JPN SkipBtnChangeStatePc addresses match verified disassembly");
+
+        // 7. Native Hyrule/Lorule Map Peek (Gm_MapSwitch):
+        //    Restore PlayerValid + overworld World = 0 + Gm_MapSwitch flags bit 6 (0x40).
+        constexpr uint32_t kMapSwitch = 0x0A290000U;
+        kinstaGame.Mem.MapRange(kMapSwitch, 0x100U);
+        kinstaGame.Mem.PutU8(kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateCurOffset, 0U);
+        kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
+        kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataHpOffset, 24U);
+        kinstaGame.Mem.PutU8(kMain + AlbwRuntimeHooks::kMainSystemStepCurOffset,
+                             AlbwRuntimeHooks::kMainSystemStepMap);
+        kinstaGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        kinstaGame.Mem.PutU32(kFMap + AlbwRuntimeHooks::kFieldMapSwitchOffset, kMapSwitch);
+        kinstaGame.Mem.PutU16(kMapSwitch + AlbwRuntimeHooks::kFieldMapSwitchFlagsOffset,
+                              AlbwRuntimeHooks::kFieldMapSwitchEnabledBit);
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapSwitchPeekingOffset, 1U);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(liveShared.Snapshot.MapSwitchAvailable && liveShared.Snapshot.MapSwitchPeeking,
+                "ReadUiNavigationState reads MapSwitchAvailable and MapSwitchPeeking from FieldMap");
+
+        // Open Full Map and hold Shield (guest R) -> continuous pass-through touch at (250, 184).
+        liveShared.Menu.Open = true;
+        liveShared.Menu.Tab = AlbwMenuTab::Map;
+        StarboardCtr::TitleOverlayInput peekIn{};
+        peekIn.Seconds = 21.0;
+        peekIn.LowerHudPresent = true;
+        peekIn.GuestPadValid = true;
+        peekIn.GlyphForGuestR = B::ZR;
+        peekIn.Held = B::ZR;
+        peekIn.GuestHeld = B::R;
+        const auto peekHold = AlbwMenuHandleInput(liveShared, peekIn);
+        Require(peekHold.GuestTouch && peekHold.GuestTouchX == kAlbwMapSwitchX &&
+                    peekHold.GuestTouchY == kAlbwMapSwitchY,
+                "Holding Shield button on overworld Full Map passes continuous touch to Gm_MapSwitch (250, 184)");
+        peekIn.Seconds = 21.05;
+        peekIn.Held = 0U;
+        peekIn.GuestHeld = 0U;
+        const auto peekRelease = AlbwMenuHandleInput(liveShared, peekIn);
+        Require(!peekRelease.GuestTouch,
+                "Releasing Shield button stops Gm_MapSwitch touch immediately");
+
         liveShared = {};
     }
 

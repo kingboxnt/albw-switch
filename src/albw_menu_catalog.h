@@ -94,6 +94,9 @@ struct AlbwGuestSnapshot {
     bool KinstaMapOpen = false;
     bool ItemTutorialActive = false;
     uint8_t MainSystemStep = 0U;
+    bool CutsceneSkipWaiting = false;
+    bool MapSwitchAvailable = false;
+    bool MapSwitchPeeking = false;
     bool MapPaneValid = false;
     uint8_t MapZoomState = 0xFFU;
     float MapPanePosX = 0.0F;

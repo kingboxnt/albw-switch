@@ -64,6 +64,7 @@ struct AlbwBuildInfo {
     uint32_t BorderPreloadTriggerCalcOrigPc = 0U;
     uint32_t DungeonMapVtable = 0U;
     uint32_t DungeonMapResetToPlayerFloorPc = 0U;
+    uint32_t SkipBtnChangeStatePc = 0U;
 };
 
 inline constexpr std::array<AlbwBuildInfo, 3> kAlbwKnownBuilds{{
@@ -117,6 +118,7 @@ inline constexpr std::array<AlbwBuildInfo, 3> kAlbwKnownBuilds{{
         0x004C5D00U, // BorderPreloadTrigger::calc
         0x006F2618U, // DungeonMap vtable
         0x00466AF0U, // DungeonMap::resetToPlayerFloor
+        0x0066F290U, // StateMgr<Cm_SkipB>::changeState
     },
     // North America v0 (CTR-P-BZLE, 00040000000EC300)
     {
@@ -168,6 +170,7 @@ inline constexpr std::array<AlbwBuildInfo, 3> kAlbwKnownBuilds{{
         0x004C5D28U, // BorderPreloadTrigger::calc
         0x006F2618U, // DungeonMap vtable
         0x00466B18U, // DungeonMap::resetToPlayerFloor
+        0x0066F2B8U, // StateMgr<Cm_SkipB>::changeState
     },
     // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
     {
@@ -219,6 +222,7 @@ inline constexpr std::array<AlbwBuildInfo, 3> kAlbwKnownBuilds{{
         0x004C7504U, // BorderPreloadTrigger::calc
         0x006F468CU, // DungeonMap vtable
         0x00468128U, // DungeonMap::resetToPlayerFloor
+        0x00670FF0U, // StateMgr<Cm_SkipB>::changeState
     },
 }};
 

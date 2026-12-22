@@ -462,7 +462,7 @@ jobs:
             brew install bison
             python3 -m venv "$WORK/venv"
             "$WORK/venv/bin/pip" install -q meson ninja mako
-            export PATH="$WORK/venv/bin:/opt/homebrew/opt/bison/bin:$PATH"
+            export PATH="$WORK/venv/bin:$(brew --prefix bison)/bin:$PATH"
             bash deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$WORK/uam-src"
             if [ ! -s "$UAM_BASE/arm64/lib/libuam.a" ]; then
               bash deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh "$WORK/uam-src" "$WORK/uam-arm64" "$UAM_BASE/arm64" --arch arm64

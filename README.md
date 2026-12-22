@@ -18,7 +18,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **Visuals** | Native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, adjustable Camera Distance, custom Tunic & Cap colours, and Hide HUD |
 | **Single-Screen UI** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees), outlined story subtitles, compact dialogue boxes, round corner minimap with rim markers, dedicated live **Full Map** (`-` or tap minimap) with Pin Edit and Fast Travel, and a paused **Items / Status / System** menu (`+`) |
 | **Controls** | Joy-Con and Pro Controller with custom button mapping (`ZL`/`ZR` Boots & Shield, `R`/`L` map zoom by default), handheld touchscreen, Switch keyboard (`swkbd`), and tuned HD Rumble |
-| **Extras** | Full multi-language support (follows Switch language or selectable in **System > Language** for Europe/US/Japan dumps across game & menus), instant save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
+| **Extras** | Full multi-language support (follows Switch language or selectable in **System > Language** for Europe/US/Japan dumps across game & menus), settings menus in 11 languages, instant save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
 
 ## What you need
 
@@ -50,7 +50,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | Input | Action |
 | --- | --- |
-| **Plus (`+`)** | Pause the game and open the **Items / Status / System** menu (**L** / **R** switch tabs; **B** or **+** resumes; **-** switches to the Map) |
+| **Plus (`+`)** | Pause the game and open the **Items / Status / System** menu (**L** / **R** switch tabs; **B** or **+** resumes; **-** switches to the Map); during skippable cutscenes, press **+** to show the Skip prompt and **+** again to skip |
 | **System** tab (in **+**) | **Continue**, open **Starboard Settings**, or **Return to Title** |
 | **Y / X** on Items | Assign the highlighted item to **Y** or **X** in one press |
 | **Minus (`-`)** or tap corner minimap | Open the live **Full Map** without pausing (**-** or **B** closes back into the minimap; **+** switches to the paused menu) |
@@ -59,6 +59,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | **X** on Map | Place a map pin directly at the pointer |
 | **R / L** on Map | Zoom in at the pointer (**R**) and zoom back out (**L**) (customisable in **Controls > Button mapping**) |
 | **Y** on Map (outdoors) | Open **Fast Travel** (Irene's Bell) directly inside the Map UI once unlocked (**A** to select a Weather Vane, **A** again to fly, **B** to cancel) |
+| **ZL / ZR** on Map (outdoors) | Toggle the **Maiamai Map** (**ZL**, once unlocked) and hold **ZR** to peek at the **Hyrule / Lorule** map (follows your Boots / Shield button mapping) |
 | Touchscreen in menus | Tap the corner minimap to open the Full Map; tap tabs, pills, and cards, or touch and drag the map directly |
 | **ZL / ZR** during play | **Pegasus Boots** (3DS **L**) and **Shield** (3DS **R**) (customisable in **Controls > Button mapping**) |
 | **R / L** during play | Zoom the corner minimap in (**R**) and back out (**L**) live outdoors |

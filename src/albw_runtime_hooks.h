@@ -187,6 +187,11 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kWarpTopUiNamePtrOffset = 0xBCU;
     static constexpr uint32_t kWarpTopUiAltNamePtrOffset = 0x148U;
     static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
+    static constexpr uint32_t kUiMgrSkipBtnOffset = 0x8CU;
+    static constexpr uint32_t kSkipBtnStateMgrOffset = 0x8CU;
+    static constexpr uint32_t kSkipBtnStateCurOffset = 0x90U;
+    static constexpr uint8_t kSkipBtnWaitState = 2U;
+    static constexpr uint8_t kSkipBtnOutState = 3U;
     static constexpr uint32_t kUiMgrPinMenuOffset = 0xA0U;
     static constexpr uint32_t kUiMgrDestinationIconsOffset = 0xB4U;
     static constexpr uint32_t kDestinationIconCount = 8U;
@@ -217,7 +222,11 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapStateMgrOffset = 0x158U;
     static constexpr uint32_t kFieldMapZoomCurOffset = 0x15CU;
     static constexpr uint32_t kFieldMapZoomTargetOffset = 0x15DU;
+    static constexpr uint32_t kFieldMapSwitchOffset = 0x214U;
+    static constexpr uint32_t kFieldMapSwitchFlagsOffset = 0x16U;
+    static constexpr uint16_t kFieldMapSwitchEnabledBit = 0x40U;
     static constexpr uint32_t kFieldMapPanPaneOffset = 0x21CU;
+    static constexpr uint32_t kFieldMapSwitchPeekingOffset = 0x244U;
     static constexpr uint32_t kUiWidgetCurStateOffset = 0x0DU;
     static constexpr uint32_t kUiWidgetNextStateOffset = 0x0EU;
     static constexpr uint32_t kWarpMapStateCurOffset = 0xCCU;
@@ -1011,6 +1020,23 @@ class AlbwRuntimeHooks {
             return true;
         }
 
+        if (req.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip) {
+            uint32_t skipBtn = 0U;
+            uint8_t skipCur = 0xFFU;
+            if (mBuild->SkipBtnChangeStatePc == 0U ||
+                !ReadU32(memory, uiMgr + kUiMgrSkipBtnOffset, skipBtn) || !IsValidHeapPtr(skipBtn) ||
+                !ReadU8(memory, skipBtn + kSkipBtnStateCurOffset, skipCur) ||
+                skipCur != kSkipBtnWaitState) {
+                return branchOrig();
+            }
+            saveCaller();
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->SkipBtnChangeStatePc,
+                              MenuActionStep::AfterMainSystemWarp,
+                              skipBtn + kSkipBtnStateMgrOffset, kSkipBtnOutState);
+            return true;
+        }
+
         if (req.Kind == AlbwMenuActionKind::OpenQuitConfirm) {
             uint8_t openA = 1U;
             uint8_t openB = 1U;
@@ -1515,6 +1541,7 @@ class AlbwRuntimeHooks {
         AlbwGuestSnapshot snapshot{};
         ++shared.Serial;
         if (!playerCtxValid) {
+            ReadCutsceneSkipState(memory, snapshot);
             shared.Snapshot = snapshot;
             shared.Request = {};
             PublishDiagnosticMarkers(snapshot, shared);
@@ -1717,10 +1744,27 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    void ReadCutsceneSkipState(Memory& memory, AlbwGuestSnapshot& snapshot) const noexcept {
+        if (mBuild->UiMgrStaticPtr == 0U) {
+            return;
+        }
+        uint32_t uiMgr = 0U;
+        uint32_t skipBtn = 0U;
+        uint8_t skipCur = 0U;
+        if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr) &&
+            ReadU32(memory, uiMgr + kUiMgrSkipBtnOffset, skipBtn) && IsValidHeapPtr(skipBtn) &&
+            ReadU8(memory, skipBtn + kSkipBtnStateCurOffset, skipCur) &&
+            skipCur == kSkipBtnWaitState) {
+            snapshot.CutsceneSkipWaiting = true;
+        }
+    }
+
+    template <typename Memory>
     void ReadUiNavigationState(Memory& memory, AlbwGuestSnapshot& snapshot) const noexcept {
         if (mBuild->UiMgrStaticPtr == 0U) {
             return;
         }
+        ReadCutsceneSkipState(memory, snapshot);
         uint32_t uiMgr = 0U;
         if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr)) {
             return;
@@ -1882,6 +1926,17 @@ class AlbwRuntimeHooks {
         uint8_t kinstaTut = 0U;
         if (ReadU8(memory, fieldMap + kFieldMapKinstaTutorialFlagOffset, kinstaTut) && kinstaTut != 0U) {
             snapshot.KinstaTutorialActive = true;
+        }
+        uint32_t mapSwitch = 0U;
+        uint16_t switchFlags = 0U;
+        if (ReadU32(memory, fieldMap + kFieldMapSwitchOffset, mapSwitch) && IsValidHeapPtr(mapSwitch) &&
+            ReadU16(memory, mapSwitch + kFieldMapSwitchFlagsOffset, switchFlags) &&
+            (switchFlags & kFieldMapSwitchEnabledBit) != 0U) {
+            snapshot.MapSwitchAvailable = true;
+            uint8_t peeking = 0U;
+            if (ReadU8(memory, fieldMap + kFieldMapSwitchPeekingOffset, peeking) && peeking != 0U) {
+                snapshot.MapSwitchPeeking = true;
+            }
         }
         if (!AlbwIsOverworld(snapshot.World) || snapshot.WarpActive) {
             return;

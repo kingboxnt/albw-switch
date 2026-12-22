@@ -59,6 +59,7 @@ enum class AlbwMenuActionKind : uint8_t {
     DeletePin = 8,
     OpenKinstaMap = 9,
     CloseKinstaMap = 10,
+    ConfirmCutsceneSkip = 11,
 };
 
 struct AlbwMenuActionRequest {
@@ -190,6 +191,7 @@ struct AlbwMenuLayout {
     StarboardCtr::TitleOverlayRect SwitchPill{};
     StarboardCtr::TitleOverlayRect BellPill{};
     StarboardCtr::TitleOverlayRect KinstaPromptPill{};
+    StarboardCtr::TitleOverlayRect CutsceneSkipPill{};
     // The 3 pause menu tabs: [0]=Items, [1]=Gear, [2]=System.
     std::array<StarboardCtr::TitleOverlayRect, 3> PauseTabs{};
     // System tab option cards: [0]=Continue, [1]=Settings, [2]=Return to Title.
@@ -269,10 +271,14 @@ struct AlbwMenuLayout {
     const float diameter = std::round(176.0F * s);
     layout.Minimap = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - diameter, diameter,
                       diameter};
-    const float promptW = std::round(196.0F * s);
+    const float promptW = std::round(146.0F * s);
     const float promptH = std::round(44.0F * s);
     layout.KinstaPromptPill = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - promptH,
                                promptW, promptH};
+    const float skipW = std::round(154.0F * s);
+    layout.CutsceneSkipPill = {width - std::round(width * 0.0375F) - skipW,
+                               height - std::round(height * 0.0375F) - promptH,
+                               skipW, promptH};
     return layout;
 }
 
@@ -540,8 +546,12 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
 [[nodiscard]] inline bool AlbwKinstaTutorialOverlayVisible(const AlbwMenuShared& shared) noexcept {
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const bool alive = snapshot.MaxHp == 0U || snapshot.Hp > 0U;
-    return !shared.Menu.Open && snapshot.PlayerValid && alive && snapshot.KinstaTutorialActive &&
-           !shared.Menu.LowerScreenShown;
+    return !shared.Menu.Open && snapshot.PlayerValid && alive && !shared.Menu.LowerScreenShown &&
+           (snapshot.KinstaTutorialActive || (snapshot.EventActive && snapshot.KinstaMapOpen));
+}
+
+[[nodiscard]] inline bool AlbwCutsceneSkipOverlayVisible(const AlbwMenuShared& shared) noexcept {
+    return !shared.Menu.Open && shared.Snapshot.CutsceneSkipWaiting && !shared.Menu.LowerScreenShown;
 }
 
 // One host frame of menu input. Pure: everything it reads and writes is in `shared`.
@@ -871,6 +881,25 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
 
     if (!menu.Open) {
         menu.KinstaTutorialOpened = false;
+        if (!input.Blocked && !input.LowerScreenShown && snapshot.CutsceneSkipWaiting) {
+            result.SwallowButtons = B::Plus;
+            bool tappedSkip = false;
+            if (pointerPressed) {
+                const AlbwMenuLayout layout =
+                    AlbwComputeMenuLayout(720.0F * menu.CanvasAspect, 720.0F, snapshot.World);
+                tappedSkip = AlbwRectContains(layout.CutsceneSkipPill,
+                                              input.PointerX * layout.Width,
+                                              input.PointerY * layout.Height);
+            }
+            if (tappedSkip) {
+                result.SwallowPointer = true;
+            }
+            if (!shared.Action.Pending &&
+                (((input.Pressed & B::Plus) != 0U) || tappedSkip)) {
+                shared.Action = {true, AlbwMenuActionKind::ConfirmCutsceneSkip, 0.0F, 0.0F, 0U};
+            }
+            return result;
+        }
         if (!input.Blocked && snapshot.PlayerValid && !dead && !snapshot.KinstaTutorialActive &&
             !snapshot.EventActive && snapshot.KinstaMapOpen && !shared.Action.Pending) {
             shared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
@@ -1461,6 +1490,18 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             // through so WarpMap confirms flight immediately (0x439768).
             result.SwallowButtons = kAllButtons & ~(B::A | B::B | B::Directions);
         }
+        if (!touching && !warpConfirmPassA && !warpMode && outdoors &&
+            !snapshot.PinMenuOpen && !snapshot.KinstaMapActive && !menu.KinstaTutorialOpened &&
+            snapshot.MapSwitchAvailable) {
+            const bool shieldHeld = input.GuestPadValid
+                                        ? ((input.GuestHeld & B::R) != 0U)
+                                        : ((input.Held & menu.ShieldGlyph) != 0U);
+            if (shieldHeld) {
+                touching = true;
+                touchX = static_cast<float>(kAlbwMapSwitchX);
+                touchY = static_cast<float>(kAlbwMapSwitchY);
+            }
+        }
         if (!touching && !warpConfirmPassA && (input.Held & B::A) != 0U) {
             if (!warpMode && snapshot.PinMenuOpen) {
                 AlbwInvertLowerPopupTouch(input, &touchX, &touchY);
@@ -1486,7 +1527,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         return Mode::Held;
     }
     return shared.Snapshot.PlayerValid &&
-                   (shared.Snapshot.KinstaTutorialActive || (menu.MinimapEnabled && !menu.HideHud))
+                   (shared.Snapshot.KinstaTutorialActive ||
+                    (shared.Snapshot.EventActive && shared.Snapshot.KinstaMapOpen) ||
+                    (menu.MinimapEnabled && !menu.HideHud))
                ? Mode::Fresh
                : Mode::AsShown;
 }
@@ -1518,7 +1561,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     }
     return shared.Menu.Open || shared.Menu.CloseToMinimap || shared.Snapshot.WarpTopUiActive ||
            AlbwMinimapUp(shared) || AlbwDungeonKeysHudVisible(shared) ||
-           AlbwKinstaTutorialOverlayVisible(shared);
+           AlbwKinstaTutorialOverlayVisible(shared) || AlbwCutsceneSkipOverlayVisible(shared);
 }
 
 
@@ -1532,6 +1575,8 @@ void DrawMenuFlight(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShar
 void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared);
 void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared,
                                double seconds);
+void DrawCutsceneSkipOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared,
+                             double seconds);
 
 } // namespace detail
 
@@ -1606,6 +1651,9 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
             if (AlbwKinstaTutorialOverlayVisible(shared)) {
                 detail::DrawKinstaTutorialOverlay(canvas, shared, seconds);
             }
+            if (AlbwCutsceneSkipOverlayVisible(shared)) {
+                detail::DrawCutsceneSkipOverlay(canvas, shared, seconds);
+            }
             if (shared.Snapshot.WarpTopUiActive) {
                 const float coverTop = std::round(canvas.Height() * 0.72F);
                 canvas.FillRect({0.0F, coverTop, canvas.Width(), canvas.Height() - coverTop},
@@ -1635,6 +1683,9 @@ struct AlbwChromeLabels {
     std::string_view Confirm;
     std::string_view FastTravel;
     std::string_view Maiamai;
+    std::string_view Skip;
+    std::string_view Hyrule;
+    std::string_view Lorule;
     std::string_view FlyHere;
     std::string_view SelectWeatherVane;
     std::string_view ZoomIn;

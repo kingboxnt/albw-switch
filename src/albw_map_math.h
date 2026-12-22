@@ -75,6 +75,8 @@ inline constexpr uint16_t kAlbwMapKinstaX = 24U;
 inline constexpr uint16_t kAlbwMapKinstaY = 77U;
 inline constexpr uint16_t kAlbwMapPinHolderX = 24U;
 inline constexpr uint16_t kAlbwMapPinHolderY = 130U;
+inline constexpr uint16_t kAlbwMapSwitchX = 250U;
+inline constexpr uint16_t kAlbwMapSwitchY = 184U;
 inline constexpr uint16_t kAlbwKinstaMapScrollBottom = 208U;
 
 inline constexpr float kAlbwMapCursorSpeed = 155.0F;
