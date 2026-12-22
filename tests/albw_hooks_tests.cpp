@@ -4446,7 +4446,11 @@ int main() {
         const auto& it = AlbwChromeLabelsForLanguage("it");
         const auto& nl = AlbwChromeLabelsForLanguage("nl");
         const auto& pt = AlbwChromeLabelsForLanguage("pt");
+        const auto& ru = AlbwChromeLabelsForLanguage("ru");
         const auto& ja = AlbwChromeLabelsForLanguage("ja");
+        const auto& ko = AlbwChromeLabelsForLanguage("ko");
+        const auto& zhHans = AlbwChromeLabelsForLanguage("zh-Hans");
+        const auto& zhHant = AlbwChromeLabelsForLanguage("zh-Hant");
         const auto& fb = AlbwChromeLabelsForLanguage("unknown");
         Require(en.Map == "Map" && en.Rented == "Rented" && en.SageRescued == "Sage Rescued" &&
                     en.BannerItemsFallback == "Equip your items." && en.BannerGearFallback == "View your gear.",
@@ -4468,16 +4472,35 @@ int main() {
                 "NL chrome labels");
         Require(pt.Map == "Mapa" && pt.Items == "Itens" && pt.Close == "Fechar" && !pt.BannerGearFallback.empty(),
                 "PT chrome labels");
+        Require(!ru.Map.empty() && ru.Map != en.Map && !ru.Items.empty() && ru.Items != en.Items &&
+                    !ru.Close.empty() && !ru.BannerItemsFallback.empty(),
+                "RU chrome labels");
         Require(!ja.Map.empty() && ja.Map != en.Map && !ja.Items.empty() && ja.Items != en.Items &&
                     !ja.Close.empty() && !ja.BannerItemsFallback.empty() && !ja.BannerGearFallback.empty(),
                 "JA chrome labels");
+        Require(!ko.Map.empty() && ko.Map != en.Map && !ko.Items.empty() && ko.Items != en.Items &&
+                    !ko.Close.empty() && !ko.BannerItemsFallback.empty(),
+                "KO chrome labels");
+        Require(!zhHans.Map.empty() && zhHans.Map != en.Map && !zhHans.Items.empty() && zhHans.Items != en.Items &&
+                    !zhHans.Close.empty() && !zhHans.BannerItemsFallback.empty(),
+                "zh-Hans chrome labels");
+        Require(!zhHant.Map.empty() && zhHant.Map != en.Map && !zhHant.Items.empty() && zhHant.Items != en.Items &&
+                    !zhHant.Close.empty() && !zhHant.BannerItemsFallback.empty() &&
+                    zhHant.Menu != zhHans.Menu,
+                "zh-Hant chrome labels");
         Require(fb.Map == en.Map && fb.Close == en.Close, "unknown language falls back to EN");
 
         const auto settingsProvider = MakeAlbwSettingsProvider();
         Require(settingsProvider.TranslateText != nullptr, "ALBW settings provider wires TranslateText");
+        Require(settingsProvider.ExtraGlyphText != nullptr &&
+                    settingsProvider.ExtraGlyphText("ko") != nullptr &&
+                    settingsProvider.ExtraGlyphText("zh-Hans") != nullptr &&
+                    settingsProvider.ExtraGlyphText("zh-Hant") != nullptr,
+                "ALBW settings provider wires CJK ExtraGlyphText");
         Require(settingsProvider.TranslateText("Tunic colour", "en") == nullptr,
                 "TranslateAlbwUiText returns nullptr for English");
-        constexpr std::array<std::string_view, 8> kLangs{"de", "fr", "es", "it", "nl", "pt", "ru", "ja"};
+        constexpr std::array<std::string_view, 11> kLangs{
+            "de", "fr", "es", "it", "nl", "pt", "ru", "ja", "ko", "zh-Hans", "zh-Hant"};
         constexpr std::array<std::string_view, 7> kKeys{
             "Tunic colour", "Cap colour", "Camera distance", "Minimap",
             "Infinite energy", "L (Boots)", "R (Shield)",
