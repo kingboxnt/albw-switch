@@ -216,7 +216,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "\xE9\xBA\xA6\xE9\xBA\xA6",
         "\xE8\xB7\xB3\xE8\xBF\x87",
         "\xE6\xB5\xB7\xE6\x8B\x89\xE9\xB2\x81",
-        "\xE6\xB4\x9B\xE9\xB2\x81",
+        "\xE6\xB4\x9B\xE6\x8B\x89\xE9\xB2\x81",
         "\xE9\xA3\x9E\xE5\xBE\x80\xE6\xAD\xA4\xE5\xA4\x84",
         "\xE9\x80\x89\xE6\x8B\xA9\xE9\xA3\x8E\xE5\x90\x91\xE6\xA0\x87",
         "\xE6\x94\xBE\xE5\xA4\xA7",
@@ -255,7 +255,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "\xE9\xBA\xA5\xE9\xBA\xA5",
         "\xE7\x95\xA5\xE9\x81\x8E",
         "\xE6\xB5\xB7\xE6\x8B\x89\xE9\xAD\xAF",
-        "\xE6\xB4\x9B\xE9\xAD\xAF",
+        "\xE6\xB4\x9B\xE6\x8B\x89\xE9\xAD\xAF",
         "\xE9\xA3\x9B\xE5\xBE\x80\xE6\xAD\xA4\xE8\x99\x95",
         "\xE9\x81\xB8\xE6\x93\x87\xE9\xA2\xA8\xE5\x90\x91\xE6\xA8\x99",
         "\xE6\x94\xBE\xE5\xA4\xA7",
@@ -1347,8 +1347,9 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                                        hy + 34.0F * s, maxRightTxt, palette.TextSoft, tr.EditPin);
                 } else if (!shared.Snapshot.KinstaMapActive) {
                     if (shared.Snapshot.MapSwitchAvailable) {
-                        const std::string_view otherWorld =
-                            (shared.Snapshot.World == 0) ? tr.Hyrule : tr.Lorule;
+                        const bool inLorule =
+                            (shared.Snapshot.World == 1 || shared.Snapshot.World == 3 || shared.Snapshot.World == 5);
+                        const std::string_view otherWorld = inLorule ? tr.Hyrule : tr.Lorule;
                         const uint32_t col =
                             shared.Snapshot.MapSwitchPeeking ? palette.Accent : palette.TextSoft;
                         canvas.ButtonGlyph(menu.ShieldGlyph, hx + 14.0F * s, hy - 34.0F * s, 24.0F * s);
