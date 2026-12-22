@@ -4850,16 +4850,17 @@ int main() {
         romfs.Add("/World/Byaml/FieldLight1_stage.byaml",
                   buildStageByaml({"fld_o_01", "fld_o_02_low"}));
         romfs.Add("/World/Byaml/FieldLight2_stage.byaml",
-                  buildStageByaml({"fld_o_02", "fld_o_01_low"}));
+                  buildStageByaml({"fld_o_02", "fld_o_01_low", "fld_o_03_low"}));
         romfs.Add("/World/Byaml/FieldLight3_stage.byaml", buildStageByaml({"fld_o_03"}));
         romfs.Add("/Archive/FieldLight1.szs",
                   buildTestSarc({{"World/MapActor/fld_o_01.bch", "FULL1_ORIG_MESH"},
                                  {"World/MapActor/fld_o_02_low.bch", "LOW2_STRIP"}}));
         romfs.Add("/Archive/FieldLight2.szs",
                   buildTestSarc({{"World/MapActor/fld_o_02.bch", "FULL2_DETAIL_MESH"},
-                                 {"World/MapActor/fld_o_01_low.bch", "LOW1_STRIP"}}));
+                                 {"World/MapActor/fld_o_01_low.bch", "LOW1_STRIP"},
+                                 {"World/MapActor/fld_o_03_low.bch", "LOW3_STRIP"}}));
         romfs.Add("/Archive/FieldLight3.szs",
-                  buildTestSarc({{"World/MapActor/fld_o_03.bch", "FULL3_NOLOW_MESH"}}));
+                  buildTestSarc({{"World/MapActor/fld_o_03.bch", "FULL3_DETAIL_MESH"}}));
 
         StarboardCtr::TitleRomFsReader reader{};
         reader.Context = &romfs;
@@ -4899,7 +4900,7 @@ int main() {
                 reinterpret_cast<const char*>(stage1Byaml->StaticData.data()),
                 stage1Byaml->StaticData.size());
             Require(byamlView.find("fld_o_03_low") != std::string_view::npos,
-                    "1-hop NO_LOW neighbour injected with _low suffix so ID=25 sets isLow=1");
+                    "missing 1-hop neighbour injected with _low suffix so ID=25 sets isLow=1");
             std::vector<uint8_t> genSzs;
             const bool genOk = area1Szs->LazyGenerator(
                 [&](uint64_t off, std::span<uint8_t> dst) -> bool {
@@ -4912,11 +4913,12 @@ int main() {
             Require(DecompressAlbwYaz0(genSzs, genSarc), "Synthesized FieldLight1.szs decompresses");
             const std::string_view sarcView(
                 reinterpret_cast<const char*>(genSarc.data()), genSarc.size());
-            Require(sarcView.find("FULL2_DETAIL_MESH") != std::string_view::npos &&
-                        sarcView.find("LOW2_STRIP") == std::string_view::npos,
-                    "1-hop cardinal stripped _low.bch upgraded in-place to full visual BCH");
-            Require(sarcView.find("FULL3_NOLOW_MESH") != std::string_view::npos,
-                    "1-hop NO_LOW full visual BCH injected into FieldLight1.szs");
+            Require(sarcView.find("LOW2_STRIP") != std::string_view::npos &&
+                        sarcView.find("FULL2_DETAIL_MESH") == std::string_view::npos,
+                    "existing vanilla _low.bch preserved verbatim without full BCH substitution");
+            Require(sarcView.find("LOW3_STRIP") != std::string_view::npos &&
+                        sarcView.find("FULL3_DETAIL_MESH") == std::string_view::npos,
+                    "missing 1-hop neighbour receives authentic _low.bch donor");
         }
     }
 
@@ -5015,6 +5017,54 @@ int main() {
                 "post-restore FOV zoom hook executes cleanly");
         Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
                 "NoteStateRestored snaps camera distance on frame 1");
+
+        // Outer overworld perimeter (e.g. NW Kakariko X=-120) smoothly tapers
+        // Very far (0.70x) toward 0.90x so no blue out-of-bounds strip shows.
+        const float edgeTan = nativeTan * (1.0F / 0.90F);
+        sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -120.0F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
+        for (int i = 0; i < 80; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - edgeTan) < 0.003F,
+                "Outer world perimeter gently tapers Very far FOV toward 0.90x");
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 0.0F);
+
+        // Title/FileSelect (UiMgr->MainSystem closed 0/0) and Demo (World=8)
+        // keep native 1.0x camera framing even when PlayerMgr is populated.
+        sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 8U);
+        for (int i = 0; i < 80; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - nativeTan) < 0.002F,
+                "Demo cutscene scene (World=8) resets camera zoom to native 1.0x");
+        sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        constexpr uint32_t kTestUiMgr = 0x08340000U;
+        constexpr uint32_t kTestMainSys = 0x08340400U;
+        sim.Mem.PutU32(sim.Build.UiMgrStaticPtr, kTestUiMgr);
+        sim.Mem.PutU32(kTestUiMgr + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kTestMainSys);
+        sim.Mem.PutU8(kTestMainSys + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 3U);
+        sim.Mem.PutU8(kTestMainSys + AlbwRuntimeHooks::kUiWidgetNextStateOffset, 3U);
+        hooks.NoteStateRestored();
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
+                "Open MainSystem (3/3) restores Very far gameplay zoom");
+        sim.Mem.PutU8(kTestMainSys + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 0U);
+        sim.Mem.PutU8(kTestMainSys + AlbwRuntimeHooks::kUiWidgetNextStateOffset, 0U);
+        for (int i = 0; i < 80; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - nativeTan) < 0.002F,
+                "Closed MainSystem (0/0 on Title/FileSelect) keeps native 1.0x zoom");
     }
 
     // Death (Hp == 0 with valid player) suppresses both lower HUD and AutoModal

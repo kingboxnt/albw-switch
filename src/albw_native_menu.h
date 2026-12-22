@@ -147,6 +147,11 @@ struct AlbwMenuState {
     // border-crossing discontinuity suppression.
     bool SmoothSourceValid = false;
     AlbwMinimapSource SmoothSource{};
+    bool SmoothPaneValid = false;
+    float SmoothPaneOriginX = 145.0F;
+    float SmoothPaneOriginY = 104.0F;
+    float SmoothPaneScaleX = kAlbwMapZoomOutScale;
+    float SmoothPaneScaleY = kAlbwMapZoomOutScale;
     int8_t SmoothSourceWorld = -1;
     uint8_t SmoothSourceJumpHold = 0U;
     uint8_t PinMenuTailFrames = 0U;
@@ -269,8 +274,9 @@ struct AlbwMenuLayout {
     layout.MapRect = {std::round(layout.Body.X + (layout.Body.W - mapW) * 0.5F), std::round(layout.Body.Y), mapW,
                       std::round(mapH)};
     const float diameter = std::round(176.0F * s);
-    layout.Minimap = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - diameter, diameter,
-                      diameter};
+    layout.Minimap = {std::round(width * 0.0375F),
+                      height - std::round(height * 0.0375F) - diameter - std::round(12.0F * s),
+                      diameter, diameter};
     const float promptW = std::round(146.0F * s);
     const float promptH = std::round(44.0F * s);
     layout.KinstaPromptPill = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - promptH,
@@ -608,6 +614,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 menu.ObjectiveCount = 0U;
             }
             menu.SmoothSourceValid = false;
+            menu.SmoothPaneValid = false;
         } else {
             if (AlbwIsOverworld(snapshot.World) && AlbwIsOverworld(menu.LastWorld) &&
                 snapshot.World != menu.LastWorld) {
@@ -615,6 +622,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 menu.Objectives = {};
                 menu.ObjectiveCount = 0U;
                 menu.SmoothSourceValid = false;
+                menu.SmoothPaneValid = false;
             }
             if (placement.Scale > 0.0F && std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ)) {
                 menu.Player = {true, placement.OriginX + snapshot.PosX * placement.Scale,
@@ -625,6 +633,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         }
         if (snapshot.World != menu.LastWorld) {
             menu.SmoothSourceValid = false;
+            menu.SmoothPaneValid = false;
             menu.LastWorld = snapshot.World;
         }
         // Keep legacy single-objective test assignments synced into menu.Objectives.

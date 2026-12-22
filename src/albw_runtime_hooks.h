@@ -2187,6 +2187,43 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    [[nodiscard]] bool IsTitleFileSelectOrDemo(Memory& memory) const noexcept {
+        if (mBuild == nullptr) {
+            return false;
+        }
+        uint32_t stageMgr = 0U;
+        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr)) {
+            uint8_t worldByte = 0xFFU;
+            if (ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldByte)) {
+                const auto world = static_cast<int8_t>(worldByte);
+                // StageMgr scene IDs 8 (Demo) and 38 (TestDemo) are dedicated
+                // scripted cutscenes that should always keep native 1.0x zoom.
+                if (world == 8 || world == 38) {
+                    return true;
+                }
+            }
+        }
+        if (mBuild->UiMgrStaticPtr != 0U) {
+            uint32_t uiMgr = 0U;
+            uint32_t mainSys = 0U;
+            uint8_t cur = 0U;
+            uint8_t nxt = 0U;
+            if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr) &&
+                ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) && IsValidHeapPtr(mainSys) &&
+                ReadU8(memory, mainSys + kUiWidgetCurStateOffset, cur) &&
+                ReadU8(memory, mainSys + kUiWidgetNextStateOffset, nxt) &&
+                cur == 0U && nxt == 0U) {
+                // During the Title flyover and File Select screens, PlayerMgr
+                // is already populated on FieldLight while MainSystem remains
+                // closed (0/0). Keep native 1.0x framing so intro flyovers
+                // never expose out-of-bounds edges.
+                return true;
+            }
+        }
+        return false;
+    }
+
+    template <typename Memory>
     [[nodiscard]] bool IsOctoballDerbyStage(Memory& memory) const noexcept {
         uint32_t stageMgr = 0U;
         if (!ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) || !IsValidHeapPtr(stageMgr)) {
@@ -2259,7 +2296,8 @@ class AlbwRuntimeHooks {
         // Because ApplyCameraFovZoom keeps LookAtCamera::Pos at exact vanilla
         // 3D depth, wall-merge never clips opposing walls.
         PlayerContext playerCtx{};
-        const bool inTitleOrMenu = !ReadValidPlayerContext(memory, playerCtx);
+        const bool playerCtxOk = ReadValidPlayerContext(memory, playerCtx);
+        const bool inTitleOrMenu = !playerCtxOk || IsTitleFileSelectOrDemo(memory);
         const bool autoResetToNormal =
             inTitleOrMenu ||
             IsOctoballDerbyStage(memory);
@@ -2268,10 +2306,40 @@ class AlbwRuntimeHooks {
             ++mStats.CameraZoomAutoResetCalls;
         }
 
-        const float safeZoom =
+        float safeZoom =
             (std::isfinite(mActiveTargetZoom) && mActiveTargetZoom > 0.1F)
                 ? mActiveTargetZoom
                 : 1.0F;
+        // Gently ease very wide camera presets (e.g. Very far 0.70x) toward
+        // 0.90x only within the outermost 26 units of the Hyrule/Lorule world
+        // perimeter (X, Z in [-128, +128]) where no neighbouring terrain exists
+        // beyond Nintendo's border cliffs, eliminating blue outer-edge strips.
+        constexpr float kWorldHalfExtent = 128.0F;
+        constexpr float kEdgeTaperStart = 26.0F;
+        constexpr float kEdgeTaperSpan = 16.0F;
+        constexpr float kEdgeMinZoom = 0.90F;
+        if (!autoResetToNormal && playerCtxOk && safeZoom < kEdgeMinZoom &&
+            IsOverworldStage(memory)) {
+            uint32_t posXBits = 0U;
+            uint32_t posZBits = 0U;
+            if (ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset, posXBits) &&
+                ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset + 8U, posZBits)) {
+                const float posX = std::bit_cast<float>(posXBits);
+                const float posZ = std::bit_cast<float>(posZBits);
+                if (std::isfinite(posX) && std::isfinite(posZ) &&
+                    std::fabs(posX) <= kWorldHalfExtent + 4.0F &&
+                    std::fabs(posZ) <= kWorldHalfExtent + 4.0F) {
+                    const float edgeDist =
+                        std::min(kWorldHalfExtent - std::fabs(posX),
+                                 kWorldHalfExtent - std::fabs(posZ));
+                    if (edgeDist < kEdgeTaperStart) {
+                        const float t = std::clamp((kEdgeTaperStart - edgeDist) / kEdgeTaperSpan, 0.0F, 1.0F);
+                        const float w = t * t * (3.0F - 2.0F * t);
+                        safeZoom += (kEdgeMinZoom - safeZoom) * w;
+                    }
+                }
+            }
+        }
         const float targetDistScale = autoResetToNormal ? 1.0F : (1.0F / safeZoom);
 
         if (inTitleOrMenu) {

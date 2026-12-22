@@ -1629,10 +1629,12 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         snapshot.MapPaneValid && AlbwIsOverworld(snapshot.World) && snapshot.PlayerValid &&
         std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ);
     AlbwMinimapSource source = AlbwMinimapSourceForSnapshot(shared.Menu, snapshot, 42.0F);
+    AlbwRenderedMapPane renderedPane = AlbwResolveRenderedMapPane(view, snapshot);
     // Guard against 1-frame overworld area-border discontinuities (e.g. crossing
     // into Kakariko where guest map pane / lower marks transiently reset for 1
-    // frame): hold the last clean crop for up to 3 frames on the same world
-    // outside active zoom transitions.
+    // frame): hold both the last clean crop AND renderedPane in lockstep for up
+    // to 3 frames on the same world outside active zoom transitions so the
+    // out-of-bounds mask never flashes across the minimap.
     const bool activeZoomTransition =
         view.IsZoomTransition() || snapshot.MapZoomState == 1U || snapshot.MapZoomState == 3U;
     if (shared.Menu.SmoothSourceValid && shared.Menu.SmoothSourceWorld == snapshot.World &&
@@ -1644,9 +1646,21 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         const float nextCx = 0.5F * (source.Left + source.Right);
         const float nextCy = 0.5F * (source.Top + source.Bottom);
         const float jump = std::hypot(nextCx - prevCx, nextCy - prevCy);
-        if ((jump > 36.0F || std::fabs(nextSpan - prevSpan) > 18.0F) &&
+        const bool paneJump =
+            shared.Menu.SmoothPaneValid &&
+            (std::hypot(renderedPane.OriginX - shared.Menu.SmoothPaneOriginX,
+                        renderedPane.OriginY - shared.Menu.SmoothPaneOriginY) > 24.0F ||
+             std::fabs(renderedPane.ScaleX - shared.Menu.SmoothPaneScaleX) > 0.20F ||
+             std::fabs(renderedPane.ScaleY - shared.Menu.SmoothPaneScaleY) > 0.20F);
+        if ((jump > 36.0F || std::fabs(nextSpan - prevSpan) > 18.0F || paneJump) &&
             shared.Menu.SmoothSourceJumpHold < 3U) {
             source = shared.Menu.SmoothSource;
+            if (shared.Menu.SmoothPaneValid) {
+                renderedPane.OriginX = shared.Menu.SmoothPaneOriginX;
+                renderedPane.OriginY = shared.Menu.SmoothPaneOriginY;
+                renderedPane.ScaleX = shared.Menu.SmoothPaneScaleX;
+                renderedPane.ScaleY = shared.Menu.SmoothPaneScaleY;
+            }
             ++shared.Menu.SmoothSourceJumpHold;
         } else {
             shared.Menu.SmoothSourceJumpHold = 0U;
@@ -1692,6 +1706,11 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         }
     }
     shared.Menu.SmoothSource = source;
+    shared.Menu.SmoothPaneOriginX = renderedPane.OriginX;
+    shared.Menu.SmoothPaneOriginY = renderedPane.OriginY;
+    shared.Menu.SmoothPaneScaleX = renderedPane.ScaleX;
+    shared.Menu.SmoothPaneScaleY = renderedPane.ScaleY;
+    shared.Menu.SmoothPaneValid = true;
     shared.Menu.SmoothSourceWorld = snapshot.World;
     shared.Menu.SmoothSourceValid = true;
 
@@ -1707,7 +1726,6 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     const float cx = x + radius;
     const float cy = y + radius;
     const float span = source.Right - source.Left;
-    const AlbwRenderedMapPane renderedPane = AlbwResolveRenderedMapPane(view, snapshot);
     if ((useExactPane || player.Known) && span > 0.0F) {
         float validLeft = static_cast<float>(placement.Left);
         float validTop = static_cast<float>(placement.Top);

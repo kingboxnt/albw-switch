@@ -22,21 +22,14 @@ constexpr uint32_t kSarcDefaultHashKey = 0x65U;
 constexpr uint32_t kSarcEntryAlign = 128U;
 // With 96 MiB CTR Memory Mode 2 + Res:Root expanded to 50.375 MiB (+24 MiB),
 // each ping-pong Res:Stage0/1 area heap is ~16.915 MiB.
-// 1-hop cardinal (edge-sharing) neighbours are seen 15-18 units deep at Very
-// far (0.70F), past Nintendo's ~8-unit border-only _low.bch strip, so they
-// receive the full visual BCH under "<main>_low.bch". Diagonal (corner-touching)
-// neighbours only touch the extreme screen corner and keep lightweight _low.bch
-// (falling back to full BCH only when an area ships no _low variant). Skipping
-// 2-hop neighbours and compressing with fast Yaz0 cuts archive sizes, model
-// counts, and border texture loads by 2-4x compared to 1-hop+2-hop store-Yaz0.
+// Inject only Nintendo's purpose-built 1-hop "_low.bch" models (never
+// substituting full visual BCHs under isLow=1, which lack full-area MapActor
+// visibility/script setup and explode submesh counts near Kakariko/Castle).
+// Store-mode Yaz0 synthesizes merged archives in <1 ms (eliminating 45-66 ms
+// synchronous hash-compression stalls on region crossings) and decodes via
+// native Yaz0 HLE at memcpy speed.
 constexpr uint64_t kMaxExpandedAreaSarcBytes = 10'500'000ULL;
 constexpr float kMaxNeighbourGapUnits = 2.0F; // Direct edge/corner (1-hop) neighbours
-// Diagonal (corner-touching) neighbours whose Nintendo _low.bch is heavily
-// cropped (< 100 KB) leave corner blue voids at Very far (0.70F), while their
-// full visual BCHs (<= 650 KB, typically 0-4 textures) are cheap enough to
-// upgrade without pulling in 1-2 MB village/castle meshes diagonally.
-constexpr uint32_t kStrippedDiagLowMaxBytes = 100U * 1024U;
-constexpr uint32_t kCheapDiagFullMaxBytes = 650U * 1024U;
 constexpr size_t kSzsHeaderProbeBytes = 8192U;
 constexpr size_t kSzsHeaderDecompProbeBytes = 4096U;
 
@@ -719,19 +712,13 @@ bool SynthesizeMergedSzs(const StarboardCtr::TitleRomFsReadRangeFn& readBaseRang
         }
     }
 
-    // Fast hash-table Yaz0 compression runs off-thread inside the async RomFS
-    // warm worker, keeping synthesized archives ~1.5-2.5 MB (close to vanilla
-    // .szs sizes) so guest 16 KB ReadFile loops finish in ~100 calls instead of
-    // ~900 and Yaz0 HLE decodes in <1 ms.
-    if (!CompressAlbwYaz0Fast(newSarc, outBytes, expectedVirtualSize)) {
+    // Store-mode Yaz0 synthesizes in <1 ms on Switch Cortex-A57 (avoiding
+    // 45-66 ms synchronous hash-compression stalls during region crossings)
+    // and decodes in <0.5 ms through native Yaz0 HLE.
+    EncodeAlbwYaz0Store(newSarc, outBytes);
+    if (outBytes.size() != expectedVirtualSize) {
         return false;
     }
-    if (outBytes.size() > expectedVirtualSize) {
-        return false;
-    }
-    // Zero-pad tail to the deterministic virtual RomFS file size; sead::SZSDecompressor
-    // stops as soon as decoded bytes reach the exact uncompressed size in the Yaz0 header.
-    outBytes.resize(static_cast<size_t>(expectedVirtualSize), 0U);
     return true;
 }
 
@@ -783,6 +770,9 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
         float PosX = 0.0F;
         float PosY = 0.0F;
         float PosZ = 0.0F;
+        float MainOffX = 0.0F;
+        float MainOffY = 0.0F;
+        float MainOffZ = 0.0F;
         float HalfX = 16.0F;
         float HalfZ = 16.0F;
         std::string MainFld;
@@ -804,7 +794,6 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
         uint64_t SzsSize = 0U;
     };
     std::unordered_map<std::string, DonorInfo> donorByLowName;
-    std::unordered_map<std::string, DonorInfo> donorByFullName;
 
     for (const auto& entry : setArr->ArrayItems) {
         const ByamlNode* nmeNode = entry.Find("NME");
@@ -845,6 +834,13 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
                         info.ExistingLows.insert(s);
                     } else if (info.MainFld.empty()) {
                         info.MainFld = s;
+                        if (const ByamlNode* srt = obj.Find("SRT");
+                            srt != nullptr && srt->Type == ByamlType::Array &&
+                            srt->ArrayItems.size() >= 9U) {
+                            info.MainOffX = srt->ArrayItems[6].AsFloat();
+                            info.MainOffY = srt->ArrayItems[7].AsFloat();
+                            info.MainOffZ = srt->ArrayItems[8].AsFloat();
+                        }
                     }
                 }
             }
@@ -880,39 +876,19 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
                         }
                     }
                 }
-                // Record this area's own full visual BCH as a fallback donor for
-                // areas that do not ship a dedicated _low.bch in RomFS.
-                if (!donorByFullName.contains(info.MainFld)) {
-                    const std::string fullBchPath = "World/MapActor/" + info.MainFld + ".bch";
-                    const uint32_t fullHash = CalcAlbwSarcHash(fullBchPath, info.SarcHdr.HashKey);
-                    for (const auto& node : info.SarcHdr.Nodes) {
-                        if (node.Hash == fullHash && node.DataEnd > node.DataStart) {
-                            donorByFullName.emplace(
-                                info.MainFld,
-                                DonorInfo{fullHash, node.DataEnd - node.DataStart, info.SzsOffset, info.SzsSize});
-                            break;
-                        }
-                    }
-                }
             }
         }
         areas.push_back(std::move(info));
     }
 
-    // For each area, handle 1-hop direct neighbours (gap <= 2 units):
-    //  - Cardinal (edge-sharing) neighbours (gapX < -2 || gapZ < -2): supply
-    //    the FULL visual BCH under "<other.MainFld>_low.bch" (upgrading
-    //    Nintendo's cropped border-only _low.bch in-place if already present)
-    //    so Very far (0.70F) never sees into hollow _low centers.
-    //  - Diagonal (corner-touching) neighbours: keep/inject lightweight
-    //    _low.bch, falling back to full visual BCH only for the few areas
-    //    that ship no _low.bch in RomFS.
-    // Keeping the "_low" name preserves ALBW's native isLow=1 path (no KCL
-    // collision or lighting/env overrides).
+    // For each area, inject missing 1-hop direct neighbours (gap <= 2 units)
+    // using Nintendo's authentic lightweight "<other.MainFld>_low.bch" donor.
+    // Existing vanilla _low.bch models are kept verbatim, and full visual BCHs
+    // are never substituted under isLow=1 (full models contain unhidden
+    // conditional/occluder submeshes and 400+ submeshes that cause floating
+    // planes and guest CPU spikes).
     size_t patchedStageCount = 0U;
     size_t injectedTotal = 0U;
-    size_t upgradedCardinalTotal = 0U;
-    size_t injectedFallbackTotal = 0U;
     for (size_t i = 0U; i < areas.size(); ++i) {
         const AreaInfo& self = areas[i];
         if (!self.HasSarcHdr) {
@@ -921,12 +897,12 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
         struct Candidate {
             bool IsCardinal = false;
             float DistSq = 0.0F;
-            bool NeedsByamlInsert = true;
-            bool IsFullDonor = false;
             AlbwLowNeighbourInjection Inj;
             ExtraSarcEntrySpec SarcSpec;
         };
         std::vector<Candidate> candidates;
+        const float selfWorldX = self.PosX + self.MainOffX;
+        const float selfWorldZ = self.PosZ + self.MainOffZ;
         for (size_t j = 0U; j < areas.size(); ++j) {
             if (i == j) {
                 continue;
@@ -935,9 +911,11 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
             if (other.MainFld == self.MainFld) {
                 continue;
             }
-            const float dx = other.PosX - self.PosX;
-            const float dy = other.PosY - self.PosY;
-            const float dz = other.PosZ - self.PosZ;
+            const float otherWorldX = other.PosX + other.MainOffX;
+            const float otherWorldY = other.PosY + other.MainOffY;
+            const float otherWorldZ = other.PosZ + other.MainOffZ;
+            const float dx = otherWorldX - selfWorldX;
+            const float dz = otherWorldZ - selfWorldZ;
             const float gapX = std::fabs(dx) - (self.HalfX + other.HalfX);
             const float gapZ = std::fabs(dz) - (self.HalfZ + other.HalfZ);
             if (gapX > kMaxNeighbourGapUnits || gapZ > kMaxNeighbourGapUnits) {
@@ -950,55 +928,24 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
             const bool isCardinal =
                 (gapX < -kMaxNeighbourGapUnits || gapZ < -kMaxNeighbourGapUnits);
             const std::string lowName = other.MainFld + "_low";
-            const bool alreadyHasLow = self.ExistingLows.contains(lowName);
+            if (self.ExistingLows.contains(lowName)) {
+                continue;
+            }
+            const auto lowIt = donorByLowName.find(lowName);
+            if (lowIt == donorByLowName.end()) {
+                continue;
+            }
+            const DonorInfo& donor = lowIt->second;
             const uint32_t targetLowHash =
                 CalcAlbwSarcHash("World/MapActor/" + lowName + ".bch", self.SarcHdr.HashKey);
-
-            DonorInfo donor{};
-            bool isFullDonor = false;
-            if (isCardinal) {
-                if (const auto fullIt = donorByFullName.find(other.MainFld);
-                    fullIt != donorByFullName.end()) {
-                    donor = fullIt->second;
-                    isFullDonor = true;
-                } else if (!alreadyHasLow) {
-                    if (const auto lowIt = donorByLowName.find(lowName);
-                        lowIt != donorByLowName.end()) {
-                        donor = lowIt->second;
-                    } else {
-                        continue;
-                    }
-                } else {
-                    continue;
-                }
-            } else {
-                const auto lowIt = donorByLowName.find(lowName);
-                const auto fullIt = donorByFullName.find(other.MainFld);
-                const bool strippedLow =
-                    (lowIt != donorByLowName.end() &&
-                     lowIt->second.ByteLength < kStrippedDiagLowMaxBytes &&
-                     fullIt != donorByFullName.end() &&
-                     fullIt->second.ByteLength <= kCheapDiagFullMaxBytes);
-                if (strippedLow) {
-                    donor = fullIt->second;
-                    isFullDonor = true;
-                } else if (alreadyHasLow) {
-                    continue;
-                } else if (lowIt != donorByLowName.end()) {
-                    donor = lowIt->second;
-                } else if (fullIt != donorByFullName.end()) {
-                    donor = fullIt->second;
-                    isFullDonor = true;
-                } else {
-                    continue;
-                }
-            }
+            // Stage coordinates are relative to self.Pos (not self.Pos + MainOff).
+            const float relX = otherWorldX - self.PosX;
+            const float relY = otherWorldY - self.PosY;
+            const float relZ = otherWorldZ - self.PosZ;
             candidates.push_back({
                 isCardinal,
                 dx * dx + dz * dz,
-                !alreadyHasLow,
-                isFullDonor,
-                AlbwLowNeighbourInjection{lowName, dx, dy, dz},
+                AlbwLowNeighbourInjection{lowName, relX, relY, relZ},
                 ExtraSarcEntrySpec{targetLowHash, donor.Hash, donor.ByteLength,
                                    donor.SzsOffset, donor.SzsSize},
             });
@@ -1016,7 +963,6 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
         std::vector<AlbwLowNeighbourInjection> chosenInj;
         std::vector<ExtraSarcEntrySpec> chosenSarc;
         uint32_t acceptedSarcUncomp = ComputeMergedSarcUncompressedSize(self.SarcHdr, chosenSarc);
-        uint64_t addedRawBytes = 0ULL;
         for (const auto& cand : candidates) {
             std::vector<ExtraSarcEntrySpec> trial = chosenSarc;
             trial.push_back(cand.SarcSpec);
@@ -1024,18 +970,10 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
             if (trialUncomp > kMaxExpandedAreaSarcBytes) {
                 continue;
             }
-            if (cand.NeedsByamlInsert) {
-                chosenInj.push_back(cand.Inj);
-            }
+            chosenInj.push_back(cand.Inj);
             chosenSarc = std::move(trial);
             acceptedSarcUncomp = trialUncomp;
-            addedRawBytes += cand.SarcSpec.ByteLength;
             lowCache->WantedLowHashes.insert(cand.SarcSpec.SourceHash);
-            if (cand.IsCardinal && cand.IsFullDonor) {
-                ++upgradedCardinalTotal;
-            } else if (cand.IsFullDonor) {
-                ++injectedFallbackTotal;
-            }
         }
         if (chosenSarc.empty()) {
             continue;
@@ -1053,8 +991,7 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
             outFiles.push_back(std::move(byamlFile));
         }
 
-        const uint64_t expectedVirtualSize =
-            CalcAlbwYaz0CompressedBudgetSize(self.SzsSize, addedRawBytes, acceptedSarcUncomp);
+        const uint64_t expectedVirtualSize = CalcAlbwYaz0StoreSize(acceptedSarcUncomp);
         const uint64_t baseOff = self.SzsOffset;
         const uint64_t baseSz = self.SzsSize;
         StarboardCtr::TitleVirtualRomFsFile szsFile;
@@ -1074,9 +1011,9 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
     }
     if (patchedStageCount > 0U) {
         std::fprintf(stderr,
-                     "ALBW_OVERWORLD_LOD world=%.*s patched_areas=%zu injected_models=%zu cardinal_full=%zu diag_fallback_full=%zu\n",
+                     "ALBW_OVERWORLD_LOD world=%.*s patched_areas=%zu injected_low_models=%zu\n",
                      static_cast<int>(worldPrefix.size()), worldPrefix.data(),
-                     patchedStageCount, injectedTotal, upgradedCardinalTotal, injectedFallbackTotal);
+                     patchedStageCount, injectedTotal);
     }
 }
 
