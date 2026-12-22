@@ -80,6 +80,7 @@ struct AlbwGuestSnapshot {
     bool WarpActive = false;
     bool WarpConfirmActive = false;
     bool WarpTopUiActive = false;
+    bool CanFastTravel = true;
     uint8_t WarpMapState = 0U;
     uint8_t WarpUnlockedCount = 0U;
     int16_t WarpSelectedVane = -1;

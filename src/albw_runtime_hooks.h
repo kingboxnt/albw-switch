@@ -114,6 +114,18 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kLookAtToGameCameraDelta = 0x114U;
     static constexpr uint32_t kLookAtPosOffset = 0x34U;
     static constexpr uint32_t kLookAtAtOffset = 0x40U;
+    // GameCamera embeds sead::PerspectiveProjection at +0x10:
+    // +0x04 mDirty (u8), +0x05 mDeviceDirty (u8), +0x94 mNear (f32), +0x98 mFar (f32),
+    // +0x9C mAngle (f32 rad), +0xA0 mFovySin, +0xA4 mFovyCos, +0xA8 mFovyTan.
+    static constexpr uint32_t kGameCameraProjDirtyOffset = 0x14U;
+    static constexpr uint32_t kGameCameraProjDeviceDirtyOffset = 0x15U;
+    static constexpr uint32_t kGameCameraProjNearOffset = 0xA4U;
+    static constexpr uint32_t kGameCameraProjFarOffset = 0xA8U;
+    static constexpr uint32_t kGameCameraProjAngleOffset = 0xACU;
+    static constexpr uint32_t kGameCameraProjSinOffset = 0xB0U;
+    static constexpr uint32_t kGameCameraProjCosOffset = 0xB4U;
+    static constexpr uint32_t kGameCameraProjTanOffset = 0xB8U;
+    static constexpr uint32_t kGameCameraFovyDegOffset = 0xE8U;
     static constexpr uint32_t kGameCameraStateMgrOffset = 0x1C8U;
     static constexpr uint32_t kCameraStateMgrNormalOffset = 0xE24U;
     static constexpr uint32_t kCameraStateMgrCurrentOffset = 0xE34U;
@@ -397,6 +409,8 @@ class AlbwRuntimeHooks {
         mPreloadLastWorld = -1;
         mPreloadLastArea = -1;
         mSmoothDistScale = 1.0F;
+        mCameraZoomSnapNextGameplay = false;
+        mCameraFovModified = false;
         mInvincibleWasApplied = false;
         ResetRumbleState();
     }
@@ -407,6 +421,7 @@ class AlbwRuntimeHooks {
         mActiveTargetZoom = config.TargetCameraZoom();
 
         if (!EnsureSignatureChecked(memory) || mBuild == nullptr) {
+            mCameraZoomSnapNextGameplay = true;
             detail::MenuShared().Snapshot.PlayerValid = false;
             ++detail::MenuShared().Serial;
             return;
@@ -429,7 +444,7 @@ class AlbwRuntimeHooks {
         //    savestate while Normal is selected.
         const bool wantCameraZoomHook =
             (std::fabs(mActiveTargetZoom - 1.0F) >= kCameraZoomSnapEpsilon) ||
-            !IsZoomSettledAtNormal();
+            !IsZoomSettledAtNormal() || mCameraFovModified;
         PatchSlotIfMatched(memory, mBuild->LookAtCameraDoUpdateMatrixSlot,
                            mBuild->LookAtCameraDoUpdateMatrixOrigPc, kCameraZoomHookPc,
                            wantCameraZoomHook, mStats.CameraZoomHookPatched);
@@ -450,6 +465,9 @@ class AlbwRuntimeHooks {
 
         PlayerContext playerCtx{};
         const bool playerCtxValid = ReadValidPlayerContext(memory, playerCtx);
+        if (!playerCtxValid) {
+            mCameraZoomSnapNextGameplay = true;
+        }
         const bool hasPlayerCtx = needPlayerCtx && playerCtxValid;
 
         // 0. Native menu / minimap: read what they show, apply a queued Y / X
@@ -941,12 +959,14 @@ class AlbwRuntimeHooks {
 
         case MenuActionStep::AfterCanOpenWarp: {
             if (state.r[0] == 0U) {
+                detail::MenuShared().WarpRejected = true;
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
             uint32_t playerMgr = 0U;
             if (!ReadU32(memory, mBuild->PlayerMgrStaticPtr, playerMgr) ||
                 !IsValidHeapPtr(playerMgr)) {
+                detail::MenuShared().WarpRejected = true;
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
@@ -957,6 +977,7 @@ class AlbwRuntimeHooks {
 
         case MenuActionStep::AfterWarpIsAllowed:
             if (state.r[0] == 0U) {
+                detail::MenuShared().WarpRejected = true;
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
@@ -1449,6 +1470,7 @@ class AlbwRuntimeHooks {
         snapshot.Hp = ctx.Hp;
         snapshot.MaxHp = ctx.MaxHp;
         snapshot.PlayerValid = true;
+        snapshot.CanFastTravel = ReadCanFastTravel(memory, ctx);
         snapshot.EventActive = IsCutsceneOrEventActive(memory) || IsSpecialCameraActive(memory);
         uint32_t stageMgr = 0U;
         if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr)) {
@@ -1495,6 +1517,66 @@ class AlbwRuntimeHooks {
         UpdateZoomedFieldMapFollow(memory, snapshot, shared);
         shared.Snapshot = snapshot;
         PublishDiagnosticMarkers(snapshot, shared);
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool ReadCanFastTravel(Memory& memory, const PlayerContext& ctx) const noexcept {
+        // Mirror ALBW's native PlayerMgr::tryUseBell (0x290490 EUR) + UiMgr::canOpenMenu
+        // so Fast Travel is hidden and disabled whenever Irene's Bell is blocked
+        // (swimming, wall-merged, mid-air, climbing, or during modal UI).
+        if (mBuild == nullptr || mBuild->PlayerMgrTryUseBellPc == 0U) {
+            return true;
+        }
+        uint32_t ldrIns = 0U;
+        if (!ReadU32(memory, mBuild->PlayerMgrTryUseBellPc + 0x20U, ldrIns) ||
+            (ldrIns & 0xFFFFF000U) != 0xE59F1000U) {
+            // Host unit-test memory without guest code image: default to allowed.
+            return true;
+        }
+        const uint32_t litAddr = mBuild->PlayerMgrTryUseBellPc + 0x28U + (ldrIns & 0xFFFU);
+        uint32_t actionTableAddr = 0U;
+        if (!ReadU32(memory, litAddr, actionTableAddr) || actionTableAddr < 0x00100000U) {
+            return true;
+        }
+        uint8_t canUseBell = 0U;
+        if (!ReadU8(memory, ctx.PlayerAction + 0xCEU, canUseBell) || canUseBell == 0U) {
+            return false;
+        }
+        int16_t actionId = 0;
+        if (!ReadS16(memory, ctx.PlayerAction + kPlayerActionIdOffset, actionId) || actionId < 0) {
+            return false;
+        }
+        uint32_t actionFlags = 0U;
+        if (!ReadU32(memory, actionTableAddr + (static_cast<uint32_t>(actionId) << 4U) + 4U, actionFlags) ||
+            (actionFlags & 0x10000U) == 0U) {
+            return false;
+        }
+        uint32_t groundObj = 0U;
+        if (!ReadU32(memory, ctx.PlayerAction + 0x1CU, groundObj) || !IsValidHeapPtr(groundObj)) {
+            return false;
+        }
+        uint8_t groundFlags = 0U;
+        uint8_t groundAlt = 0U;
+        if (!ReadU8(memory, groundObj + 0x324U, groundFlags) ||
+            !ReadU8(memory, groundObj + 0x168U, groundAlt) ||
+            ((groundFlags & 0x09U) == 0U && groundAlt == 0U)) {
+            return false;
+        }
+        if (mBuild->UiMgrStaticPtr != 0U) {
+            uint32_t uiMgr = 0U;
+            if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr)) {
+                uint32_t blocker = 0U;
+                if (ReadU32(memory, uiMgr + 0xA0U, blocker) && IsValidHeapPtr(blocker)) {
+                    uint8_t s0 = 0U;
+                    uint8_t s1 = 0U;
+                    if (ReadU8(memory, blocker + 13U, s0) && ReadU8(memory, blocker + 14U, s1) &&
+                        (s0 != 0U || s1 != 0U)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     template <typename Memory>
@@ -1893,12 +1975,9 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
-    [[nodiscard]] bool IsWallMergeActive(Memory& memory, uint32_t camera) const noexcept {
-        uint32_t camMergeFlag = 0U;
-        if (ReadU32(memory, camera + kGameCameraWallMergeFlagOffset, camMergeFlag) &&
-            camMergeFlag != 0U) {
-            return true;
-        }
+    [[nodiscard]] bool IsWallMergeActive(Memory& memory, uint32_t /*camera*/) const noexcept {
+        // Check Link's exact wall-merge action IDs only (not GameCamera+0x1F4,
+        // which is a generic camera parameter request flag).
         uint32_t playerMgr = 0U;
         uint32_t playerAction = 0U;
         int16_t actionId = 0;
@@ -1940,17 +2019,17 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
-        // On the Hyrule / Lorule overworld, zone-specific follow cameras (such as
-        // Hyrule Castle moat) and seamless border scrolls use a non-default
-        // CameraState while gameplay remains active; resetting zoom on those
-        // causes jarring zoom-in / zoom-out rubber-banding at region borders.
-        // Real cutscenes (EventMgr), wall-merge, Octoball Derby, and indoor /
-        // dungeon special cameras still auto-reset to 1.0x cleanly.
-        const bool overworldPlay = IsOverworldStage(memory);
-        const bool specialCamReset = !overworldPlay && IsSpecialCameraState(memory, camera);
+        // Apply the user's chosen camera distance as a pure proportional
+        // multiplier everywhere during gameplay (overworld, dungeons, indoor
+        // rooms, events, Pegasus Boots dashes, and cutscenes), so whenever the
+        // original game zooms in or out it scales proportionately instead of
+        // snapping back to native 1.0x. Only reset on Title / File Select
+        // (!PlayerValid), fixed-framing minigames (Octoball Derby), and 2D
+        // wall-merge where pulling the camera backward can clip opposing walls.
+        PlayerContext playerCtx{};
+        const bool inTitleOrMenu = !ReadValidPlayerContext(memory, playerCtx);
         const bool autoResetToNormal =
-            IsCutsceneOrEventActive(memory) ||
-            specialCamReset ||
+            inTitleOrMenu ||
             IsOctoballDerbyStage(memory) ||
             IsWallMergeActive(memory, camera);
 
@@ -1964,52 +2043,115 @@ class AlbwRuntimeHooks {
                 : 1.0F;
         const float targetDistScale = autoResetToNormal ? 1.0F : (1.0F / safeZoom);
 
-        mSmoothDistScale += (targetDistScale - mSmoothDistScale) * kCameraZoomSmoothAlpha;
-        if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
+        if (inTitleOrMenu) {
+            // Stay armed throughout Title / File Select so the very first
+            // gameplay camera update snaps directly to the player's preset.
+            mCameraZoomSnapNextGameplay = true;
+        } else if (autoResetToNormal) {
+            mCameraZoomSnapNextGameplay = false;
+        }
+        if (!autoResetToNormal && mCameraZoomSnapNextGameplay) {
+            // Loading directly into gameplay from Title / File Select: start at
+            // the player's chosen camera distance on frame 1 instead of visibly
+            // zooming out from 1.0x during the fade-in.
             mSmoothDistScale = targetDistScale;
+            mCameraZoomSnapNextGameplay = false;
+        } else {
+            mSmoothDistScale += (targetDistScale - mSmoothDistScale) * kCameraZoomSmoothAlpha;
+            if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
+                mSmoothDistScale = targetDistScale;
+            }
         }
 
         if (std::fabs(mSmoothDistScale - 1.0F) >= kCameraZoomSnapEpsilon) {
-            float pos[3]{};
-            float at[3]{};
-            bool ok = true;
-            for (uint32_t i = 0U; i < 3U; ++i) {
-                uint32_t posRaw = 0U;
-                uint32_t atRaw = 0U;
-                if (!ReadU32(memory, lookAt + kLookAtPosOffset + i * 4U, posRaw) ||
-                    !ReadU32(memory, lookAt + kLookAtAtOffset + i * 4U, atRaw)) {
-                    ok = false;
-                    break;
-                }
-                pos[i] = std::bit_cast<float>(posRaw);
-                at[i] = std::bit_cast<float>(atRaw);
-                if (!std::isfinite(pos[i]) || !std::isfinite(at[i]) ||
-                    std::fabs(pos[i]) >= kCameraZoomMaxCoordMagnitude ||
-                    std::fabs(at[i]) >= kCameraZoomMaxCoordMagnitude) {
-                    ok = false;
-                    break;
-                }
-            }
-            if (ok) {
-                float newPos[3]{};
-                bool finiteOut = true;
+            if (ApplyCameraFovZoom(memory, camera, mSmoothDistScale)) {
+                mCameraFovModified = true;
+            } else {
+                // Fallback for synthetic/unit-test cameras that do not embed a
+                // live GameCamera PerspectiveProjection.
+                float pos[3]{};
+                float at[3]{};
+                bool ok = true;
                 for (uint32_t i = 0U; i < 3U; ++i) {
-                    newPos[i] = at[i] + (pos[i] - at[i]) * mSmoothDistScale;
-                    if (!std::isfinite(newPos[i])) {
-                        finiteOut = false;
+                    uint32_t posRaw = 0U;
+                    uint32_t atRaw = 0U;
+                    if (!ReadU32(memory, lookAt + kLookAtPosOffset + i * 4U, posRaw) ||
+                        !ReadU32(memory, lookAt + kLookAtAtOffset + i * 4U, atRaw)) {
+                        ok = false;
+                        break;
+                    }
+                    pos[i] = std::bit_cast<float>(posRaw);
+                    at[i] = std::bit_cast<float>(atRaw);
+                    if (!std::isfinite(pos[i]) || !std::isfinite(at[i]) ||
+                        std::fabs(pos[i]) >= kCameraZoomMaxCoordMagnitude ||
+                        std::fabs(at[i]) >= kCameraZoomMaxCoordMagnitude) {
+                        ok = false;
                         break;
                     }
                 }
-                if (finiteOut) {
+                if (ok) {
+                    float newPos[3]{};
+                    bool finiteOut = true;
                     for (uint32_t i = 0U; i < 3U; ++i) {
-                        (void)WriteU32(memory, lookAt + kLookAtPosOffset + i * 4U,
-                                       std::bit_cast<uint32_t>(newPos[i]));
+                        newPos[i] = at[i] + (pos[i] - at[i]) * mSmoothDistScale;
+                        if (!std::isfinite(newPos[i])) {
+                            finiteOut = false;
+                            break;
+                        }
                     }
-                    ++mStats.CameraZoomAppliedCalls;
+                    if (finiteOut) {
+                        for (uint32_t i = 0U; i < 3U; ++i) {
+                            (void)WriteU32(memory, lookAt + kLookAtPosOffset + i * 4U,
+                                           std::bit_cast<uint32_t>(newPos[i]));
+                        }
+                        ++mStats.CameraZoomAppliedCalls;
+                    }
                 }
+            }
+        } else if (mCameraFovModified) {
+            // Immediately restore native projection FOV on the frame we return
+            // to 1.0x (e.g. entering 2D wall-merge, Title, or selecting Normal).
+            if (ApplyCameraFovZoom(memory, camera, 1.0F)) {
+                mCameraFovModified = false;
             }
         }
         return branchOrig();
+    }
+
+    template <typename Memory>
+    bool ApplyCameraFovZoom(Memory& memory, uint32_t camera, float distScale) noexcept {
+        uint32_t camVt = 0U;
+        if (!ReadU32(memory, camera, camVt) || camVt != mBuild->GameCameraVtable) {
+            return false;
+        }
+        uint32_t fovyDegRaw = 0U;
+        if (!ReadU32(memory, camera + kGameCameraFovyDegOffset, fovyDegRaw)) {
+            return false;
+        }
+        const float fovyDeg = std::bit_cast<float>(fovyDegRaw);
+        if (!std::isfinite(fovyDeg) || fovyDeg < 5.0F || fovyDeg > 120.0F) {
+            return false;
+        }
+        constexpr float kDegToRad = 3.14159265358979323846F / 180.0F;
+        const float baseHalfRad = fovyDeg * 0.5F * kDegToRad;
+        const float scaledTan = std::tan(baseHalfRad) * distScale;
+        const float newHalfRad = std::clamp(std::atan(scaledTan), 0.04F, 1.15F);
+        const float newAngle = newHalfRad * 2.0F;
+        const float newSin = std::sin(newHalfRad);
+        const float newCos = std::cos(newHalfRad);
+        const float newTan = std::tan(newHalfRad);
+        if (!std::isfinite(newAngle) || !std::isfinite(newSin) ||
+            !std::isfinite(newCos) || !std::isfinite(newTan)) {
+            return false;
+        }
+        (void)WriteU32(memory, camera + kGameCameraProjAngleOffset, std::bit_cast<uint32_t>(newAngle));
+        (void)WriteU32(memory, camera + kGameCameraProjSinOffset, std::bit_cast<uint32_t>(newSin));
+        (void)WriteU32(memory, camera + kGameCameraProjCosOffset, std::bit_cast<uint32_t>(newCos));
+        (void)WriteU32(memory, camera + kGameCameraProjTanOffset, std::bit_cast<uint32_t>(newTan));
+        (void)WriteHostU8(memory, camera + kGameCameraProjDirtyOffset, 1U);
+        (void)WriteHostU8(memory, camera + kGameCameraProjDeviceDirtyOffset, 1U);
+        ++mStats.CameraZoomAppliedCalls;
+        return true;
     }
 
     template <typename Memory>
@@ -2340,6 +2482,8 @@ class AlbwRuntimeHooks {
     bool mWidescreenFrustumEnabled = true;
     float mActiveTargetZoom = 1.0F;
     float mSmoothDistScale = 1.0F;
+    bool mCameraZoomSnapNextGameplay = false;
+    bool mCameraFovModified = false;
     FrustumSavedState mFrustumSaved{};
     MenuActionStep mMenuActionStep = MenuActionStep::Idle;
     MenuActionSavedState mMenuActionSaved{};

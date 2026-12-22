@@ -898,13 +898,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
     EnsureIconAtlas(shared.Snapshot.Region, false);
 
     const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (shared.Snapshot.WarpActive || menu.WarpPending);
-    if (warpMode && menu.WarpConfirmedLatched) {
-        // Cover ALBW's exiting upper-screen Gm_SelectWarpPointT bar (y=181..245)
-        // cleanly until it finishes closing, leaving Link & Irene unobstructed.
-        if (shared.Snapshot.WarpTopUiActive) {
-            const float coverTop = std::round(height * 0.72F);
-            canvas.FillRect({0.0F, coverTop, width, height - coverTop}, Rgba(6, 10, 8, 248));
-        }
+    if (warpMode && menu.WarpConfirmedLatched && !shared.Snapshot.WarpTopUiActive) {
         return;
     }
     const bool warpCancelling =
@@ -987,7 +981,8 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, panel.X + panel.W * 0.5F,
                             layout.ClosePill.Y + 3.0F * s, palette.Accent, tr.Map);
             DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Plus, tr.Menu, s);
-            if (AlbwIsOverworld(shared.Snapshot.World) && shared.Snapshot.Owns(AlbwInv::kBell)) {
+            if (AlbwIsOverworld(shared.Snapshot.World) && shared.Snapshot.Owns(AlbwInv::kBell) &&
+                shared.Snapshot.CanFastTravel) {
                 DrawHeaderPill(canvas, palette, layout.BellPill, B::Y, tr.FastTravel, s, "II_Warp32_01");
             }
         }

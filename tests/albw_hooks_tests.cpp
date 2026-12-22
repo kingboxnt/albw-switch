@@ -1,3 +1,4 @@
+#include "albw_overworld_lod.h"
 #include "albw_runtime_hooks.h"
 #include "albw_text_patches.h"
 #include "albw_texture_cosmetics.h"
@@ -707,26 +708,46 @@ void TestCameraZoomAndAutoReset() {
             }
         };
 
-        // 1a. EventMgr active count > 0 -> resets to 1.0x.
+        // 1a. EventMgr active count > 0 keeps chosen proportional distance multiplier.
         sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
         runCameraTicks(50);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                "EventMgr active count > 0 must auto-reset camera to 1.0x");
-        sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
-        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                "ending EventMgr cutscene resumes Very far scale");
+                "EventMgr active count > 0 must preserve proportional camera distance");
+        sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+        runCameraTicks(10);
 
-        // 1b. EventMgr slot[14] active flag != 0 -> resets to 1.0x.
+        // 1b. EventMgr slot[14] active flag != 0 keeps chosen proportional distance multiplier.
         const uint32_t lastSlot = SyntheticAlbw::kEventSlotBase + 14U * 0x200U;
         sim.Mem.PutU8(lastSlot + AlbwRuntimeHooks::kEventSlotActiveFlagOffset, 1U);
         runCameraTicks(50);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                "EventMgr slot 14 active flag must auto-reset camera to 1.0x");
-        sim.Mem.PutU8(lastSlot + AlbwRuntimeHooks::kEventSlotActiveFlagOffset, 0U);
-        runCameraTicks(50);
         Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                "clearing EventMgr slot flag resumes Very far scale");
+                "EventMgr slot 14 active flag must preserve proportional camera distance");
+        sim.Mem.PutU8(lastSlot + AlbwRuntimeHooks::kEventSlotActiveFlagOffset, 0U);
+        runCameraTicks(10);
+
+        // 1c. Returning to Title / File Select (!PlayerValid) and loading a save
+        //     must snap immediately to target distance on the first gameplay tick
+        //     instead of visibly zooming out from 1.0x during fade-in.
+        {
+            const uint32_t savedPlayerMgr = sim.Mem.GetU32(sim.Build.PlayerMgrStaticPtr);
+            sim.Mem.PutU32(sim.Build.PlayerMgrStaticPtr, 0U);
+            AlbwRuntimeConfig snapCfg{};
+            snapCfg.CameraDistanceIndex = 4; // Very far
+            hooks.Update(sim.Mem, snapCfg); // Title / File Select: arms snap-on-load
+            // Simulate camera sitting at 1.0x on Title / File Select.
+            sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
+            runCameraTicks(50);
+            Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
+                    "Title / File Select resets camera to 1.0x");
+            // Re-arm on !PlayerValid after cutscene reset, then load save into gameplay.
+            hooks.Update(sim.Mem, snapCfg);
+            sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+            sim.Mem.PutU32(sim.Build.PlayerMgrStaticPtr, savedPlayerMgr);
+            hooks.Update(sim.Mem, snapCfg);
+            runCameraTicks(1);
+            Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                    "first gameplay camera tick after save load snaps immediately to preset distance");
+        }
 
         // 2a. Overworld zone-specific CameraStateMgr state preserves chosen zoom (zero border rubber-banding).
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
@@ -737,18 +758,16 @@ void TestCameraZoomAndAutoReset() {
         Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
                 "overworld zone CameraStateMgr override must preserve chosen camera distance");
 
-        // 2b. Indoor/dungeon special CameraStateMgr state (current != normal) -> resets to 1.0x.
+        // 2b. Indoor/dungeon special CameraStateMgr state preserves chosen proportional distance.
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 9U);
         runCameraTicks(50);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                "non-overworld CameraStateMgr special state must auto-reset camera to 1.0x");
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "non-overworld CameraStateMgr special state must preserve proportional camera distance");
         sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr +
                            AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
                        0x0A001000U);
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
-        runCameraTicks(50);
-        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                "normal CameraStateMgr state resumes Very far scale");
+        runCameraTicks(10);
 
         // 3. Octoball Derby (StageMgr world == 1 && area == 38) -> resets to 1.0x.
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
@@ -765,19 +784,17 @@ void TestCameraZoomAndAutoReset() {
         Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
                 "leaving Octoball Derby resumes Very far scale");
 
-        // 4a. Wall-merge camera flag (camera + 0x1F4 != 0) -> resets to 1.0x.
+        // 4a. Generic camera parameter request flag (camera + 0x1F4 != 0) must NOT reset zoom.
         sim.Mem.PutU32(SyntheticAlbw::kGameCamera +
                            AlbwRuntimeHooks::kGameCameraWallMergeFlagOffset,
                        1U);
         runCameraTicks(50);
-        Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                "camera wall-merge flag must auto-reset camera to 1.0x");
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "generic camera + 0x1F4 request flag must preserve proportional camera distance");
         sim.Mem.PutU32(SyntheticAlbw::kGameCamera +
                            AlbwRuntimeHooks::kGameCameraWallMergeFlagOffset,
                        0U);
-        runCameraTicks(50);
-        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                "clearing camera wall-merge flag resumes Very far scale");
+        runCameraTicks(10);
 
         // 4b. PlayerAction::ActionId == 68 or 69 -> resets to 1.0x.
         for (int16_t mergeId : {int16_t{68}, int16_t{69}}) {
@@ -1410,8 +1427,8 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[4].OffscreenSlideMargin >= 48.0F,
             "Bottom-right A-prompt region must stay anchored through dialogue exit");
     // Currency probes (3) + Energy Gauge tutorial arrow probe (1) + multi-currency
-    // upper regions (indices 5..9) + off-bottom catch (indices 10, 11) + dungeon keys suppressor (12).
-    Require(p.UpperDrawProbeCount == 4U && p.UpperHudRegionCount == 13U &&
+    // upper regions (indices 5..9) + off-bottom catch (indices 10, 11) + dungeon keys suppressor (12) + dungeon floor banner (13).
+    Require(p.UpperDrawProbeCount == 4U && p.UpperHudRegionCount == 14U &&
                 p.UpperHudRegions[0].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[1].ExcludeUpperProbeMask == 8U &&
                 p.UpperHudRegions[5].Action == Sm3dlNativeGame::UpperHudAction::Relocate &&
@@ -4491,6 +4508,142 @@ int main() {
         const char* mode = provider.CurrentModeMarker();
         Require(stage != nullptr && mode != nullptr,
                 "ALBW diagnostic marker callbacks return valid non-null strings");
+    }
+
+    // Game Over suppresses lower HUD extraction + RequireLowerHudPresent upper HUD
+    // relocation; dungeon keys stay visible through dungeon events & dialogue just
+    // like Rupees; swimming / bell-blocked state disables Map Fast Travel cleanly.
+    {
+        AlbwMenuShared shared{};
+        shared.Snapshot.PlayerValid = true;
+        shared.Snapshot.World = 4; // Dungeon
+        shared.Snapshot.Hp = 0U;
+        shared.Snapshot.MaxHp = 16U;
+        shared.Snapshot.SmallKeys = 2U;
+        StarboardCtr::TitleOverlayInput in{};
+        in.Seconds = 10.0;
+        in.LowerHudPresent = true;
+        const auto deadRes = AlbwMenuHandleInput(shared, in);
+        Require(deadRes.SuppressLowerHud,
+                "Game Over (Hp == 0) must set SuppressLowerHud so HUD/Quit-game artefact never shows");
+        Require(!AlbwDungeonKeysHudVisible(shared),
+                "dungeon keys hide when Link is dead");
+
+        shared.Snapshot.Hp = 12U;
+        shared.Snapshot.EventActive = true;
+        in.DialogVisible = true;
+        const auto aliveRes = AlbwMenuHandleInput(shared, in);
+        Require(!aliveRes.SuppressLowerHud, "alive gameplay must not suppress lower HUD");
+        Require(AlbwDungeonKeysHudVisible(shared),
+                "dungeon keys must stay visible during dungeon events and dialogue like Rupees");
+
+        shared.Snapshot.World = 0; // Overworld
+        shared.Snapshot.EventActive = false;
+        shared.Snapshot.Inventory[AlbwInv::kBell] = 1U;
+        shared.Snapshot.CanFastTravel = false;
+        shared.Menu.Open = true;
+        shared.Menu.Tab = AlbwMenuTab::Map;
+        in.DialogVisible = false;
+        in.Pressed = StarboardCtr::TitleOverlayButton::Y;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(!shared.Menu.WarpPending && !shared.Action.Pending,
+                "Fast Travel Y press must be ignored when CanFastTravel is false (e.g. swimming)");
+    }
+
+    // Overworld neighbour LOD synthesis primitives (SARC hash, store-mode Yaz0 round-trip).
+    {
+        Require(CalcAlbwSarcHash("World/MapActor/fld_o_1A_low.bch") == 0x618EA94AU,
+                "SARC hash matches verified World/MapActor/fld_o_1A_low.bch hash");
+        Require(CalcAlbwSarcHash("World/MapActor/fld_o_22.bch") == 0x68DE1BDFU,
+                "SARC hash matches verified World/MapActor/fld_o_22.bch hash");
+        std::vector<uint8_t> raw(1027U);
+        for (size_t i = 0U; i < raw.size(); ++i) {
+            raw[i] = static_cast<uint8_t>((i * 37U + 13U) & 0xFFU);
+        }
+        std::vector<uint8_t> enc;
+        EncodeAlbwYaz0Store(raw, enc);
+        Require(enc.size() == CalcAlbwYaz0StoreSize(raw.size()),
+                "EncodeAlbwYaz0Store output size matches exact CalcAlbwYaz0StoreSize formula");
+        std::vector<uint8_t> dec;
+        Require(DecompressAlbwYaz0(enc, dec) && dec == raw,
+                "DecompressAlbwYaz0 round-trips EncodeAlbwYaz0Store byte-for-byte");
+        std::vector<uint8_t> prefix;
+        Require(DecompressAlbwYaz0(enc, prefix, 64U) && prefix.size() == 64U &&
+                    std::memcmp(prefix.data(), raw.data(), 64U) == 0,
+                "DecompressAlbwYaz0 prefix decode returns exact leading bytes");
+    }
+
+    // Proportional FOV camera zoom keeps LookAtCamera::Pos at vanilla depth (so
+    // ALBW's native mFar=40 and object shadow horizon never clip/z-fight) while
+    // scaling GameCamera's embedded PerspectiveProjection tan(fovy/2) proportionally
+    // and restoring native FOV cleanly on wall-merge.
+    {
+        SyntheticAlbw sim(0U);
+        const uint32_t gameCamera = SyntheticAlbw::kGameCamera;
+        const uint32_t lookAt = SyntheticAlbw::kLookAtCamera;
+        sim.Mem.PutU32(gameCamera, sim.Build.GameCameraVtable);
+        sim.Mem.PutF32(gameCamera + 0xE8U, 20.0F);
+        sim.Mem.PutF32(gameCamera + 0xACU, 20.0F * 3.14159265358979323846F / 180.0F);
+        sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(10.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutF32(gameCamera + 0xB4U, std::cos(10.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutF32(gameCamera + 0xB8U, std::tan(10.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutU8(gameCamera + 0x14U, 0U);
+        sim.Mem.PutU8(gameCamera + 0x15U, 0U);
+        sim.Mem.PutF32(lookAt + 0x34U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x38U, 25.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, 3.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x44U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, 0.0F);
+
+        AlbwRuntimeHooks hooks;
+        AlbwRuntimeConfig cfg{};
+        cfg.CameraDistanceIndex = 4; // Very far (0.70x -> distScale = 1.4286x)
+        hooks.Update(sim.Mem, cfg);
+
+        FakeState st{};
+        uint32_t nextPc = 0U;
+        for (int i = 0; i < 60; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            Require(hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc),
+                    "FOV zoom hook executes cleanly");
+        }
+        const float expectedTan =
+            std::tan(10.0F * 3.14159265358979323846F / 180.0F) * (1.0F / 0.70F);
+        const float actualTan = sim.Mem.GetF32(gameCamera + 0xB8U);
+        const float actualPosY = sim.Mem.GetF32(lookAt + 0x38U);
+        Require(std::fabs(actualTan - expectedTan) < 0.002F,
+                "Very far scales GameCamera PerspectiveProjection tan(fovy/2) proportionally");
+        Require(std::fabs(actualPosY - 25.0F) < 0.001F,
+                "FOV zoom keeps LookAtCamera::Pos at exact vanilla depth");
+        Require(sim.Mem.GetU8(gameCamera + 0x14U) == 1U && sim.Mem.GetU8(gameCamera + 0x15U) == 1U,
+                "FOV zoom marks PerspectiveProjection dirty");
+
+        // Entering 2D wall-merge restores native 20-deg FOV cleanly.
+        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 68);
+        for (int i = 0; i < 60; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        const float restoredTan = sim.Mem.GetF32(gameCamera + 0xB8U);
+        const float baseTan = std::tan(10.0F * 3.14159265358979323846F / 180.0F);
+        Require(std::fabs(restoredTan - baseTan) < 0.002F,
+                "Wall-merge restores native PerspectiveProjection tan(fovy/2)");
+    }
+
+    // Stamina empty-energy red caution animation (P_Caution_00: 32x128 at [4..36, 129..257])
+    // matches UpperHudRegion #1 so it relocates to the top-left stamina bar.
+    {
+        const auto profile = SelectProfile(0x00040000000EC400ULL);
+        Require(profile.UpperHudRegionCount >= 1U, "profile has stamina UpperHudRegion");
+        const auto& r = profile.UpperHudRegions[0];
+        Require(r.SrcLeft <= 4.0F && r.SrcTop <= 129.0F &&
+                    r.SrcRight >= 36.0F && r.SrcBottom >= 257.0F &&
+                    r.MaxDrawWidth >= 32.0F && r.MaxDrawHeight >= 128.0F &&
+                    r.MinDrawHeight <= 128.0F && r.SuppressBelowTop > 129.0F,
+                "stamina UpperHudRegion captures P_Caution_00 empty-energy pulse");
     }
 
     if (gFailures == 0) {

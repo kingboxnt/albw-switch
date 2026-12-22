@@ -15,10 +15,10 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | | |
 | --- | --- |
 | **Performance** | 1080p60 docked and 720p60 handheld with automatic dynamic resolution, low input latency, and fast loading |
-| **Visuals** | Native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, Distance Fog toggle, adjustable Camera Distance, custom Tunic & Cap colours, and Hide HUD |
-| **Single-Screen UI** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees), outlined story subtitles, compact dialogue boxes, round corner minimap with rim markers, dedicated live **Full Map** (`-` or tap minimap) with Pin Edit and Fast Travel, and a paused **Items / Gear / System** menu (`+`) |
+| **Visuals** | Native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, adjustable Camera Distance, custom Tunic & Cap colours, and Hide HUD |
+| **Single-Screen UI** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees), outlined story subtitles, compact dialogue boxes, round corner minimap with rim markers, dedicated live **Full Map** (`-` or tap minimap) with Pin Edit and Fast Travel, and a paused **Items / Status / System** menu (`+`) |
 | **Controls** | Joy-Con and Pro Controller with custom button mapping (`ZL`/`ZR` Boots & Shield, `R`/`L` map zoom by default), handheld touchscreen, Switch keyboard (`swkbd`), and tuned HD Rumble |
-| **Extras** | Instant save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
+| **Extras** | Full multi-language support (follows Switch language or selectable in **System > Language** for Europe/US/Japan dumps across game & menus), instant save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
 
 ## What you need
 
@@ -50,7 +50,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 
 | Input | Action |
 | --- | --- |
-| **Plus (`+`)** | Pause the game and open the **Items / Gear / System** menu (**L** / **R** switch tabs; **B** or **+** resumes; **-** switches to the Map) |
+| **Plus (`+`)** | Pause the game and open the **Items / Status / System** menu (**L** / **R** switch tabs; **B** or **+** resumes; **-** switches to the Map) |
 | **System** tab (in **+**) | **Continue**, open **Starboard Settings**, or **Return to Title** |
 | **Y / X** on Items | Assign the highlighted item to **Y** or **X** in one press |
 | **Minus (`-`)** or tap corner minimap | Open the live **Full Map** without pausing (**-** or **B** closes back into the minimap; **+** switches to the paused menu) |

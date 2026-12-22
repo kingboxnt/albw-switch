@@ -156,6 +156,7 @@ struct AlbwMenuShared {
     uint64_t Serial = 0U;
     AlbwSlotRequest Request{};
     AlbwMenuActionRequest Action{};
+    bool WarpRejected = false;
     bool ReopenSystemMenu = false;
     AlbwMenuState Menu{};
 };
@@ -751,6 +752,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
 
     StarboardCtr::TitleOverlayInputResult result{};
     result.SuppressLowerPopupTransform = true;
+    const bool dead = snapshot.PlayerValid && snapshot.MaxHp > 0U && snapshot.Hp == 0U;
+    result.SuppressLowerHud = dead;
 
     const bool canOpen = snapshot.InGameplay() && !input.DialogVisible && !input.LowerScreenShown &&
                          input.LowerHudPresent;
@@ -798,6 +801,10 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         menu.WarpOpenedFromMap = false;
         menu.WarpCancelTouching = false;
     }
+    if (shared.WarpRejected) {
+        shared.WarpRejected = false;
+        menu.WarpPending = false;
+    }
     if (menu.WarpPending && (snapshot.WarpActive || (input.Seconds - menu.WarpPendingAt >= 0.65))) {
         menu.WarpPending = false;
     }
@@ -832,7 +839,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         menu.WarpSlideX = 0.0F;
         menu.WarpLastVane = -1;
     }
-    const bool warpHiddenNow = menu.WarpConfirmedLatched;
+    const bool warpHiddenNow = menu.WarpConfirmedLatched && !snapshot.WarpTopUiActive;
 
     if (!menu.Open) {
         if (snapshot.WarpActive && !warpHiddenNow && !input.Blocked) {
@@ -979,6 +986,11 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             menu.Open = false;
             menu.CloseToMinimap = false;
             menu.WarpOpenedFromMap = false;
+            if (confirmedFlight) {
+                menu.SmoothSourceValid = false;
+                menu.MinimapReenterGuard = true;
+                menu.MinimapReenterFrames = 0U;
+            }
             AlbwLeaveMapTab(menu);
             result.HoldsGuest = false;
             return result;
@@ -1207,7 +1219,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         // Irene's Bell Fast Travel shortcut (Y or header Bell pill) seamlessly
         // enters Warp mode right inside our Native Map UI without closing it.
         const bool bellAvailable = !warpMode && outdoors && AlbwIsOverworld(snapshot.World) &&
-                                   snapshot.Owns(AlbwInv::kBell);
+                                   snapshot.Owns(AlbwInv::kBell) && snapshot.CanFastTravel;
         if (bellAvailable &&
             ((input.Pressed & B::Y) != 0U || (pointerPressed && AlbwRectContains(layout.BellPill, fingerX, fingerY)))) {
             menu.WarpOpenedFromMap = true;
@@ -1333,13 +1345,11 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const bool alive = snapshot.MaxHp == 0U || snapshot.Hp > 0U;
     const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (snapshot.WarpActive || menu.WarpPending);
     const bool mapOverlayOk = menu.Open && menu.Tab == AlbwMenuTab::Map && !warpMode;
-    const bool eventGrace =
-        menu.EventGrace ||
-        (snapshot.EventActive && !menu.EventDialogLatched && menu.InputSeconds > 0.0 &&
-         (menu.InputSeconds - menu.SteadyAt < kAlbwMinimapGraceSeconds));
+    // Match the lifted Rupee counter's visibility rules exactly: stay visible
+    // through dungeon events and dialogue, hiding only when Rupees hides (or
+    // when a non-Map pause menu / lower screen is open).
     return (!menu.Open || mapOverlayOk) && !menu.HideHud && snapshot.PlayerValid && alive &&
-           !snapshot.PauseMenuActive &&
-           (!snapshot.EventActive || eventGrace) && !menu.DialogVisible && !menu.LowerScreenShown &&
+           !snapshot.PauseMenuActive && !menu.LowerScreenShown &&
            (menu.LowerHudPresent || menu.LowerHudDebounced) && snapshot.World >= 4 &&
            (snapshot.SmallKeys > 0U || snapshot.HasBossKey);
 }

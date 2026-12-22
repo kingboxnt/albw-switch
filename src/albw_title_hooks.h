@@ -1,6 +1,7 @@
 #pragma once
 
 #include "albw_hooks_entry.h"
+#include "albw_overworld_lod.h"
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
 
@@ -258,14 +259,16 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // (flush to y = 9.0, matching Link's Awakening on Nintendo Switch).
     // OffscreenSlideMargin keeps relocated widgets anchored throughout slide-in
     // and slide-out transitions so nothing ever snaps back to 4:3 coordinates.
-    // 1. Energy/stamina gauge full frame, drop shadow, and highlights -> top-left (16, 9).
+    // 1. Energy/stamina gauge full frame, drop shadow, highlights, and empty-energy
+    //    red caution pulse (P_Caution_00: 32x128 at [4..36, 129..257], plus upgraded
+    //    L_HangonGaugeL_00 up to 48x128 at [-4..44, 123..251]) -> top-left (16, 9).
     // Keep OffscreenSlideMargin = 0 and SuppressBelowTop just below resting top so
     // dialogue/cutscene downward slide-out/in animations drop cleanly instead of
     // jumping downward or scattering across the top-left viewport.
     {
         CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 39.0F; r.SrcBottom = 242.0F;
-        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 100.0F; r.MinDrawHeight = 67.0F;
+        r.SrcLeft = -8.0F; r.SrcTop = 115.0F; r.SrcRight = 48.0F; r.SrcBottom = 266.0F;
+        r.MaxDrawWidth = 56.0F; r.MaxDrawHeight = 148.0F; r.MinDrawHeight = 67.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 155.5F;
@@ -276,11 +279,11 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
     }
-    // 2. Energy/stamina gauge drained purple liquid quads.
+    // 2. Energy/stamina gauge drained purple liquid quads (standard + upgraded gauge).
     {
         CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 9.0F; r.SrcTop = 160.0F; r.SrcRight = 31.0F; r.SrcBottom = 222.5F;
-        r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 66.0F; r.MinDrawWidth = 14.0F;
+        r.SrcLeft = 9.0F; r.SrcTop = 149.0F; r.SrcRight = 31.0F; r.SrcBottom = 226.0F;
+        r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 76.0F; r.MinDrawWidth = 14.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.ExcludeUpperProbeMask = 8U;
@@ -441,6 +444,25 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.Action = UpperHudAction::Suppress;
         r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = false;
+        p.AddUpperHudRegion(r);
+    }
+    // 14. Relocate top-left dungeon floor banner (Gm_FloorNumberT: B1/1F/2F at
+    //     [23..87, 5.2..56.4]) cleanly to top-centre so it never overlaps the
+    //     relocated Hearts or Energy Gauge at top-left.
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 14.0F; r.SrcTop = 0.0F; r.SrcRight = 108.0F; r.SrcBottom = 60.0F;
+        r.MinDrawWidth = 8.0F; r.MaxDrawWidth = 94.0F;
+        r.MinDrawHeight = 8.0F; r.MaxDrawHeight = 58.0F;
+        r.AnchorX = 55.0F; r.AnchorY = 30.0F;
+        r.TargetX = 200.0F; r.TargetY = 22.0F;
+        r.Scale = 0.72F; r.WideSide = 0.0F;
+        r.OffscreenSlideMargin = 48.0F;
+        r.TexturedOnly = true;
+        r.DepthlessOnly = true;
+        r.RequireLowerHudPresent = true;
+        r.SuppressDuringWideOverlay = true;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
         p.AddUpperHudRegion(r);
     }
 
@@ -815,6 +837,7 @@ inline void RegisterTitleHooks() noexcept {
     h.BootPrewarmTextures = kAlbwBootPrewarmTextures;
     h.TextureColorTransform = MakeAlbwTextureColorTransformHooksOutOfLine();
     h.PatchDecompressedData = &AlbwPatchMessageTextOutOfLine;
+    h.BuildVirtualRomFsFiles = &BuildAlbwOverworldLodVirtualRomFsFiles;
     StarboardCtr::SetTitleHooks(h);
 }
 
