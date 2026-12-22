@@ -286,13 +286,24 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kHeartbeatDubOffsetTicks = 8U;
 
     // PlayerAction IDs used for camera auto-reset and tactile cues.
+    // Verified identical across EU/NA/JP PlayerAction table:
+    //   category  8 (63..67): Swimming (Link_Swim*)
+    //   category  9 (68..73): Pegasus Boots (Link_PDash*)
+    //   category 15 (103..106) + 166..167 (Link_PaintIn): 2D wall-merge.
     static constexpr int16_t kActionShock = 21;
     static constexpr int16_t kActionBurn = 22;
     static constexpr int16_t kActionFreeze = 23;
     static constexpr int16_t kActionWallRecoilA = 31;
     static constexpr int16_t kActionWallRecoilB = 32;
-    static constexpr int16_t kActionWallMergeA = 68;
-    static constexpr int16_t kActionWallMergeB = 69;
+    static constexpr int16_t kActionWallMergeMin = 103;
+    static constexpr int16_t kActionWallMergeMax = 106;
+    static constexpr int16_t kActionWallMergePaintInA = 166;
+    static constexpr int16_t kActionWallMergePaintInB = 167;
+
+    [[nodiscard]] static constexpr bool IsWallMergeActionId(int16_t actionId) noexcept {
+        return (actionId >= kActionWallMergeMin && actionId <= kActionWallMergeMax) ||
+               actionId == kActionWallMergePaintInA || actionId == kActionWallMergePaintInB;
+    }
 
     using BuildInfo = AlbwBuildInfo;
     static constexpr const auto& kKnownBuilds = kAlbwKnownBuilds;
@@ -1976,8 +1987,10 @@ class AlbwRuntimeHooks {
 
     template <typename Memory>
     [[nodiscard]] bool IsWallMergeActive(Memory& memory, uint32_t /*camera*/) const noexcept {
-        // Check Link's exact wall-merge action IDs only (not GameCamera+0x1F4,
-        // which is a generic camera parameter request flag).
+        // Matches ALBW's native wall-merge state helpers (verified identical
+        // across EU/NA/JP): PlayerAction category 15 (103..106) and PaintIn
+        // transitions (166..167). Swimming (63..67) and Pegasus Boots (68..73)
+        // stay false so they keep the player's chosen camera distance.
         uint32_t playerMgr = 0U;
         uint32_t playerAction = 0U;
         int16_t actionId = 0;
@@ -1986,7 +1999,7 @@ class AlbwRuntimeHooks {
             ReadU32(memory, playerMgr + kPlayerMgrActionOffset, playerAction) &&
             IsValidHeapPtr(playerAction) &&
             ReadS16(memory, playerAction + kPlayerActionIdOffset, actionId) &&
-            (actionId == kActionWallMergeA || actionId == kActionWallMergeB)) {
+            IsWallMergeActionId(actionId)) {
             return true;
         }
         return false;
@@ -2373,9 +2386,7 @@ class AlbwRuntimeHooks {
                 } else if (actionId == kActionShock || actionId == kActionBurn ||
                            actionId == kActionFreeze) {
                     EmitRumble(StarboardCtr::HdRumblePreset::BreakShatter, 0.82F, 0.82F);
-                } else if ((actionId == kActionWallMergeA || actionId == kActionWallMergeB) &&
-                           mPrevActionId != kActionWallMergeA &&
-                           mPrevActionId != kActionWallMergeB) {
+                } else if (IsWallMergeActionId(actionId) && !IsWallMergeActionId(mPrevActionId)) {
                     EmitRumble(StarboardCtr::HdRumblePreset::WarpShimmer, 0.70F, 0.70F);
                 }
             }

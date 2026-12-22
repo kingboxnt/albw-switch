@@ -16,6 +16,12 @@ namespace StarboardTitle {
 // Computes exact store-mode Yaz0 byte length for an uncompressed payload of `uncompSize` bytes.
 [[nodiscard]] uint64_t CalcAlbwYaz0StoreSize(uint64_t uncompSize) noexcept;
 
+// Computes a deterministic padded virtual size for a fast-compressed Yaz0 archive
+// derived from an original compressed archive of `origSzsSize` bytes plus `extraRawBytes`.
+[[nodiscard]] uint64_t CalcAlbwYaz0CompressedBudgetSize(uint64_t origSzsSize,
+                                                        uint64_t extraRawBytes,
+                                                        uint64_t newUncompSize) noexcept;
+
 // Decompresses a Yaz0 stream (or copies raw bytes if not Yaz0) up to `maxOutBytes`.
 [[nodiscard]] bool DecompressAlbwYaz0(std::span<const uint8_t> input,
                                       std::vector<uint8_t>& outBytes,
@@ -23,6 +29,13 @@ namespace StarboardTitle {
 
 // Encodes `raw` into a valid Yaz0 store-mode stream (deterministic size, >1 GB/s HLE decode).
 void EncodeAlbwYaz0Store(std::span<const uint8_t> raw, std::vector<uint8_t>& outBytes);
+
+// Fast hash-table Yaz0 compressor (keeps synthesized archives close to vanilla .szs size).
+// When `maxBudgetBytes` is non-zero and fast 1-slot hashing exceeds the budget,
+// automatically retries with deeper 4-way hash probing.
+[[nodiscard]] bool CompressAlbwYaz0Fast(std::span<const uint8_t> raw,
+                                        std::vector<uint8_t>& outBytes,
+                                        uint64_t maxBudgetBytes = 0U);
 
 struct AlbwLowNeighbourInjection {
     std::string LowModelName; // e.g. "fld_o_11_low"

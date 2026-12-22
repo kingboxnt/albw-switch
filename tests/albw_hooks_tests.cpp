@@ -796,14 +796,26 @@ void TestCameraZoomAndAutoReset() {
                        0U);
         runCameraTicks(10);
 
-        // 4b. PlayerAction::ActionId == 68 or 69 -> resets to 1.0x.
-        for (int16_t mergeId : {int16_t{68}, int16_t{69}}) {
+        // 4b. Swimming (63..67) and Pegasus Boots (68..73) must NOT reset zoom!
+        for (int16_t keepZoomId : {int16_t{63}, int16_t{64}, int16_t{66}, int16_t{68}, int16_t{69}, int16_t{70}}) {
+            sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
+                               AlbwRuntimeHooks::kPlayerActionIdOffset,
+                           keepZoomId);
+            runCameraTicks(50);
+            Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                    "Swimming (63..67) and Pegasus Boots (68..73) must preserve chosen camera distance");
+        }
+        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+
+        // 4c. True 2D wall-merge (category 15: ActionId 103..106, plus PaintIn 166..167)
+        //     must smoothly auto-reset camera to 1.0x and resume Very far upon exit.
+        for (int16_t mergeId : {int16_t{103}, int16_t{104}, int16_t{105}, int16_t{106}, int16_t{166}, int16_t{167}}) {
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            mergeId);
             runCameraTicks(50);
             Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                    "PlayerAction wall-merge 68/69 must auto-reset camera to 1.0x");
+                    "PlayerAction wall-merge (103..106, 166..167) must auto-reset camera to 1.0x");
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            0);
@@ -1150,25 +1162,35 @@ void TestHybridHdRumble() {
                     "ActionId 21/22/23 must emit BreakShatter at 0.82");
         }
 
-        // Entering wall-merge (0 -> 68) fires WarpShimmer; transitioning 68 <-> 69 does NOT re-fire!
+        // Pegasus Boots (68/69) must NOT emit WarpShimmer.
         triggerAction(0);
         triggerAction(68);
+        Require(RumbleRecorder::Events.empty(),
+                "Pegasus Boots ActionId 68 must not emit wall-merge WarpShimmer");
+        triggerAction(69);
+        Require(RumbleRecorder::Events.empty(),
+                "Pegasus Boots ActionId 69 must not emit wall-merge WarpShimmer");
+
+        // Entering true wall-merge (0 -> 103..106 / 166..167) fires WarpShimmer once;
+        // transitioning within wall-merge states does NOT re-fire!
+        triggerAction(0);
+        triggerAction(166);
         Require(RumbleRecorder::Events.size() == 1U &&
                     RumbleRecorder::Events[0].Preset == HdRumblePreset::WarpShimmer &&
                     ApproxEqual(RumbleRecorder::Events[0].Left, 0.70F),
-                "entering wall-merge (0 -> 68) must emit WarpShimmer at 0.70");
-        triggerAction(69);
+                "entering wall-merge (0 -> 166) must emit WarpShimmer at 0.70");
+        triggerAction(104);
         Require(RumbleRecorder::Events.empty(),
-                "transitioning 68 -> 69 while already wall-merged must not re-emit WarpShimmer");
-        triggerAction(68);
+                "transitioning 166 -> 104 while already wall-merged must not re-emit WarpShimmer");
+        triggerAction(105);
         Require(RumbleRecorder::Events.empty(),
-                "transitioning 69 -> 68 while already wall-merged must not re-emit WarpShimmer");
+                "transitioning 104 -> 105 while already wall-merged must not re-emit WarpShimmer");
         triggerAction(0);
-        triggerAction(69);
+        triggerAction(103);
         Require(RumbleRecorder::Events.size() == 1U &&
                     RumbleRecorder::Events[0].Preset == HdRumblePreset::WarpShimmer &&
                     ApproxEqual(RumbleRecorder::Events[0].Left, 0.70F),
-                "re-entering wall-merge (0 -> 69) must emit WarpShimmer at 0.70");
+                "re-entering wall-merge (0 -> 103) must emit WarpShimmer at 0.70");
 
         // Global Rumble disabled -> zero rumble events even on action/HP changes.
         RumbleRecorder::Reset(false);
@@ -4571,6 +4593,20 @@ int main() {
         Require(DecompressAlbwYaz0(enc, prefix, 64U) && prefix.size() == 64U &&
                     std::memcmp(prefix.data(), raw.data(), 64U) == 0,
                 "DecompressAlbwYaz0 prefix decode returns exact leading bytes");
+
+        // Fast hash-table Yaz0 compression must compress repetitive data well below
+        // raw size and round-trip identically via DecompressAlbwYaz0.
+        std::vector<uint8_t> rep(4096U);
+        for (size_t i = 0U; i < rep.size(); ++i) {
+            rep[i] = static_cast<uint8_t>((i % 29U) * 7U);
+        }
+        std::vector<uint8_t> fastComp;
+        const uint64_t budget = CalcAlbwYaz0CompressedBudgetSize(1200U, 512U, rep.size());
+        Require(CompressAlbwYaz0Fast(rep, fastComp, budget) && fastComp.size() < rep.size() / 2U,
+                "CompressAlbwYaz0Fast compresses repetitive payloads below budget");
+        std::vector<uint8_t> fastDec;
+        Require(DecompressAlbwYaz0(fastComp, fastDec) && fastDec == rep,
+                "DecompressAlbwYaz0 round-trips CompressAlbwYaz0Fast byte-for-byte");
     }
 
     // Proportional FOV camera zoom keeps LookAtCamera::Pos at vanilla depth (so
@@ -4620,8 +4656,18 @@ int main() {
         Require(sim.Mem.GetU8(gameCamera + 0x14U) == 1U && sim.Mem.GetU8(gameCamera + 0x15U) == 1U,
                 "FOV zoom marks PerspectiveProjection dirty");
 
-        // Entering 2D wall-merge restores native 20-deg FOV cleanly.
+        // Pegasus Boots (ActionId 68/69) must keep Very far FOV unchanged.
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 68);
+        for (int i = 0; i < 60; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
+                "Pegasus Boots ActionId 68 preserves Very far FOV");
+
+        // Entering true 2D wall-merge (ActionId 104) restores native 20-deg FOV cleanly.
+        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 104);
         for (int i = 0; i < 60; ++i) {
             st.r[0] = lookAt;
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;

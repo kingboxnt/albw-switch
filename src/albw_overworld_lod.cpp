@@ -11,6 +11,7 @@
 #include <mutex>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace StarboardTitle {
@@ -19,8 +20,9 @@ namespace {
 
 constexpr uint32_t kSarcDefaultHashKey = 0x65U;
 constexpr uint32_t kSarcEntryAlign = 128U;
-constexpr uint64_t kMaxExpandedAreaSarcBytes = 5'767'168ULL; // 5.5 MiB guest heap safety cap
-constexpr size_t kSzsHeaderProbeBytes = 4096U;
+constexpr uint64_t kMaxExpandedAreaSarcBytes = 5'400'000ULL; // 5.15 MiB guest heap safety cap
+constexpr size_t kSzsHeaderProbeBytes = 8192U;
+constexpr size_t kSzsHeaderDecompProbeBytes = 4096U;
 
 [[nodiscard]] inline uint32_t AlignUp32(uint32_t v, uint32_t align) noexcept {
     return (v + (align - 1U)) & ~(align - 1U);
@@ -532,6 +534,7 @@ struct ExtraSarcEntrySpec {
 
 struct SharedLowBchCache {
     std::mutex Mutex;
+    std::unordered_set<uint32_t> WantedLowHashes;
     std::unordered_map<uint32_t, std::vector<uint8_t>> ByHash;
     std::set<uint64_t> LoadedDonorOffsets;
 };
@@ -540,46 +543,45 @@ bool EnsureDonorLowBchLoaded(SharedLowBchCache& cache,
                              const StarboardCtr::TitleRomFsReadRangeFn& readBaseRange,
                              uint32_t targetHash, uint64_t donorOffset, uint64_t donorSize,
                              std::vector<uint8_t>& outPayload) {
+    {
+        std::lock_guard<std::mutex> lock(cache.Mutex);
+        if (const auto it = cache.ByHash.find(targetHash); it != cache.ByHash.end()) {
+            outPayload = it->second;
+            return true;
+        }
+    }
+
+    // Decompress donor archive outside cache.Mutex so other threads are never
+    // blocked by donor I/O, then cache every wanted _low BCH present inside it.
+    std::vector<uint8_t> comp(static_cast<size_t>(donorSize));
+    if (!readBaseRange(donorOffset, comp)) {
+        return false;
+    }
+    std::vector<uint8_t> sarc;
+    if (!DecompressAlbwYaz0(comp, sarc)) {
+        return false;
+    }
+    SarcHeaderInfo hdr;
+    if (!ParseSarcHeader(sarc, hdr)) {
+        return false;
+    }
+
     std::lock_guard<std::mutex> lock(cache.Mutex);
-    if (const auto it = cache.ByHash.find(targetHash); it != cache.ByHash.end()) {
-        outPayload = it->second;
-        return true;
+    for (const auto& node : hdr.Nodes) {
+        const size_t start = static_cast<size_t>(hdr.DataOffset) + node.DataStart;
+        const size_t end = static_cast<size_t>(hdr.DataOffset) + node.DataEnd;
+        if (end > sarc.size() || end <= start || cache.ByHash.contains(node.Hash)) {
+            continue;
+        }
+        if (node.Hash == targetHash || cache.WantedLowHashes.contains(node.Hash)) {
+            cache.ByHash.emplace(
+                node.Hash,
+                std::vector<uint8_t>(sarc.begin() + static_cast<ptrdiff_t>(start),
+                                     sarc.begin() + static_cast<ptrdiff_t>(end)));
+        }
     }
-    if (!cache.LoadedDonorOffsets.contains(donorOffset)) {
-        std::vector<uint8_t> comp(static_cast<size_t>(donorSize));
-        if (!readBaseRange(donorOffset, comp)) {
-            return false;
-        }
-        std::vector<uint8_t> sarc;
-        if (!DecompressAlbwYaz0(comp, sarc)) {
-            return false;
-        }
-        SarcHeaderInfo hdr;
-        if (!ParseSarcHeader(sarc, hdr)) {
-            return false;
-        }
-        for (const auto& node : hdr.Nodes) {
-            const size_t start = static_cast<size_t>(hdr.DataOffset) + node.DataStart;
-            const size_t end = static_cast<size_t>(hdr.DataOffset) + node.DataEnd;
-            if (end <= sarc.size() && end - start >= 4U &&
-                std::memcmp(sarc.data() + start, "BCH\0", 4U) == 0 &&
-                !cache.ByHash.contains(node.Hash)) {
-                // Only cache the target or low-LOD models (marked by "_low" in BCH string table).
-                const bool isTarget = (node.Hash == targetHash);
-                bool isLow = isTarget;
-                if (!isLow) {
-                    const size_t scanLen = std::min<size_t>(end - start, 512U);
-                    const auto* p = reinterpret_cast<const char*>(sarc.data() + start);
-                    isLow = (std::string_view(p, scanLen).find("_low") != std::string_view::npos);
-                }
-                if (isLow) {
-                    cache.ByHash.emplace(node.Hash, std::vector<uint8_t>(sarc.begin() + static_cast<ptrdiff_t>(start),
-                                                                         sarc.begin() + static_cast<ptrdiff_t>(end)));
-                }
-            }
-        }
-        cache.LoadedDonorOffsets.insert(donorOffset);
-    }
+    cache.LoadedDonorOffsets.insert(donorOffset);
+
     const auto it = cache.ByHash.find(targetHash);
     if (it == cache.ByHash.end()) {
         return false;
@@ -592,7 +594,7 @@ bool SynthesizeMergedSzs(const StarboardCtr::TitleRomFsReadRangeFn& readBaseRang
                          uint64_t baseSzsOffset, uint64_t baseSzsSize,
                          const std::vector<ExtraSarcEntrySpec>& extras,
                          const std::shared_ptr<SharedLowBchCache>& lowCache,
-                         uint64_t expectedStoreSize,
+                         uint64_t expectedVirtualSize,
                          std::vector<uint8_t>& outBytes) {
     std::vector<uint8_t> baseComp(static_cast<size_t>(baseSzsSize));
     if (!readBaseRange(baseSzsOffset, baseComp)) {
@@ -693,8 +695,16 @@ bool SynthesizeMergedSzs(const StarboardCtr::TitleRomFsReadRangeFn& readBaseRang
         }
     }
 
-    EncodeAlbwYaz0Store(newSarc, outBytes);
-    return outBytes.size() == expectedStoreSize;
+    if (!CompressAlbwYaz0Fast(newSarc, outBytes, expectedVirtualSize)) {
+        return false;
+    }
+    if (outBytes.size() > expectedVirtualSize) {
+        return false;
+    }
+    // Zero-pad tail to the deterministic virtual RomFS file size; sead::SZSDecompressor
+    // stops as soon as decoded bytes reach the exact uncompressed size in the Yaz0 header.
+    outBytes.resize(static_cast<size_t>(expectedVirtualSize), 0U);
+    return true;
 }
 
 bool ReadWholeBaseFile(const StarboardCtr::TitleRomFsReader& reader,
@@ -821,7 +831,7 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
             std::vector<uint8_t> compPrefix(probeLen);
             std::vector<uint8_t> sarcPrefix;
             if (reader.ReadRange(reader.Context, info.SzsOffset, compPrefix) &&
-                DecompressAlbwYaz0(compPrefix, sarcPrefix, 2048U) &&
+                DecompressAlbwYaz0(compPrefix, sarcPrefix, kSzsHeaderDecompProbeBytes) &&
                 ParseSarcHeader(sarcPrefix, info.SarcHdr)) {
                 info.HasSarcHdr = true;
                 // Record donor offsets/sizes for every _low BCH already inside this SARC.
@@ -836,6 +846,7 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
                             donorByLowName.emplace(
                                 lowName,
                                 DonorInfo{hash, node.DataEnd - node.DataStart, info.SzsOffset, info.SzsSize});
+                            lowCache->WantedLowHashes.insert(hash);
                             break;
                         }
                     }
@@ -926,18 +937,23 @@ void BuildWorldOverworldLodFiles(const StarboardCtr::TitleRomFsReader& reader,
         byamlFile.StaticData = std::move(patchedByaml);
         outFiles.push_back(std::move(byamlFile));
 
-        const uint64_t expectedStoreSize = CalcAlbwYaz0StoreSize(acceptedSarcUncomp);
+        uint64_t extraRawBytes = 0U;
+        for (const auto& spec : chosenSarc) {
+            extraRawBytes += spec.ByteLength;
+        }
+        const uint64_t expectedVirtualSize =
+            CalcAlbwYaz0CompressedBudgetSize(self.SzsSize, extraRawBytes, acceptedSarcUncomp);
         const uint64_t baseOff = self.SzsOffset;
         const uint64_t baseSz = self.SzsSize;
         StarboardCtr::TitleVirtualRomFsFile szsFile;
         szsFile.Path = "/Archive/" + self.Name + ".szs";
-        szsFile.VirtualSize = expectedStoreSize;
+        szsFile.VirtualSize = expectedVirtualSize;
         szsFile.LazyGenerator = [baseOff, baseSz, chosenSarc = std::move(chosenSarc), lowCache,
-                                 expectedStoreSize](
+                                 expectedVirtualSize](
                                     const StarboardCtr::TitleRomFsReadRangeFn& readRange,
                                     std::vector<uint8_t>& outSzs) -> bool {
             return SynthesizeMergedSzs(readRange, baseOff, baseSz, chosenSarc, lowCache,
-                                       expectedStoreSize, outSzs);
+                                       expectedVirtualSize, outSzs);
         };
         outFiles.push_back(std::move(szsFile));
 
@@ -963,6 +979,16 @@ uint32_t CalcAlbwSarcHash(std::string_view name, uint32_t key) noexcept {
 
 uint64_t CalcAlbwYaz0StoreSize(uint64_t uncompSize) noexcept {
     return 16ULL + uncompSize + ((uncompSize + 7ULL) / 8ULL);
+}
+
+uint64_t CalcAlbwYaz0CompressedBudgetSize(uint64_t origSzsSize,
+                                          uint64_t extraRawBytes,
+                                          uint64_t newUncompSize) noexcept {
+    const uint64_t storeCap = CalcAlbwYaz0StoreSize(newUncompSize);
+    const uint64_t scaledOrig = (origSzsSize * 120ULL) / 100ULL;
+    const uint64_t scaledExtra = (extraRawBytes * 72ULL) / 100ULL;
+    const uint64_t budget = ((scaledOrig + scaledExtra + 65536ULL) + 15ULL) & ~15ULL;
+    return std::min(storeCap, budget);
 }
 
 bool DecompressAlbwYaz0(std::span<const uint8_t> input,
@@ -1046,6 +1072,138 @@ void EncodeAlbwYaz0Store(std::span<const uint8_t> raw, std::vector<uint8_t>& out
                         raw.begin() + static_cast<ptrdiff_t>(pos + chunk));
         pos += chunk;
     }
+}
+
+namespace {
+
+void RunHashYaz0Pass(std::span<const uint8_t> raw, std::vector<uint8_t>& outBytes,
+                     size_t maxProbes) {
+    const size_t n = raw.size();
+    outBytes.clear();
+    outBytes.reserve(16U + (n * 3U) / 4U);
+    outBytes.push_back('Y');
+    outBytes.push_back('a');
+    outBytes.push_back('z');
+    outBytes.push_back('0');
+    const uint32_t sz = static_cast<uint32_t>(n);
+    outBytes.push_back(static_cast<uint8_t>((sz >> 24U) & 0xFFU));
+    outBytes.push_back(static_cast<uint8_t>((sz >> 16U) & 0xFFU));
+    outBytes.push_back(static_cast<uint8_t>((sz >> 8U) & 0xFFU));
+    outBytes.push_back(static_cast<uint8_t>(sz & 0xFFU));
+    for (int i = 0; i < 8; ++i) {
+        outBytes.push_back(0U);
+    }
+
+    constexpr size_t kHashBits = 13U;
+    constexpr size_t kHashSize = 1U << kHashBits;
+    constexpr size_t kHashMask = kHashSize - 1U;
+    constexpr size_t kWindow = 4096U;
+    constexpr size_t kMaxMatch = 273U; // 0xFF + 0x12
+
+    auto hash3 = [&](size_t p) noexcept -> size_t {
+        const uint32_t v = (static_cast<uint32_t>(raw[p]) << 16U) |
+                           (static_cast<uint32_t>(raw[p + 1U]) << 8U) |
+                           static_cast<uint32_t>(raw[p + 2U]);
+        return ((v * 2654435761U) >> (32U - kHashBits)) & kHashMask;
+    };
+
+    std::vector<int32_t> head(kHashSize, -1);
+    std::vector<int32_t> prev;
+    if (maxProbes > 1U) {
+        prev.assign(kWindow, -1);
+    }
+
+    const uint8_t* const base = raw.data();
+    size_t pos = 0U;
+    size_t flagIdx = 0U;
+    uint8_t flagBit = 0U;
+
+    while (pos < n) {
+        if (flagBit == 0U) {
+            flagIdx = outBytes.size();
+            outBytes.push_back(0U);
+            flagBit = 0x80U;
+        }
+        size_t bestLen = 0U;
+        size_t bestDist = 0U;
+        if (pos + 3U <= n) {
+            const size_t h = hash3(pos);
+            int32_t cand = head[h];
+            head[h] = static_cast<int32_t>(pos);
+            if (maxProbes > 1U) {
+                prev[pos & (kWindow - 1U)] = cand;
+            }
+            const size_t maxLen = std::min(kMaxMatch, n - pos);
+            size_t probes = 0U;
+            while (cand >= 0 && probes < maxProbes) {
+                const size_t dist = pos - static_cast<size_t>(cand);
+                if (dist == 0U || dist > kWindow) {
+                    break;
+                }
+                const uint8_t* cPtr = base + cand;
+                const uint8_t* pPtr = base + pos;
+                if (cPtr[0] == pPtr[0] && cPtr[1] == pPtr[1] && cPtr[2] == pPtr[2]) {
+                    size_t len = 3U;
+                    while (len < maxLen && cPtr[len] == pPtr[len]) {
+                        ++len;
+                    }
+                    if (len > bestLen) {
+                        bestLen = len;
+                        bestDist = dist;
+                        if (len == maxLen) {
+                            break;
+                        }
+                    }
+                }
+                if (maxProbes <= 1U) {
+                    break;
+                }
+                cand = prev[static_cast<size_t>(cand) & (kWindow - 1U)];
+                ++probes;
+            }
+        }
+        if (bestLen >= 3U) {
+            const uint32_t d = static_cast<uint32_t>(bestDist - 1U);
+            if (bestLen >= 18U) {
+                outBytes.push_back(static_cast<uint8_t>((d >> 8U) & 0x0FU));
+                outBytes.push_back(static_cast<uint8_t>(d & 0xFFU));
+                outBytes.push_back(static_cast<uint8_t>(bestLen - 0x12U));
+            } else {
+                outBytes.push_back(static_cast<uint8_t>(((bestLen - 2U) << 4U) | ((d >> 8U) & 0x0FU)));
+                outBytes.push_back(static_cast<uint8_t>(d & 0xFFU));
+            }
+            if (maxProbes > 1U) {
+                const size_t endSkip = std::min(pos + bestLen, n >= 3U ? n - 2U : 0U);
+                for (size_t k = pos + 1U; k < endSkip; ++k) {
+                    const size_t hk = hash3(k);
+                    prev[k & (kWindow - 1U)] = head[hk];
+                    head[hk] = static_cast<int32_t>(k);
+                }
+            }
+            pos += bestLen;
+        } else {
+            outBytes[flagIdx] |= flagBit;
+            outBytes.push_back(base[pos]);
+            ++pos;
+        }
+        flagBit >>= 1U;
+    }
+}
+
+} // namespace
+
+bool CompressAlbwYaz0Fast(std::span<const uint8_t> raw,
+                          std::vector<uint8_t>& outBytes,
+                          uint64_t maxBudgetBytes) {
+    RunHashYaz0Pass(raw, outBytes, 1U);
+    if (maxBudgetBytes != 0U && outBytes.size() > maxBudgetBytes) {
+        RunHashYaz0Pass(raw, outBytes, 8U);
+        if (outBytes.size() > maxBudgetBytes) {
+            EncodeAlbwYaz0Store(raw, outBytes);
+            return outBytes.size() <= maxBudgetBytes;
+        }
+    }
+    return true;
 }
 
 bool PatchAlbwStageByamlAddLowNeighbours(
