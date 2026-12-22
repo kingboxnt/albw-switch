@@ -5382,9 +5382,11 @@ int main() {
                 "USA and JPN SkipBtnChangeStatePc addresses match verified disassembly");
 
         // 7. Native Hyrule/Lorule Map Peek (Gm_MapSwitch):
-        //    Restore PlayerValid + overworld World = 0 + Gm_MapSwitch flags bit 6 (0x40).
+        //    Restore PlayerValid + overworld World = 0 + Gm_MapSwitch->mButton (+0x14)->mFlags (+0x16) bit 6 (0x40).
         constexpr uint32_t kMapSwitch = 0x0A290000U;
+        constexpr uint32_t kMapSwitchBtn = 0x0A291000U;
         kinstaGame.Mem.MapRange(kMapSwitch, 0x100U);
+        kinstaGame.Mem.MapRange(kMapSwitchBtn, 0x100U);
         kinstaGame.Mem.PutU8(kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateCurOffset, 0U);
         kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
         kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataHpOffset, 24U);
@@ -5392,7 +5394,14 @@ int main() {
                              AlbwRuntimeHooks::kMainSystemStepMap);
         kinstaGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
         kinstaGame.Mem.PutU32(kFMap + AlbwRuntimeHooks::kFieldMapSwitchOffset, kMapSwitch);
-        kinstaGame.Mem.PutU16(kMapSwitch + AlbwRuntimeHooks::kFieldMapSwitchFlagsOffset,
+        kinstaGame.Mem.PutU32(kMapSwitch + AlbwRuntimeHooks::kFieldMapSwitchBtnPtrOffset, kMapSwitchBtn);
+        // Before Lorule unlock (button flag bit 6 clear): MapSwitchAvailable must stay false even when
+        // the pointer's high 16 bits contain 0x0040!
+        kinstaGame.Mem.PutU16(kMapSwitchBtn + AlbwRuntimeHooks::kFieldMapSwitchFlagsOffset, 0U);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(!liveShared.Snapshot.MapSwitchAvailable && !liveShared.Snapshot.MapSwitchPeeking,
+                "ReadUiNavigationState keeps MapSwitchAvailable false until switch button +0x16 bit 6 is set");
+        kinstaGame.Mem.PutU16(kMapSwitchBtn + AlbwRuntimeHooks::kFieldMapSwitchFlagsOffset,
                               AlbwRuntimeHooks::kFieldMapSwitchEnabledBit);
         kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapSwitchPeekingOffset, 1U);
         kh.Update(kinstaGame.Mem, kcfg);

@@ -2085,17 +2085,15 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
             cardW,
             cardH,
         };
-        canvas.FillRect({card.X - 6.0F * s, card.Y - 6.0F * s, card.W + 12.0F * s, card.H + 12.0F * s},
-                        palette.Panel, 12.0F * s);
-        canvas.StrokeRect({card.X - 6.0F * s, card.Y - 6.0F * s, card.W + 12.0F * s, card.H + 12.0F * s},
-                          palette.PanelEdge, 12.0F * s, 2.2F * s);
-        StarboardCtr::TitleOverlayScreenRegion region;
-        region.Target = card;
-        region.SourceLeft = static_cast<float>(kAlbwMapScrollLeft);
-        region.SourceTop = static_cast<float>(kAlbwMapScrollTop);
-        region.SourceRight = static_cast<float>(kAlbwMapScrollRight);
-        region.SourceBottom = static_cast<float>(kAlbwKinstaMapScrollBottom);
-        canvas.ScreenRegion(region);
+        const AlbwMapCrop kinstaCrop{
+            static_cast<float>(kAlbwMapScrollLeft),
+            static_cast<float>(kAlbwMapScrollTop),
+            static_cast<float>(kAlbwMapScrollRight),
+            static_cast<float>(kAlbwKinstaMapScrollBottom),
+        };
+        // ScreenRegion blits underneath the ImGui draw list, so frame the card
+        // with outer strokes only (never FillRect over it) matching DrawMenu.
+        DrawMapPicture(canvas, palette, card, kinstaCrop, s);
         return;
     }
 

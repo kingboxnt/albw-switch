@@ -223,6 +223,7 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapZoomCurOffset = 0x15CU;
     static constexpr uint32_t kFieldMapZoomTargetOffset = 0x15DU;
     static constexpr uint32_t kFieldMapSwitchOffset = 0x214U;
+    static constexpr uint32_t kFieldMapSwitchBtnPtrOffset = 0x14U;
     static constexpr uint32_t kFieldMapSwitchFlagsOffset = 0x16U;
     static constexpr uint16_t kFieldMapSwitchEnabledBit = 0x40U;
     static constexpr uint32_t kFieldMapPanPaneOffset = 0x21CU;
@@ -1928,9 +1929,11 @@ class AlbwRuntimeHooks {
             snapshot.KinstaTutorialActive = true;
         }
         uint32_t mapSwitch = 0U;
+        uint32_t switchBtn = 0U;
         uint16_t switchFlags = 0U;
         if (ReadU32(memory, fieldMap + kFieldMapSwitchOffset, mapSwitch) && IsValidHeapPtr(mapSwitch) &&
-            ReadU16(memory, mapSwitch + kFieldMapSwitchFlagsOffset, switchFlags) &&
+            ReadU32(memory, mapSwitch + kFieldMapSwitchBtnPtrOffset, switchBtn) && IsValidHeapPtr(switchBtn) &&
+            ReadU16(memory, switchBtn + kFieldMapSwitchFlagsOffset, switchFlags) &&
             (switchFlags & kFieldMapSwitchEnabledBit) != 0U) {
             snapshot.MapSwitchAvailable = true;
             uint8_t peeking = 0U;
