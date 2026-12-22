@@ -13,7 +13,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Items", "Gear", "System", "Map", "Menu", "Close", "Cancel",
         "Continue", "Settings", "Return to Title",
         "Rented", "Upgraded", "Bottle", "Equip Y", "Equip X", "Confirm",
-        "Fast Travel", "Fly Here", "Select Weather Vane",
+        "Fast Travel", "Maiamai", "Fly Here", "Select Weather Vane",
         "Zoom In", "Zoom Out", "Place Pin", "Edit Pin", "Colour", "Delete", "Select Floor",
         "Pieces", "Found", "Held", "Great Spin Learned", "Sage Rescued",
         "Equip your items.", "View your gear.",
@@ -22,7 +22,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Items", "Status", "System", "Karte", "Men\xC3\xBC", "Zur\xC3\xBC""ck", "Abbruch",
         "Weiter", "Optionen", "Zum Titelbild",
         "Geliehen", "Upgrade", "Flasche", "Y belegen", "X belegen", "OK",
-        "Reisen", "Hierher", "Wetterhahn w\xC3\xA4hlen",
+        "Reisen", "Maimai", "Hierher", "Wetterhahn w\xC3\xA4hlen",
         "Zoom +", "Zoom -", "Pin setzen", "Pin \xC3\xA4ndern", "Farbe", "L\xC3\xB6schen", "Etage",
         "Teile", "gefunden", "Besitz", "Gro\xC3\x9F""e Wirbelattacke", "Weiser gerettet",
         "Items ausr\xC3\xBCsten.", "Ausr\xC3\xBCstung ansehen.",
@@ -31,7 +31,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Objets", "Statut", "Syst\xC3\xA8me", "Carte", "Menu", "Fermer", "Annuler",
         "Continuer", "Options", "Retour au titre",
         "Lou\xC3\xA9", "Am\xC3\xA9lior\xC3\xA9", "Flacon", "\xC3\x89quiper Y", "\xC3\x89quiper X", "Valider",
-        "Voyager", "Voler ici", "Choisir girouette",
+        "Voyager", "Ti'gorneau", "Voler ici", "Choisir girouette",
         "Zoom +", "Zoom -", "Placer", "Modifier", "Couleur", "Effacer", "\xC3\x89tage",
         "fragments", "trouv\xC3\xA9s", "En poche", "Grande attaque", "Sage sauv\xC3\xA9",
         "\xC3\x89quiper vos objets.", "Voir votre \xC3\xA9quipement.",
@@ -40,7 +40,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Objetos", "Equipo", "Sistema", "Mapa", "Men\xC3\xBA", "Cerrar", "Cancelar",
         "Continuar", "Ajustes", "Volver al t\xC3\xADtulo",
         "Alquilado", "Mejorado", "Botella", "Equipar Y", "Equipar X", "Aceptar",
-        "Viajar", "Volar aqu\xC3\xAD", "Elegir veleta",
+        "Viajar", "Maimai", "Volar aqu\xC3\xAD", "Elegir veleta",
         "Acercar", "Alejar", "Poner pin", "Editar pin", "Color", "Borrar", "Planta",
         "piezas", "hallados", "Tienes", "Gran ataque", "Sabio rescatado",
         "Equipa tus objetos.", "Ver tu equipo.",
@@ -49,7 +49,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Oggetti", "Stato", "Sistema", "Mappa", "Menu", "Chiudi", "Annulla",
         "Continua", "Opzioni", "Torna al titolo",
         "Noleggio", "Potenziato", "Ampolla", "Assegna Y", "Assegna X", "Conferma",
-        "Viaggia", "Vola qui", "Scegli segnavento",
+        "Viaggia", "Maimai", "Vola qui", "Scegli segnavento",
         "Zoom +", "Zoom -", "Metti pin", "Modifica", "Colore", "Elimina", "Piano",
         "frammenti", "trovati", "Posseduti", "Grande attacco", "Saggio salvato",
         "Assegna i tuoi oggetti.", "Guarda l'equipaggiamento.",
@@ -58,7 +58,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Voorwerpen", "Uitrusting", "Systeem", "Kaart", "Menu", "Sluiten", "Annuleren",
         "Doorgaan", "Instellingen", "Naar titelscherm",
         "Gehuurd", "Verbeterd", "Fles", "Kies Y", "Kies X", "OK",
-        "Reizen", "Vlieg hierheen", "Kies windvaan",
+        "Reizen", "Maiamai", "Vlieg hierheen", "Kies windvaan",
         "Zoom +", "Zoom -", "Pin plaatsen", "Pin bewerken", "Kleur", "Wissen", "Verdieping",
         "delen", "gevonden", "In bezit", "Grote wervelaanval", "Wijze gered",
         "Rust voorwerpen uit.", "Bekijk je uitrusting.",
@@ -67,7 +67,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "Itens", "Equipamento", "Sistema", "Mapa", "Menu", "Fechar", "Cancelar",
         "Continuar", "Defini\xC3\xA7\xC3\xB5""es", "Voltar ao t\xC3\xADtulo",
         "Alugado", "Melhorado", "Frasco", "Equipar Y", "Equipar X", "Confirmar",
-        "Viajar", "Voar para c\xC3\xA1", "Escolher catavento",
+        "Viajar", "Maiamai", "Voar para c\xC3\xA1", "Escolher catavento",
         "Zoom +", "Zoom -", "Colocar pin", "Editar pin", "Cor", "Apagar", "Andar",
         "pe\xC3\xA7""as", "encontrados", "Em posse", "Grande ataque", "S\xC3\xA1""bio salvo",
         "Equipa os teus itens.", "Ver o teu equipamento.",
@@ -90,6 +90,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "X\xE3\x81\xAB\xE8\xA3\x85\xE5\x82\x99",
         "\xE6\xB1\xBA\xE5\xAE\x9A",
         "\xE3\x83\x95\xE3\x82\xA1\xE3\x82\xB9\xE3\x83\x88\xE3\x83\x88\xE3\x83\xA9\xE3\x83\x99\xE3\x83\xAB",
+        "\xE3\x83\x9E\xE3\x82\xA4\xE3\x83\x9E\xE3\x82\xA4",
         "\xE3\x81\x93\xE3\x81\x93\xE3\x81\xB8\xE9\xA3\x9B\xE3\x81\xB6",
         "\xE9\xA2\xA8\xE8\xA6\x8B\xE9\xB6\x8F\xE3\x82\x92\xE9\x81\xB8\xE3\x81\xB6",
         "\xE6\x8B\xA1\xE5\xA4\xA7",
@@ -131,6 +132,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "\xD0\x9D\xD0\xB0 X",
         "\xD0\x9F\xD0\xBE\xD0\xB4\xD1\x82\xD0\xB2\xD0\xB5\xD1\x80\xD0\xB4\xD0\xB8\xD1\x82\xD1\x8C",
         "\xD0\x9F\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBB\xD1\x91\xD1\x82",
+        "\xD0\x9C\xD0\xB0\xD0\xB9\xD1\x8F\xD0\xBC\xD0\xB0\xD0\xB9",
         "\xD0\x9B\xD0\xB5\xD1\x82\xD0\xB5\xD1\x82\xD1\x8C \xD1\x81\xD1\x8E\xD0\xB4\xD0\xB0",
         "\xD0\x92\xD1\x8B\xD0\xB1\xD1\x80\xD0\xB0\xD1\x82\xD1\x8C \xD1\x84\xD0\xBB\xD1\x8E\xD0\xB3\xD0\xB5\xD1\x80",
         "\xD0\x91\xD0\xBB\xD0\xB8\xD0\xB6\xD0\xB5",
@@ -166,6 +168,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "X \xEC\x9E\xA5\xEC\xB0\xA9",
         "\xED\x99\x95\xEC\x9D\xB8",
         "\xEB\xB9\xA0\xEB\xA5\xB8 \xEC\x9D\xB4\xEB\x8F\x99",
+        "\xEB\xA7\x88\xEC\x9D\xB4\xEB\xA7\x88\xEC\x9D\xB4",
         "\xEC\x97\xAC\xEA\xB8\xB0\xEB\xA1\x9C \xEB\xB9\x84\xED\x96\x89",
         "\xED\x92\x8D\xED\x96\xA5\xEA\xB3\x84 \xEC\x84\xA0\xED\x83\x9D",
         "\xED\x99\x95\xEB\x8C\x80",
@@ -201,6 +204,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "\xE8\xA3\x85\xE5\xA4\x87\xE5\x88\xB0 X",
         "\xE7\xA1\xAE\xE8\xAE\xA4",
         "\xE5\xBF\xAB\xE9\x80\x9F\xE4\xBC\xA0\xE9\x80\x81",
+        "\xE9\xBA\xA6\xE9\xBA\xA6",
         "\xE9\xA3\x9E\xE5\xBE\x80\xE6\xAD\xA4\xE5\xA4\x84",
         "\xE9\x80\x89\xE6\x8B\xA9\xE9\xA3\x8E\xE5\x90\x91\xE6\xA0\x87",
         "\xE6\x94\xBE\xE5\xA4\xA7",
@@ -236,6 +240,7 @@ const AlbwChromeLabels& AlbwChromeLabelsForLanguage(std::string_view lang) noexc
         "\xE8\xA3\x9D\xE5\x82\x99\xE8\x87\xB3 X",
         "\xE7\xA2\xBA\xE8\xAA\x8D",
         "\xE5\xBF\xAB\xE9\x80\x9F\xE5\x82\xB3\xE9\x80\x81",
+        "\xE9\xBA\xA5\xE9\xBA\xA5",
         "\xE9\xA3\x9B\xE5\xBE\x80\xE6\xAD\xA4\xE8\x99\x95",
         "\xE9\x81\xB8\xE6\x93\x87\xE9\xA2\xA8\xE5\x90\x91\xE6\xA8\x99",
         "\xE6\x94\xBE\xE5\xA4\xA7",
@@ -1007,13 +1012,18 @@ inline void DrawMapPointer(StarboardCtr::TitleOverlayCanvas& canvas, const MenuP
     if (!warpMode && !AlbwIsDungeon(shared.Snapshot.World)) {
         const float zoomX = static_cast<float>(kAlbwMapZoomX) + 17.0F;
         const float zoomY = static_cast<float>(kAlbwMapZoomY) + 15.0F;
+        const float kinstaX = static_cast<float>(kAlbwMapKinstaX) + 17.0F;
+        const float kinstaY = static_cast<float>(kAlbwMapKinstaY) + 15.0F;
         const float pinX = static_cast<float>(kAlbwMapPinHolderX) - 12.0F;
         const float pinY = static_cast<float>(kAlbwMapPinHolderY) + 24.0F;
-        if (shown(zoomX, zoomY)) {
+        if (!shared.Snapshot.KinstaTutorialActive && !shared.Snapshot.KinstaMapActive && shown(zoomX, zoomY)) {
             canvas.ButtonGlyph(menu.MapView.Zoomed() ? menu.ZoomOutGlyph : menu.ZoomInGlyph,
                                toX(zoomX), toY(zoomY), 26.0F * s);
         }
-        if (shown(pinX, pinY)) {
+        if ((shared.Snapshot.MotherMaiamaiMet || shared.Snapshot.KinstaTutorialActive) && shown(kinstaX, kinstaY)) {
+            canvas.ButtonGlyph(menu.BootsGlyph, toX(kinstaX), toY(kinstaY), 26.0F * s);
+        }
+        if (!shared.Snapshot.KinstaTutorialActive && !shared.Snapshot.KinstaMapActive && shown(pinX, pinY)) {
             canvas.ButtonGlyph(B::X, toX(pinX), toY(pinY), 26.0F * s);
         }
     }
@@ -1053,7 +1063,8 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
          shared.Snapshot.WarpMapState == 4U);
     const bool showWarpChrome = warpMode && !warpCancelling;
     const bool warpCropActive = shared.Snapshot.WarpActive && shared.Snapshot.WarpMapState <= 2U;
-    AlbwMenuLayout layout = AlbwComputeMenuLayout(width, height, shared.Snapshot.World, menu.Tab, warpCropActive);
+    AlbwMenuLayout layout = AlbwComputeMenuLayout(width, height, shared.Snapshot.World, menu.Tab,
+                                                  warpCropActive, shared.Snapshot.KinstaMapActive);
     if (flightCrop != nullptr) {
         layout.MapCrop = *flightCrop;
     } else if (warpCropActive) {
@@ -1126,8 +1137,22 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         } else {
             DrawCentredText(canvas, TitleOverlayFont::Title, 24.0F * s, panel.X + panel.W * 0.5F,
                             layout.ClosePill.Y + 3.0F * s, palette.Accent, tr.Map);
-            DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Plus, tr.Menu, s);
-            if (AlbwIsOverworld(shared.Snapshot.World) && shared.Snapshot.Owns(AlbwInv::kBell) &&
+            if (!AlbwIsDungeon(shared.Snapshot.World) &&
+                (shared.Snapshot.KinstaTutorialActive ||
+                 (shared.Snapshot.MotherMaiamaiMet && shared.Snapshot.MainSystemStep == 0U))) {
+                DrawHeaderPill(canvas, palette, layout.MaiamaiPill, menu.BootsGlyph, tr.Maiamai, s,
+                               "II_Kinsuta32_00");
+                if (shared.Snapshot.KinstaMapActive || shared.Snapshot.KinstaTutorialActive) {
+                    const float pulse = 0.55F + 0.45F * static_cast<float>(std::sin(seconds * 5.2));
+                    canvas.StrokeRect(layout.MaiamaiPill, Fade(palette.Accent, pulse),
+                                      layout.MaiamaiPill.H * 0.5F, 2.2F * s);
+                }
+            }
+            if (!menu.KinstaTutorialOpened) {
+                DrawHeaderPill(canvas, palette, layout.SwitchPill, B::Plus, tr.Menu, s);
+            }
+            if (!menu.KinstaTutorialOpened && !shared.Snapshot.KinstaMapActive &&
+                AlbwIsOverworld(shared.Snapshot.World) && shared.Snapshot.Owns(AlbwInv::kBell) &&
                 shared.Snapshot.CanFastTravel) {
                 DrawHeaderPill(canvas, palette, layout.BellPill, B::Y, tr.FastTravel, s, "II_Warp32_01");
             }
@@ -2005,6 +2030,62 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
             canvas.Text(TitleOverlayFont::GameText, fontSz, tx, ty, Rgba(255, 255, 255, 255), numBuf);
         }
     }
+}
+
+void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared,
+                               double seconds) {
+    namespace B = StarboardCtr::TitleOverlayButton;
+    const MenuPalette palette{};
+    const AlbwChromeLabels& tr = ActiveChromeLabels();
+    const float width = canvas.Width();
+    const float height = canvas.Height();
+    const float s = height / 720.0F;
+    EnsureIconAtlas(shared.Snapshot.Region, false);
+
+    if (shared.Snapshot.KinstaMapOpen) {
+        // Non-blocking compact Maiamai Map preview card (exact 280:206 aspect)
+        // tucked cleanly in the upper-right corner above Mother Maiamai's
+        // dialogue box so players can view the counts while reading her text.
+        const float cardW = std::round(299.0F * s);
+        const float cardH = std::round(220.0F * s);
+        const StarboardCtr::TitleOverlayRect card{
+            std::round(width - cardW - 28.0F * s),
+            std::round(26.0F * s),
+            cardW,
+            cardH,
+        };
+        canvas.FillRect({card.X - 6.0F * s, card.Y - 6.0F * s, card.W + 12.0F * s, card.H + 12.0F * s},
+                        palette.Panel, 12.0F * s);
+        canvas.StrokeRect({card.X - 6.0F * s, card.Y - 6.0F * s, card.W + 12.0F * s, card.H + 12.0F * s},
+                          palette.PanelEdge, 12.0F * s, 2.2F * s);
+        StarboardCtr::TitleOverlayScreenRegion region;
+        region.Target = card;
+        region.SourceLeft = static_cast<float>(kAlbwMapScrollLeft);
+        region.SourceTop = static_cast<float>(kAlbwMapScrollTop);
+        region.SourceRight = static_cast<float>(kAlbwMapScrollRight);
+        region.SourceBottom = static_cast<float>(kAlbwKinstaMapScrollBottom);
+        canvas.ScreenRegion(region);
+        return;
+    }
+
+    // Pulsing bottom-left prompt pill while Mother Maiamai waits for the player
+    // to open the Map menu and trigger the Maiamai Map icon.
+    const AlbwMenuLayout layout = AlbwComputeMenuLayout(width, height, shared.Snapshot.World);
+    const auto& pill = layout.KinstaPromptPill;
+    const float pulse = 0.55F + 0.45F * static_cast<float>(std::sin(seconds * 5.2));
+    canvas.FillRect({pill.X + 2.0F * s, pill.Y + 3.0F * s, pill.W, pill.H}, Rgba(4, 8, 6, 175), pill.H * 0.5F);
+    canvas.FillRect(pill, palette.Panel, pill.H * 0.5F);
+    canvas.StrokeRect(pill, Fade(palette.Accent, pulse), pill.H * 0.5F, 2.4F * s);
+    const float cy = pill.Y + pill.H * 0.5F;
+    float tx = pill.X + 22.0F * s;
+    canvas.ButtonGlyph(B::Minus, tx, cy, 24.0F * s);
+    tx += 20.0F * s;
+    if (DrawIcon(canvas, "II_Kinsuta32_00", tx + 11.0F * s, cy, 24.0F * s)) {
+        tx += 26.0F * s;
+    }
+    const float maxW = std::max(40.0F * s, (pill.X + pill.W - 14.0F * s) - tx);
+    DrawFittedLeftText(canvas, StarboardCtr::TitleOverlayFont::Title, 19.0F * s, 12.0F * s,
+                       tx, cy, maxW, palette.Accent, tr.Map);
 }
 
 } // namespace detail

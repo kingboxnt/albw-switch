@@ -71,8 +71,11 @@ inline constexpr uint16_t kAlbwWarpMapScrollRight = 280U;
 inline constexpr uint16_t kAlbwWarpMapScrollBottom = 206U;
 inline constexpr uint16_t kAlbwMapZoomX = 26U;
 inline constexpr uint16_t kAlbwMapZoomY = 22U;
+inline constexpr uint16_t kAlbwMapKinstaX = 24U;
+inline constexpr uint16_t kAlbwMapKinstaY = 77U;
 inline constexpr uint16_t kAlbwMapPinHolderX = 24U;
 inline constexpr uint16_t kAlbwMapPinHolderY = 130U;
+inline constexpr uint16_t kAlbwKinstaMapScrollBottom = 208U;
 
 inline constexpr float kAlbwMapCursorSpeed = 155.0F;
 inline constexpr double kAlbwMapOpenSeconds = 0.28;
@@ -84,13 +87,15 @@ inline constexpr double kAlbwPictureHoldSeconds = 12.0;
 inline constexpr uint8_t kAlbwPictureHoldCleanFrames = 10U;
 inline constexpr double kAlbwMinimapFadeSeconds = 0.22;
 
-[[nodiscard]] constexpr AlbwMapCrop AlbwMapTabCropFor(int8_t world, bool warpActive = false) noexcept {
+[[nodiscard]] constexpr AlbwMapCrop AlbwMapTabCropFor(int8_t world, bool warpActive = false,
+                                                       bool kinstaActive = false) noexcept {
     if (warpActive) {
         return {kAlbwWarpMapScrollLeft, kAlbwWarpMapScrollTop,
                 kAlbwWarpMapScrollRight, kAlbwWarpMapScrollBottom};
     }
     if (!AlbwIsDungeon(world)) {
-        return {kAlbwMapScrollLeft, kAlbwMapScrollTop, kAlbwMapScrollRight, kAlbwMapScrollBottom};
+        return {kAlbwMapScrollLeft, kAlbwMapScrollTop, kAlbwMapScrollRight,
+                static_cast<float>(kinstaActive ? kAlbwKinstaMapScrollBottom : kAlbwMapScrollBottom)};
     }
     return {kAlbwDungeonMapPageLeft, kAlbwDungeonMapPageTop,
             kAlbwDungeonMapPageRight, kAlbwDungeonMapPageBottom};

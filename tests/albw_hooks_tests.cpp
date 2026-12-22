@@ -5058,6 +5058,279 @@ int main() {
                 "stamina UpperHudRegion captures P_Caution_00 empty-energy pulse");
     }
 
+    // Mother Maiamai cave tutorial (cStep_TutorialKinsta), overworld Maiamai
+    // Map toggle (FieldMap states 4..7), and Lamp equip tutorial auto-completion
+    // (cStep_Tutorial, EventFlag 109 / bit 73).
+    {
+        namespace B = StarboardCtr::TitleOverlayButton;
+
+        // 1. Map crop expands bottom from 206 to 208 when KinstaMap is active
+        //    so P_KMapLight_06..08 never clip while staying above category buttons.
+        const auto normalCrop = AlbwMapTabCropFor(1, false, false);
+        const auto kinstaCrop = AlbwMapTabCropFor(1, false, true);
+        Require(normalCrop.Bottom == kAlbwMapScrollBottom &&
+                    kinstaCrop.Bottom == kAlbwKinstaMapScrollBottom &&
+                    kinstaCrop.Bottom > normalCrop.Bottom && kinstaCrop.Bottom <= 208U,
+                "AlbwMapTabCropFor uses 208px bottom when KinstaMap is active");
+
+        // 2. All 11 supported languages define a non-empty Maiamai pill label.
+        constexpr std::array<const char*, 12> kLangs = {
+            "en", "de", "fr", "es", "it", "nl", "pt", "ru", "ja", "ko", "zh-Hans", "zh-Hant"};
+        for (const char* lang : kLangs) {
+            const auto& labels = AlbwChromeLabelsForLanguage(lang);
+            Require(!labels.Maiamai.empty(), "AlbwChromeLabelsForLanguage has non-empty Maiamai label");
+        }
+
+        // 3. Mother Maiamai cave tutorial input flow (CaveLight World == 2,
+        //    EventActive == true, DialogVisible == true):
+        //    - Minimap stays hidden, LowerPicture stays Fresh even if MinimapEnabled==false,
+        //      and AlbwKinstaTutorialOverlayVisible is true.
+        //    - Pressing (-) opens Native Full Map with cursor directly on (24, 77).
+        //    - Pressing A/ZL/Y queues OpenKinstaMap directly (zero timed touch).
+        //    - Once KinstaMapOpen becomes true, Full Map closes automatically
+        //      WITHOUT queuing CloseKinstaMap so Mother Maiamai's explanation
+        //      dialogue and A advance are unobstructed while the preview card shows.
+        AlbwMenuShared shared{};
+        shared.Snapshot.PlayerValid = true;
+        shared.Snapshot.Hp = 12U;
+        shared.Snapshot.MaxHp = 16U;
+        shared.Snapshot.World = 2; // CaveLight (Mother Maiamai's cave)
+        shared.Snapshot.EventActive = true;
+        shared.Snapshot.KinstaTutorialActive = true;
+        shared.Menu.MinimapEnabled = false;
+        shared.Menu.MapOnLower = true;
+
+        StarboardCtr::TitleOverlayInput in{};
+        in.Seconds = 10.0;
+        in.DialogVisible = true;
+        in.LowerHudPresent = true;
+        const auto waitRes = AlbwMenuHandleInput(shared, in);
+        Require(!shared.Menu.Open && !AlbwMinimapUp(shared) &&
+                    AlbwKinstaTutorialOverlayVisible(shared) && AlbwOverlayVisible(shared) &&
+                    AlbwLowerPictureMode(shared) == StarboardCtr::TitleOverlayLowerPicture::Fresh &&
+                    (waitRes.SwallowButtons & B::Minus) != 0U &&
+                    (waitRes.SwallowButtons & B::A) == 0U &&
+                    waitRes.BottomLeftAvoidWidth >= 220.0F,
+                "Mother Maiamai tutorial shows prompt pill, passes A to dialogue, and keeps lower picture fresh");
+
+        // Open Full Map via (-).
+        in.Seconds = 10.1;
+        in.Pressed = B::Minus;
+        in.Held = B::Minus;
+        const auto openRes = AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map &&
+                    shared.Menu.KinstaTutorialOpened &&
+                    ApproxEqual(shared.Menu.MapCursorX, static_cast<float>(kAlbwMapKinstaX)) &&
+                    ApproxEqual(shared.Menu.MapCursorY, static_cast<float>(kAlbwMapKinstaY)) &&
+                    !openRes.HoldsGuest,
+                "Mother Maiamai tutorial (-) opens Native Full Map with cursor on Maiamai icon");
+
+        // Trigger OpenKinstaMap with A on the Maiamai icon.
+        in.Seconds = 10.2;
+        in.Pressed = B::A;
+        in.Held = B::A;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenKinstaMap,
+                "Pressing A on Maiamai icon during tutorial queues direct OpenKinstaMap");
+        shared.Action = {};
+
+        // Guest enters KinstaMapOpen -> Full Map yields automatically WITHOUT
+        // closing KinstaMap, and preview card stays visible.
+        shared.Snapshot.KinstaMapActive = true;
+        shared.Snapshot.KinstaMapOpen = true;
+        in.Seconds = 10.3;
+        in.Pressed = 0U;
+        in.Held = 0U;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(!shared.Menu.Open && !shared.Action.Pending &&
+                    AlbwKinstaTutorialOverlayVisible(shared) && AlbwOverlayVisible(shared),
+                "KinstaMapOpen during tutorial yields Full Map cleanly without closing KinstaMap");
+
+        // Tutorial finishes (KinstaTutorialActive=false, EventActive=false) while
+        // KinstaMapOpen is still true -> auto-queues CloseKinstaMap once back in play.
+        shared.Snapshot.KinstaTutorialActive = false;
+        shared.Snapshot.EventActive = false;
+        in.Seconds = 10.4;
+        in.DialogVisible = false;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::CloseKinstaMap,
+                "Returning to gameplay outside tutorial auto-closes lingering KinstaMap");
+        shared.Action = {};
+        shared.Snapshot.KinstaMapActive = false;
+        shared.Snapshot.KinstaMapOpen = false;
+
+        // 4. Overworld Full Map toggle with BootsGlyph (GuestPadValid + GuestPressed B::L)
+        //    and layered B (closes KinstaMap first, keeping Full Map open).
+        shared.Snapshot.World = 1; // FieldLight
+        shared.Snapshot.MotherMaiamaiMet = true;
+        in.Seconds = 11.0;
+        in.GuestPadValid = true;
+        in.GlyphForGuestL = B::ZL;
+        in.Pressed = B::Minus;
+        in.Held = B::Minus;
+        in.GuestPressed = B::Minus;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map,
+                "Overworld (-) opens Full Map");
+
+        in.Seconds = 11.1;
+        in.Pressed = B::ZL;
+        in.Held = B::ZL;
+        in.GuestPressed = B::L;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenKinstaMap,
+                "Pressing Boots button in overworld Full Map queues OpenKinstaMap");
+        shared.Action = {};
+        shared.Snapshot.KinstaMapActive = true;
+        shared.Snapshot.KinstaMapOpen = true;
+
+        // Layered B closes KinstaMap first while keeping Full Map open.
+        in.Seconds = 11.2;
+        in.Pressed = B::B;
+        in.Held = B::B;
+        in.GuestPressed = B::B;
+        (void)AlbwMenuHandleInput(shared, in);
+        Require(shared.Menu.Open && shared.Action.Pending &&
+                    shared.Action.Kind == AlbwMenuActionKind::CloseKinstaMap,
+                "B with Maiamai Map open closes Maiamai Map first while keeping Full Map open");
+        shared.Action = {};
+        shared.Snapshot.KinstaMapActive = false;
+        shared.Snapshot.KinstaMapOpen = false;
+
+        // 5. Guest hook verification: ReadUiNavigationState indoors (World == 2),
+        //    OpenKinstaMap (FieldMap::changeState(4)), CloseKinstaMap (7), and
+        //    Lamp Equip Tutorial (cStep_Tutorial -> EventFlag 109 bit 73 + changeStep(0)).
+        SyntheticAlbw kinstaGame(0U);
+        MapPlayerData(kinstaGame);
+        const auto& kb = AlbwRuntimeHooks::kKnownBuilds[0];
+        constexpr uint32_t kUi = 0x0A210000U;
+        constexpr uint32_t kMain = 0x0A220000U;
+        constexpr uint32_t kFMap = 0x0A230000U;
+        constexpr uint32_t kPause = 0x0A240000U;
+        constexpr uint32_t kKMap = 0x0A250000U;
+        constexpr uint32_t kStack = 0x0A260000U;
+        constexpr uint32_t kFlags = 0x0A270000U;
+        kinstaGame.Mem.MapRange(kUi, 0x200U);
+        kinstaGame.Mem.MapRange(kMain, 0x200U);
+        kinstaGame.Mem.MapRange(kFMap, 0x300U);
+        kinstaGame.Mem.MapRange(kPause, 0x200U);
+        kinstaGame.Mem.MapRange(kKMap, 0x100U);
+        kinstaGame.Mem.MapRange(kStack, 0x1000U);
+        kinstaGame.Mem.MapRange(kFlags, 0x200U);
+        kinstaGame.Mem.PutU32(kb.PauseMenuVtableSlot, kb.PauseMenuCalcOrigPc);
+        kinstaGame.Mem.PutU32(kb.UiMgrStaticPtr, kUi);
+        kinstaGame.Mem.PutU32(kb.EventFlagMgrStaticPtr, kFlags);
+        kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMain);
+        kinstaGame.Mem.PutU32(kMain + AlbwRuntimeHooks::kMainSystemFieldMapOffset, kFMap);
+        kinstaGame.Mem.PutU32(kFMap, kb.FieldMapVtable);
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                             AlbwRuntimeHooks::kFieldMapZoomOutState);
+        // Set World = 2 (CaveLight) and MainSystem step = 4 (cStep_TutorialKinsta) + FieldMap+0x293 = 1.
+        kinstaGame.Mem.PutU8(kMain + AlbwRuntimeHooks::kMainSystemStepCurOffset,
+                             AlbwRuntimeHooks::kMainSystemStepTutorialKinsta);
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapKinstaTutorialFlagOffset, 1U);
+        kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrDynamicWidgetOffset, kKMap);
+        kinstaGame.Mem.PutU16(kUi + AlbwRuntimeHooks::kUiMgrDynamicWidgetTypeOffset,
+                              AlbwRuntimeHooks::kUiMgrDynamicWidgetKMapLight);
+        kinstaGame.Mem.PutU8(kKMap + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 0U);
+        kinstaGame.Mem.PutU8(kKMap + AlbwRuntimeHooks::kUiWidgetNextStateOffset, 0U);
+
+        AlbwRuntimeHooks kh;
+        AlbwRuntimeConfig kcfg{};
+        AlbwMenuShared& liveShared = detail::MenuShared();
+        liveShared = {};
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(liveShared.Snapshot.KinstaTutorialActive && !liveShared.Snapshot.KinstaMapActive &&
+                    !liveShared.Snapshot.KinstaMapOpen,
+                "ReadUiNavigationState detects Mother Maiamai tutorial indoors before KinstaMap opens");
+
+        // OpenKinstaMap invokes FieldMap::changeState(fieldMap+0x158, 4).
+        liveShared.Action = {true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U};
+        StarboardCtr::TitleCheatGuestState kst{};
+        std::array<uint32_t, 16> kregs{};
+        kst.r = kregs.data();
+        kregs[0] = kPause;
+        kregs[13] = kStack + 0x800U;
+        kregs[14] = 0x00123456U;
+        uint32_t knext = 0U;
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.FieldMapChangeStatePc &&
+                    kregs[0] == kFMap + AlbwRuntimeHooks::kFieldMapStateMgrOffset &&
+                    kregs[1] == AlbwRuntimeHooks::kFieldMapPrepareKinstaState,
+                "OpenKinstaMap invokes FieldMap::changeState(4=PrepareKinsta) directly");
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.PauseMenuCalcOrigPc && kregs[14] == 0x00123456U,
+                "OpenKinstaMap resume restores caller registers and returns to PauseMenu::calc");
+
+        // Simulate FieldMap entering state 5 (StartKinsta, opening) before widget opens:
+        // KinstaMapActive is true while KinstaMapOpen stays false until widget opens / state 6.
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                             AlbwRuntimeHooks::kFieldMapStartKinstaState);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(liveShared.Snapshot.KinstaMapActive && !liveShared.Snapshot.KinstaMapOpen,
+                "ReadUiNavigationState treats FieldMap state 5 without active widget as opening, not open");
+
+        // Simulate FieldMap reaching state 6 (Kinsta) and KMapLight widget opening.
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                             AlbwRuntimeHooks::kFieldMapKinstaState);
+        kinstaGame.Mem.PutU8(kKMap + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 1U);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(liveShared.Snapshot.KinstaMapActive && liveShared.Snapshot.KinstaMapOpen,
+                "ReadUiNavigationState reports KinstaMapActive and KinstaMapOpen in FieldMap state 6");
+
+        // CloseKinstaMap invokes FieldMap::changeState(fieldMap+0x158, 7).
+        liveShared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.FieldMapChangeStatePc &&
+                    kregs[0] == kFMap + AlbwRuntimeHooks::kFieldMapStateMgrOffset &&
+                    kregs[1] == AlbwRuntimeHooks::kFieldMapEndKinstaState,
+                "CloseKinstaMap invokes FieldMap::changeState(7=EndKinsta) directly");
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.PauseMenuCalcOrigPc,
+                "CloseKinstaMap resume returns cleanly to PauseMenu::calc");
+
+        // Outside tutorial/step 0 (e.g. step 2 = cStep_BellGet), OpenKinstaMap refuses
+        // cleanly so FieldMap can never stall in state 5.
+        kinstaGame.Mem.PutU8(kMain + AlbwRuntimeHooks::kMainSystemStepCurOffset, 2U);
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                             AlbwRuntimeHooks::kFieldMapZoomOutState);
+        liveShared.Action = {true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U};
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.PauseMenuCalcOrigPc,
+                "OpenKinstaMap refuses cleanly when MainSystem is busy in non-idle step");
+
+        // Lamp Equip Tutorial (cStep_Tutorial, MainSystem+0x9C == 1):
+        // Once SlotY is equipped, ExecuteMenuActionHook sets EventFlag 109 (bit 73)
+        // in EventFlagMgr+0x48 and invokes MainSystem::changeStep(0).
+        kinstaGame.Mem.PutU8(kMain + AlbwRuntimeHooks::kMainSystemStepCurOffset,
+                             AlbwRuntimeHooks::kMainSystemStepTutorial);
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapKinstaTutorialFlagOffset, 0U);
+        kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                             AlbwRuntimeHooks::kFieldMapZoomOutState);
+        kinstaGame.Mem.PutU8(kKMap + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 0U);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(liveShared.Snapshot.ItemTutorialActive,
+                "ReadUiNavigationState reports ItemTutorialActive when MainSystem step == 1");
+        liveShared.Snapshot.PlayerValid = true;
+        liveShared.Snapshot.SlotY = AlbwInv::kLamp;
+        liveShared.Menu.Open = false;
+        liveShared.Action = {};
+        const uint32_t flagWordOff =
+            AlbwRuntimeHooks::kEventFlagMgrBitsOffset + (AlbwRuntimeHooks::kFlagBitItemTutorialDone >> 5U) * 4U;
+        const uint32_t flagBitMask = 1U << (AlbwRuntimeHooks::kFlagBitItemTutorialDone & 31U);
+        kinstaGame.Mem.PutU32(kFlags + flagWordOff, 0U);
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.MainSystemChangeStatePc &&
+                    kregs[0] == kMain + AlbwRuntimeHooks::kMainSystemStepMgrOffset &&
+                    kregs[1] == AlbwRuntimeHooks::kMainSystemStepMap &&
+                    (kinstaGame.Mem.GetU32(kFlags + flagWordOff) & flagBitMask) != 0U,
+                "Lamp equip tutorial auto-sets EventFlag 109 (bit 73) and exits cStep_Tutorial");
+        Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                    knext == kb.PauseMenuCalcOrigPc,
+                "Lamp equip tutorial resume returns cleanly to PauseMenu::calc");
+        liveShared = {};
+    }
+
     if (gFailures == 0) {
         std::printf("albw_hooks_tests: all passed\n");
     } else {

@@ -158,6 +158,7 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kPlayerDataHeartPiecesOffset = 0x59AU;
     // EventFlagMgr bitfield (verified identical across EUR / USA / JPN).
     static constexpr uint32_t kEventFlagMgrBitsOffset = 0x48U;
+    static constexpr uint32_t kFlagBitItemTutorialDone = 73U; // EventFlag(109)
     static constexpr uint32_t kFlagBitBraceletActive = 173U;
     static constexpr uint32_t kFlagBitSageGulley = 441U;
     static constexpr uint32_t kFlagBitSageOren = 477U;
@@ -176,6 +177,8 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kUiMgrDynamicWidgetOffset = 0x54U;
     static constexpr uint32_t kUiMgrDynamicWidgetTypeOffset = 0x58U;
     static constexpr uint16_t kUiMgrDynamicWidgetWarpMap = 2U;
+    static constexpr uint16_t kUiMgrDynamicWidgetKMapLight = 4U;
+    static constexpr uint16_t kUiMgrDynamicWidgetKMapDark = 5U;
     static constexpr uint32_t kUiMgrTopDynamicWidgetOffset = 0x70U;
     static constexpr uint32_t kUiMgrTopDynamicWidgetTypeOffset = 0x74U;
     static constexpr uint16_t kUiMgrTopDynamicWidgetSelectWarpPoint = 3U;
@@ -195,6 +198,11 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kMainSystemStateMgrOffset = 0x74U;
     static constexpr uint32_t kMainSystemStateCurOffset = 0x78U;
     static constexpr uint32_t kMainSystemStateNextOffset = 0x79U;
+    static constexpr uint32_t kMainSystemStepMgrOffset = 0x98U;
+    static constexpr uint32_t kMainSystemStepCurOffset = 0x9CU;
+    static constexpr uint8_t kMainSystemStepMap = 0U;
+    static constexpr uint8_t kMainSystemStepTutorial = 1U;
+    static constexpr uint8_t kMainSystemStepTutorialKinsta = 4U;
     static constexpr uint32_t kMainSystemFieldMapOffset = 0x154U;
     static constexpr std::array<uint32_t, 9> kMainSystemDungeonMapSlotOffsets{
         0x130U, 0x148U, 0x14CU, 0x150U, 0x154U, 0x158U, 0x15CU, 0x160U, 0x164U};
@@ -225,12 +233,17 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapVelXOffset = 0x264U;
     static constexpr uint32_t kFieldMapVelYOffset = 0x268U;
     static constexpr uint32_t kFieldMapDragFlagOffset = 0x291U;
+    static constexpr uint32_t kFieldMapKinstaTutorialFlagOffset = 0x293U;
     static constexpr uint32_t kPanePosOffset = 0x1CU;
     static constexpr uint32_t kPaneScaleOffset = 0x34U;
     static constexpr uint8_t kFieldMapZoomOutState = 0U;
     static constexpr uint8_t kFieldMapZoomingInState = 1U;
     static constexpr uint8_t kFieldMapZoomedState = 2U;
     static constexpr uint8_t kFieldMapZoomingOutState = 3U;
+    static constexpr uint8_t kFieldMapPrepareKinstaState = 4U;
+    static constexpr uint8_t kFieldMapStartKinstaState = 5U;
+    static constexpr uint8_t kFieldMapKinstaState = 6U;
+    static constexpr uint8_t kFieldMapEndKinstaState = 7U;
     static constexpr float kFieldMapZoomRatio = 2.7826087F; // 64.0 / 23.0 (0x4032161E)
     static constexpr float kFieldMapCenterX = -15.0F;
     static constexpr float kFieldMapCenterY = 16.0F;
@@ -716,10 +729,40 @@ class AlbwRuntimeHooks {
         }
 
         // 2. Consume at most one pending direct action queued by AlbwMenuHandleInput,
-        //    or auto-sync the dungeon minimap back to Link's current floor once the
+        //    auto-complete the 3DS touch-screen Lamp equip tutorial (cStep_Tutorial)
+        //    once the player has equipped an item via our native Items menu, or
+        //    auto-sync the dungeon minimap back to Link's current floor once the
         //    full map menu is closed.
         AlbwMenuShared& shared = detail::MenuShared();
         if (!shared.Action.Pending) {
+            if (!shared.Menu.Open && !mDirectQuitToCaution &&
+                mBuild->MainSystemChangeStatePc != 0U && mBuild->EventFlagMgrStaticPtr != 0U &&
+                shared.Snapshot.PlayerValid &&
+                (shared.Snapshot.SlotY != AlbwInv::kNone || shared.Snapshot.SlotX != AlbwInv::kNone)) {
+                uint32_t mainSysTut = 0U;
+                uint8_t msStep = 0U;
+                if (ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSysTut) &&
+                    IsValidHeapPtr(mainSysTut) &&
+                    ReadU8(memory, mainSysTut + kMainSystemStepCurOffset, msStep) &&
+                    msStep == kMainSystemStepTutorial) {
+                    uint32_t flagMgr = 0U;
+                    uint32_t word = 0U;
+                    const uint32_t wordOff = kEventFlagMgrBitsOffset + (kFlagBitItemTutorialDone >> 5U) * 4U;
+                    if (ReadU32(memory, mBuild->EventFlagMgrStaticPtr, flagMgr) && IsValidHeapPtr(flagMgr) &&
+                        ReadU32(memory, flagMgr + wordOff, word)) {
+                        const uint32_t bit = 1U << (kFlagBitItemTutorialDone & 31U);
+                        if ((word & bit) == 0U) {
+                            (void)WriteHostU32(memory, flagMgr + wordOff, word | bit);
+                        }
+                    }
+                    saveCaller();
+                    ++mStats.DirectMenuActions;
+                    InvokeGuestHelper(state, nextPc, mBuild->MainSystemChangeStatePc,
+                                      MenuActionStep::AfterMainSystemWarp,
+                                      mainSysTut + kMainSystemStepMgrOffset, kMainSystemStepMap);
+                    return true;
+                }
+            }
             if (shared.Menu.Open || !AlbwIsDungeon(shared.Snapshot.World)) {
                 mLastDungeonResetObj = 0U;
                 return branchOrig();
@@ -919,6 +962,53 @@ class AlbwRuntimeHooks {
                 ++mStats.DirectMenuActions;
             }
             return branchOrig();
+        }
+
+        if (req.Kind == AlbwMenuActionKind::OpenKinstaMap) {
+            uint8_t fmCur = 0xFFU;
+            uint8_t msStep = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, fmCur) ||
+                (fmCur != kFieldMapZoomOutState && fmCur != kFieldMapZoomedState) ||
+                !ReadU8(memory, mainSys + kMainSystemStepCurOffset, msStep) ||
+                (msStep != kMainSystemStepMap && msStep != kMainSystemStepTutorialKinsta)) {
+                return branchOrig();
+            }
+            if (msStep == kMainSystemStepMap) {
+                uint16_t dynType = 0xFFFFU;
+                uint32_t dynWidget = 0U;
+                uint8_t cur = 0U;
+                uint8_t nxt = 0U;
+                if (ReadU16(memory, uiMgr + kUiMgrDynamicWidgetTypeOffset, dynType) && dynType <= 1U &&
+                    ReadU32(memory, uiMgr + kUiMgrDynamicWidgetOffset, dynWidget) && IsValidHeapPtr(dynWidget) &&
+                    ReadU8(memory, dynWidget + kUiWidgetCurStateOffset, cur) &&
+                    ReadU8(memory, dynWidget + kUiWidgetNextStateOffset, nxt) &&
+                    (cur != 0U || nxt != 0U)) {
+                    return branchOrig();
+                }
+            }
+            (void)WriteHostU8(memory, fieldMap + kFieldMapDragFlagOffset, 0U);
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                              MenuActionStep::AfterFieldMapChangeState,
+                              fieldMap + kFieldMapStateMgrOffset, kFieldMapPrepareKinstaState);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::CloseKinstaMap) {
+            uint8_t fmCur = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, fmCur) ||
+                (fmCur != kFieldMapStartKinstaState && fmCur != kFieldMapKinstaState)) {
+                return branchOrig();
+            }
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                              MenuActionStep::AfterFieldMapChangeState,
+                              fieldMap + kFieldMapStateMgrOffset, kFieldMapEndKinstaState);
+            return true;
         }
 
         if (req.Kind == AlbwMenuActionKind::OpenQuitConfirm) {
@@ -1665,6 +1755,29 @@ class AlbwRuntimeHooks {
         if (ReadU8(memory, mainSys + kMainSystemStateCurOffset, msCur)) {
             snapshot.WarpActive = (msCur == kMainSystemStateWarp);
         }
+        uint8_t msStep = 0U;
+        if (ReadU8(memory, mainSys + kMainSystemStepCurOffset, msStep)) {
+            snapshot.MainSystemStep = msStep;
+            snapshot.ItemTutorialActive = (msStep == kMainSystemStepTutorial);
+            snapshot.KinstaTutorialActive = (msStep == kMainSystemStepTutorialKinsta);
+        }
+        // Check active dynamic KMapLight (4) / KMapDark (5) widget on UiMgr.
+        {
+            uint16_t dynType = 0U;
+            uint32_t dynWidget = 0U;
+            uint8_t cur = 0U;
+            uint8_t nxt = 0U;
+            if (ReadU16(memory, uiMgr + kUiMgrDynamicWidgetTypeOffset, dynType) &&
+                (dynType == kUiMgrDynamicWidgetKMapLight || dynType == kUiMgrDynamicWidgetKMapDark) &&
+                ReadU32(memory, uiMgr + kUiMgrDynamicWidgetOffset, dynWidget) &&
+                IsValidHeapPtr(dynWidget) &&
+                ReadU8(memory, dynWidget + kUiWidgetCurStateOffset, cur) &&
+                ReadU8(memory, dynWidget + kUiWidgetNextStateOffset, nxt) &&
+                (cur != 0U || nxt != 0U)) {
+                snapshot.KinstaMapActive = true;
+                snapshot.KinstaMapOpen = true;
+            }
+        }
         // Upper-screen Gm_SelectWarpPointT dynamic widget (UiMgr + 0x70, type 3
         // at +0x74): read unconditionally so WarpTopUiActive stays true through
         // every exit slide-out frame and WarpDestinationName carries the live
@@ -1756,8 +1869,19 @@ class AlbwRuntimeHooks {
             return;
         }
         uint8_t zoomCur = 0xFFU;
-        if (ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) && zoomCur <= kFieldMapZoomingOutState) {
-            snapshot.MapZoomState = zoomCur;
+        if (ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur)) {
+            if (zoomCur <= kFieldMapZoomingOutState) {
+                snapshot.MapZoomState = zoomCur;
+            } else if (zoomCur >= kFieldMapPrepareKinstaState && zoomCur <= kFieldMapEndKinstaState) {
+                snapshot.KinstaMapActive = true;
+                if (zoomCur == kFieldMapKinstaState) {
+                    snapshot.KinstaMapOpen = true;
+                }
+            }
+        }
+        uint8_t kinstaTut = 0U;
+        if (ReadU8(memory, fieldMap + kFieldMapKinstaTutorialFlagOffset, kinstaTut) && kinstaTut != 0U) {
+            snapshot.KinstaTutorialActive = true;
         }
         if (!AlbwIsOverworld(snapshot.World) || snapshot.WarpActive) {
             return;

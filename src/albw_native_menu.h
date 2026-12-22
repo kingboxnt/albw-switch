@@ -57,6 +57,8 @@ enum class AlbwMenuActionKind : uint8_t {
     ClosePinMenu = 6,
     SetPinColor = 7,
     DeletePin = 8,
+    OpenKinstaMap = 9,
+    CloseKinstaMap = 10,
 };
 
 struct AlbwMenuActionRequest {
@@ -127,6 +129,7 @@ struct AlbwMenuState {
     float WarpSlideX = 0.0F;
     int16_t WarpLastVane = -1;
     bool WarpCancelTouching = false;
+    bool KinstaTutorialOpened = false;
     double ClosedAt = 0.0;
     // Live physical Switch button glyphs synced from Starboard Button Mapping.
     uint32_t BootsGlyph = StarboardCtr::TitleOverlayButton::ZL;
@@ -180,10 +183,13 @@ struct AlbwMenuLayout {
     StarboardCtr::TitleOverlayRect Panel{};
     StarboardCtr::TitleOverlayRect Body{};
     StarboardCtr::TitleOverlayRect Footer{};
-    // Top header pills: Close on left, Map/Menu switch on right, optional Bell on Map.
+    // Top header pills: Close on left, optional Maiamai toggle next to Close,
+    // Map/Menu switch on right, optional Bell on Map.
     StarboardCtr::TitleOverlayRect ClosePill{};
+    StarboardCtr::TitleOverlayRect MaiamaiPill{};
     StarboardCtr::TitleOverlayRect SwitchPill{};
     StarboardCtr::TitleOverlayRect BellPill{};
+    StarboardCtr::TitleOverlayRect KinstaPromptPill{};
     // The 3 pause menu tabs: [0]=Items, [1]=Gear, [2]=System.
     std::array<StarboardCtr::TitleOverlayRect, 3> PauseTabs{};
     // System tab option cards: [0]=Continue, [1]=Settings, [2]=Return to Title.
@@ -195,7 +201,8 @@ struct AlbwMenuLayout {
 
 [[nodiscard]] inline AlbwMenuLayout AlbwComputeMenuLayout(float width, float height, int8_t world,
                                                           AlbwMenuTab tab = AlbwMenuTab::Map,
-                                                          bool warpActive = false) noexcept {
+                                                          bool warpActive = false,
+                                                          bool kinstaActive = false) noexcept {
     AlbwMenuLayout layout;
     layout.Width = width;
     layout.Height = height;
@@ -225,6 +232,8 @@ struct AlbwMenuLayout {
     layout.ClosePill = {layout.Panel.X + layout.Pad, pillY, sidePillW, pillH};
     layout.SwitchPill = {layout.Panel.X + layout.Panel.W - layout.Pad - sidePillW, pillY, sidePillW, pillH};
     if (isMap) {
+        const float maiamaiW = 176.0F * s;
+        layout.MaiamaiPill = {layout.ClosePill.X + layout.ClosePill.W + 12.0F * s, pillY, maiamaiW, pillH};
         const float bellW = 204.0F * s;
         layout.BellPill = {layout.SwitchPill.X - bellW - 12.0F * s, pillY, bellW, pillH};
     }
@@ -250,7 +259,7 @@ struct AlbwMenuLayout {
                                                       cardW, cardH};
     }
 
-    layout.MapCrop = AlbwMapTabCropFor(world, warpActive);
+    layout.MapCrop = AlbwMapTabCropFor(world, warpActive, kinstaActive);
     const float sourceWidth = static_cast<float>(layout.MapCrop.Right - layout.MapCrop.Left);
     const float sourceHeight = static_cast<float>(layout.MapCrop.Bottom - layout.MapCrop.Top);
     const float mapH = layout.Body.H;
@@ -260,6 +269,10 @@ struct AlbwMenuLayout {
     const float diameter = std::round(176.0F * s);
     layout.Minimap = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - diameter, diameter,
                       diameter};
+    const float promptW = std::round(196.0F * s);
+    const float promptH = std::round(44.0F * s);
+    layout.KinstaPromptPill = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - promptH,
+                               promptW, promptH};
     return layout;
 }
 
@@ -519,9 +532,16 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         (snapshot.EventActive && !menu.EventDialogLatched && menu.InputSeconds > 0.0 &&
          (menu.InputSeconds - menu.SteadyAt < kAlbwMinimapGraceSeconds));
     return menu.MinimapEnabled && !menu.HideHud && snapshot.PlayerValid && alive &&
-           !snapshot.PauseMenuActive &&
+           !snapshot.PauseMenuActive && !snapshot.KinstaMapActive && !snapshot.KinstaTutorialActive &&
            (!snapshot.EventActive || eventGrace) && !menu.DialogVisible && !menu.LowerScreenShown &&
            (menu.LowerHudPresent || menu.LowerHudDebounced) && menu.MapOnLower && !menu.LowerShaded;
+}
+
+[[nodiscard]] inline bool AlbwKinstaTutorialOverlayVisible(const AlbwMenuShared& shared) noexcept {
+    const AlbwGuestSnapshot& snapshot = shared.Snapshot;
+    const bool alive = snapshot.MaxHp == 0U || snapshot.Hp > 0U;
+    return !shared.Menu.Open && snapshot.PlayerValid && alive && snapshot.KinstaTutorialActive &&
+           !shared.Menu.LowerScreenShown;
 }
 
 // One host frame of menu input. Pure: everything it reads and writes is in `shared`.
@@ -755,9 +775,11 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const bool dead = snapshot.PlayerValid && snapshot.MaxHp > 0U && snapshot.Hp == 0U;
     result.SuppressLowerHud = dead;
     result.SuppressAutoModal = dead;
-    if (!dead && !menu.Open && !input.HideHud && (minimapOnlyNow || menu.CloseToMinimap)) {
-        // Clear bottom-left circular minimap (x=48..224 at 720p) and FPS pill
-        // so host status toasts sit cleanly along the bottom edge beside them.
+    if (!dead && !menu.Open && !input.HideHud &&
+        (minimapOnlyNow || menu.CloseToMinimap ||
+         (AlbwKinstaTutorialOverlayVisible(shared) && !snapshot.KinstaMapOpen))) {
+        // Clear bottom-left circular minimap / Maiamai tutorial prompt pill and
+        // FPS pill so host status toasts sit cleanly along the bottom edge.
         result.BottomLeftAvoidWidth = 238.0F;
     }
 
@@ -848,6 +870,11 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const bool warpHiddenNow = menu.WarpConfirmedLatched && !snapshot.WarpTopUiActive;
 
     if (!menu.Open) {
+        menu.KinstaTutorialOpened = false;
+        if (!input.Blocked && snapshot.PlayerValid && !dead && !snapshot.KinstaTutorialActive &&
+            !snapshot.EventActive && snapshot.KinstaMapOpen && !shared.Action.Pending) {
+            shared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
+        }
         if (snapshot.WarpActive && !warpHiddenNow && !input.Blocked) {
             menu.Open = true;
             menu.Tab = AlbwMenuTab::Map;
@@ -885,6 +912,44 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             result.SwallowButtons = kAllButtons;
             result.SwallowSticks = true;
             result.SwallowPointer = true;
+            return result;
+        }
+        // Mother Maiamai's cave tutorial (cStep_TutorialKinsta) keeps EventActive
+        // and DialogVisible true while waiting for the player to toggle the Maiamai
+        // Map button on FieldMap. Allow (-) or tapping the bottom-left prompt pill
+        // to open our Native Full Map right on the glowing Maiamai icon while
+        // passing A/B straight through to her dialogue.
+        const bool kinstaTutorialWaiting =
+            snapshot.PlayerValid && !dead && snapshot.KinstaTutorialActive &&
+            !snapshot.KinstaMapActive && !input.LowerScreenShown;
+        if (kinstaTutorialWaiting && !input.Blocked) {
+            result.SwallowButtons = B::Minus;
+            bool tappedPrompt = false;
+            if (pointerPressed) {
+                const AlbwMenuLayout layout =
+                    AlbwComputeMenuLayout(720.0F * menu.CanvasAspect, 720.0F, snapshot.World);
+                tappedPrompt = AlbwRectContains(layout.KinstaPromptPill,
+                                                input.PointerX * layout.Width,
+                                                input.PointerY * layout.Height);
+            }
+            if ((input.Pressed & B::Minus) != 0U || tappedPrompt) {
+                menu.Open = true;
+                menu.Tab = AlbwMenuTab::Map;
+                menu.KinstaTutorialOpened = true;
+                menu.OpenedAt = input.Seconds;
+                menu.ChangedAt = input.Seconds;
+                menu.LastSeconds = input.Seconds;
+                AlbwLeaveMapTab(menu);
+                menu.MapCursorX = static_cast<float>(kAlbwMapKinstaX);
+                menu.MapCursorY = static_cast<float>(kAlbwMapKinstaY);
+                menu.OpenFromMinimap = false;
+                menu.CloseToMinimap = false;
+                result.HoldsGuest = false;
+                result.SwallowButtons = kAllButtons;
+                result.SwallowSticks = true;
+                result.SwallowPointer = true;
+                return result;
+            }
             return result;
         }
         if (input.Blocked || !canOpen) {
@@ -1011,7 +1076,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                                      static_cast<float>(kAlbwWarpMapScrollLeft));
     }
     AlbwMenuLayout layout =
-        AlbwComputeMenuLayout(720.0F * menu.CanvasAspect, 720.0F, snapshot.World, menu.Tab, warpCropActive);
+        AlbwComputeMenuLayout(720.0F * menu.CanvasAspect, 720.0F, snapshot.World, menu.Tab,
+                              warpCropActive, snapshot.KinstaMapActive);
     if (warpCropActive) {
         layout.MapCrop.Left = static_cast<float>(kAlbwMapScrollLeft) + menu.WarpSlideX;
         layout.MapCrop.Right = static_cast<float>(kAlbwMapScrollRight) + menu.WarpSlideX;
@@ -1019,11 +1085,15 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const float fingerX = input.PointerX * layout.Width;
     const float fingerY = input.PointerY * layout.Height;
 
-    auto closeMenu = [&](bool allowMinimapFlight) noexcept {
+    auto closeMenu = [&](bool allowMinimapFlight, bool closeKinsta = true) noexcept {
         if (menu.Tab == AlbwMenuTab::Map && snapshot.PinMenuOpen) {
             shared.Action = {true, AlbwMenuActionKind::ClosePinMenu, 0.0F, 0.0F, 0U};
+        } else if (closeKinsta && menu.Tab == AlbwMenuTab::Map && snapshot.KinstaMapOpen &&
+                   !snapshot.KinstaTutorialActive) {
+            shared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
         }
         menu.Open = false;
+        menu.KinstaTutorialOpened = false;
         menu.ClosingToSettings = false;
         menu.ClosingToQuitConfirm = false;
         menu.WarpPending = false;
@@ -1085,9 +1155,25 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         }
         // Let B pass cleanly through to ALBW to cancel Fast Travel.
     } else {
+        if (menu.Tab == AlbwMenuTab::Map && menu.KinstaTutorialOpened) {
+            if (!snapshot.PlayerValid || dead || !snapshot.KinstaTutorialActive) {
+                closeMenu(false, false);
+                return result;
+            }
+            if (snapshot.KinstaMapOpen) {
+                // Mother Maiamai immediately advances to her explanation dialogue
+                // on the upper screen once Gm_KMapLight opens; yield the Full Map
+                // cleanly (keeping KinstaMap open for the non-blocking preview card)
+                // so her text and A-button advance are 100% unobstructed.
+                closeMenu(false, false);
+                return result;
+            }
+        }
         // Close controls:
         //   - On Full Map with native pin edit/removal popup open: B dismisses the
         //     pin popup only, keeping the Map open.
+        //   - On Full Map with Maiamai Map overlay open (outside tutorial): B closes
+        //     the Maiamai overlay first, keeping the Map open.
         //   - Otherwise B or tapping (B) Close closes either menu.
         //   - On Full Map: - closes back to minimap; + switches to Paused Menu.
         //   - On Paused Menu: + closes back to game; - switches to live Full Map.
@@ -1096,20 +1182,28 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 shared.Action = {true, AlbwMenuActionKind::ClosePinMenu, 0.0F, 0.0F, 0U};
                 return result;
             }
-            closeMenu(true);
+            if (menu.Tab == AlbwMenuTab::Map && snapshot.KinstaMapOpen && !menu.KinstaTutorialOpened) {
+                shared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
+                return result;
+            }
+            closeMenu(!menu.KinstaTutorialOpened, !menu.KinstaTutorialOpened);
             return result;
         }
         if (pointerPressed && AlbwRectContains(layout.ClosePill, fingerX, fingerY)) {
-            closeMenu(true);
+            closeMenu(!menu.KinstaTutorialOpened, !menu.KinstaTutorialOpened);
             return result;
         }
         if (menu.Tab == AlbwMenuTab::Map) {
             if ((input.Pressed & B::Minus) != 0U) {
-                closeMenu(true);
+                closeMenu(!menu.KinstaTutorialOpened, !menu.KinstaTutorialOpened);
                 return result;
             }
-            if ((input.Pressed & B::Plus) != 0U ||
-                (pointerPressed && AlbwRectContains(layout.SwitchPill, fingerX, fingerY))) {
+            if (!menu.KinstaTutorialOpened &&
+                ((input.Pressed & B::Plus) != 0U ||
+                 (pointerPressed && AlbwRectContains(layout.SwitchPill, fingerX, fingerY)))) {
+                if (snapshot.KinstaMapOpen && !snapshot.KinstaTutorialActive) {
+                    shared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
+                }
                 menu.Tab = AlbwMenuTab::Items;
                 menu.ChangedAt = input.Seconds;
                 menu.OpenFromMinimap = false;
@@ -1135,7 +1229,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             }
         }
 
-        if (menu.Tab == AlbwMenuTab::Map && (!snapshot.InGameplay() || input.DialogVisible)) {
+        if (menu.Tab == AlbwMenuTab::Map && !menu.KinstaTutorialOpened &&
+            (!snapshot.InGameplay() || input.DialogVisible)) {
             closeMenu(false);
             return result;
         }
@@ -1224,7 +1319,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
 
         // Irene's Bell Fast Travel shortcut (Y or header Bell pill) seamlessly
         // enters Warp mode right inside our Native Map UI without closing it.
-        const bool bellAvailable = !warpMode && outdoors && AlbwIsOverworld(snapshot.World) &&
+        const bool bellAvailable = !warpMode && !menu.KinstaTutorialOpened && !snapshot.KinstaMapActive &&
+                                   outdoors && AlbwIsOverworld(snapshot.World) &&
                                    snapshot.Owns(AlbwInv::kBell) && snapshot.CanFastTravel;
         if (bellAvailable &&
             ((input.Pressed & B::Y) != 0U || (pointerPressed && AlbwRectContains(layout.BellPill, fingerX, fingerY)))) {
@@ -1239,6 +1335,52 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             shared.Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
             result.SuppressAutoModal = true;
             return result;
+        }
+
+        // Maiamai Map toggle (direct FieldMap::changeState(4/7), zero timed
+        // touch injection): available on the overworld/cave Map once Mother
+        // Maiamai has been met or during her cave tutorial. Triggered by
+        // BootsGlyph (ZL default / L classic), tapping the Maiamai header pill,
+        // or pressing A / tapping the Maiamai icon on the left map margin
+        // (plus Y during Mother Maiamai's cave tutorial).
+        const bool kinstaAvailable =
+            !warpMode && outdoors && !snapshot.PinMenuOpen &&
+            (snapshot.KinstaTutorialActive || (snapshot.MotherMaiamaiMet && snapshot.MainSystemStep == 0U));
+        const auto onKinstaButton = [](float x, float y) noexcept -> bool {
+            return x <= 54.0F && y >= 48.0F && y <= 108.0F;
+        };
+        if (kinstaAvailable && !shared.Action.Pending) {
+            const bool bootsPressed = input.GuestPadValid
+                                          ? ((input.GuestPressed & B::L) != 0U)
+                                          : ((input.Pressed & menu.BootsGlyph) != 0U);
+            bool wantToggleKinsta =
+                bootsPressed ||
+                (pointerPressed && AlbwRectContains(layout.MaiamaiPill, fingerX, fingerY));
+            if (menu.KinstaTutorialOpened && ((input.Pressed & B::Y) != 0U)) {
+                wantToggleKinsta = true;
+            }
+            if (!wantToggleKinsta && ((input.Pressed & B::A) != 0U) &&
+                onKinstaButton(menu.MapCursorX, menu.MapCursorY)) {
+                wantToggleKinsta = true;
+            }
+            if (!wantToggleKinsta && pointerPressed && AlbwRectContains(layout.MapRect, fingerX, fingerY)) {
+                float px = 0.0F;
+                float py = 0.0F;
+                AlbwMapPointFromPicture(layout, fingerX, fingerY, &px, &py);
+                if (onKinstaButton(px, py)) {
+                    wantToggleKinsta = true;
+                }
+            }
+            if (wantToggleKinsta) {
+                if (snapshot.KinstaMapOpen && !menu.KinstaTutorialOpened) {
+                    shared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
+                    return result;
+                }
+                if (!snapshot.KinstaMapActive) {
+                    shared.Action = {true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U};
+                    return result;
+                }
+            }
         }
 
         float moveX = input.StickX;
@@ -1280,7 +1422,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         //     Map Out (default L -> 3DS ZL) : zoom out ONLY
         //     X                             : place a pin dead-centre on MapCursor
         //     Hold A                        : direct player-driven pass-through touch
-        if (outdoors && !warpMode && !touching && !shared.Action.Pending) {
+        if (outdoors && !warpMode && !touching && !shared.Action.Pending &&
+            !snapshot.KinstaMapActive && !snapshot.KinstaTutorialActive) {
             if (snapshot.PinMenuOpen) {
                 if ((input.Pressed & B::X) != 0U) {
                     shared.Action = {true, AlbwMenuActionKind::DeletePin, 0.0F, 0.0F, 0U};
@@ -1342,7 +1485,10 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     if (menu.PictureHeld) {
         return Mode::Held;
     }
-    return shared.Snapshot.PlayerValid && menu.MinimapEnabled && !menu.HideHud ? Mode::Fresh : Mode::AsShown;
+    return shared.Snapshot.PlayerValid &&
+                   (shared.Snapshot.KinstaTutorialActive || (menu.MinimapEnabled && !menu.HideHud))
+               ? Mode::Fresh
+               : Mode::AsShown;
 }
 
 [[nodiscard]] inline bool AlbwDungeonKeysHudVisible(const AlbwMenuShared& shared) noexcept {
@@ -1371,7 +1517,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         return false;
     }
     return shared.Menu.Open || shared.Menu.CloseToMinimap || shared.Snapshot.WarpTopUiActive ||
-           AlbwMinimapUp(shared) || AlbwDungeonKeysHudVisible(shared);
+           AlbwMinimapUp(shared) || AlbwDungeonKeysHudVisible(shared) ||
+           AlbwKinstaTutorialOverlayVisible(shared);
 }
 
 
@@ -1383,6 +1530,8 @@ void DrawMinimap(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuShared& share
 void DrawMenuFlight(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared, double seconds,
                     float amount);
 void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared);
+void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& shared,
+                               double seconds);
 
 } // namespace detail
 
@@ -1454,6 +1603,9 @@ void DrawDungeonKeysHud(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenu
             if (minimapUp) {
                 detail::DrawMinimap(canvas, shared, seconds);
             }
+            if (AlbwKinstaTutorialOverlayVisible(shared)) {
+                detail::DrawKinstaTutorialOverlay(canvas, shared, seconds);
+            }
             if (shared.Snapshot.WarpTopUiActive) {
                 const float coverTop = std::round(canvas.Height() * 0.72F);
                 canvas.FillRect({0.0F, coverTop, canvas.Width(), canvas.Height() - coverTop},
@@ -1482,6 +1634,7 @@ struct AlbwChromeLabels {
     std::string_view EquipX;
     std::string_view Confirm;
     std::string_view FastTravel;
+    std::string_view Maiamai;
     std::string_view FlyHere;
     std::string_view SelectWeatherVane;
     std::string_view ZoomIn;
