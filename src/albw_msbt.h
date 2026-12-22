@@ -371,7 +371,7 @@ inline AlbwLocalizedStrings& LocalizedStrings() noexcept {
     // Note: the overlay body font covers Basic Latin + Latin-1, so JP copies
     // keep crisp English fallback strings unless Latin text is present.
     std::vector<std::string> candidates;
-    const bool preferUs = (regionCode == 2U);
+    const bool preferUs = (regionCode == 2U || regionCode == 5U);
     auto addLang = [&](std::string_view code) {
         if (code == "fr") {
             if (preferUs) {
@@ -395,6 +395,8 @@ inline AlbwLocalizedStrings& LocalizedStrings() noexcept {
             }
         } else if (code == "ja") {
             candidates.emplace_back("JP_Japanese/LanguageBoot.szs");
+        } else if (code == "ko") {
+            candidates.emplace_back("KR_Korean/LanguageBoot.szs");
         } else if (code == "en") {
             if (preferUs) {
                 candidates.emplace_back("US_English/LanguageBoot.szs");
@@ -409,6 +411,11 @@ inline AlbwLocalizedStrings& LocalizedStrings() noexcept {
         addLang(lang);
     }
     addLang("en");
+    if (regionCode == 4U) {
+        candidates.emplace_back("KR_Korean/LanguageBoot.szs");
+    } else if (regionCode == 3U) {
+        candidates.emplace_back("JP_Japanese/LanguageBoot.szs");
+    }
 
     for (const std::string& path : candidates) {
         const auto archive = StarboardCtr::ReadTitleGameArchive(path);

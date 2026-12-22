@@ -590,21 +590,23 @@ void TestFlatBodyFlatHeadAndIconRouting() {
 void TestAllChromaticPresets() {
     constexpr uint64_t kIconGreen = 0x20513FCB868C1B03ULL;
     constexpr Rgba kMidGreen{46U, 158U, 66U, 0x7FU};
-    const float srcLuma = Luma(kMidGreen);
 
+    // A lone cloth texel is its texture's own midtone, so on unlit icon art it
+    // must land on the preset's flat midtone luma.
     struct Expectation {
         AlbwColorPreset Preset;
         float ExpectedHue;
+        float ExpectedLuma;
     };
     constexpr std::array<Expectation, 8> kExpectations{{
-        {AlbwColorPreset::Green, 131.0F},
-        {AlbwColorPreset::Blue, 214.0F},
-        {AlbwColorPreset::Red, 2.0F},
-        {AlbwColorPreset::Purple, 270.0F},
-        {AlbwColorPreset::Gold, 44.5F},
-        {AlbwColorPreset::Pink, 328.0F},
-        {AlbwColorPreset::Orange, 26.0F},
-        {AlbwColorPreset::Cyan, 182.0F},
+        {AlbwColorPreset::Green, 131.0F, 0.50F},
+        {AlbwColorPreset::Blue, 214.0F, 0.38F},
+        {AlbwColorPreset::Red, 2.0F, 0.34F},
+        {AlbwColorPreset::Purple, 270.0F, 0.39F},
+        {AlbwColorPreset::Gold, 44.5F, 0.68F},
+        {AlbwColorPreset::Pink, 328.0F, 0.54F},
+        {AlbwColorPreset::Orange, 26.0F, 0.53F},
+        {AlbwColorPreset::Cyan, 182.0F, 0.60F},
     }};
 
     for (const auto& exp : kExpectations) {
@@ -615,15 +617,68 @@ void TestAllChromaticPresets() {
         const Rgba out{buf[0], buf[1], buf[2], buf[3]};
         Require(AngularDistanceDeg(HueDegrees(out), exp.ExpectedHue) < 10.0F,
                 "chromatic preset reaches expected target hue");
-        if (exp.Preset == AlbwColorPreset::Gold) {
-            // Gold intentionally lifts luminance so yellow cloth reads bright golden instead of olive.
-            Require(Luma(out) > srcLuma + 0.05F && Luma(out) < 0.95F,
-                    "Gold preset lifts perceived luminance cleanly");
-        } else {
-            Require(std::fabs(Luma(out) - srcLuma) < 0.025F,
-                    "chromatic preset preserves perceived luminance");
-        }
+        Require(std::fabs(Luma(out) - exp.ExpectedLuma) < 0.02F,
+                "chromatic preset lands on its calibrated flat midtone luma");
         Require(out.A == kMidGreen.A, "chromatic preset preserves alpha");
+    }
+}
+
+// Texels measured in the game's own main.0 / main.1 / main.2 (128x256 ETC1A4):
+// tunic cloth at the 5th, 50th and 95th luma percentile of each mail.
+void TestRealMailClothStaysVivid() {
+    struct Mail {
+        uint64_t Hash;
+        Rgba Shadow;
+        Rgba Mid;
+        Rgba Bright;
+    };
+    constexpr std::array<Mail, 3> kMails{{
+        {0x7FA65CC68AD0E538ULL, {16U, 32U, 8U, 60U}, {26U, 109U, 18U, 60U}, {29U, 128U, 21U, 60U}},
+        {0xCA0D499E3BA8124EULL, {14U, 64U, 154U, 60U}, {15U, 81U, 197U, 60U}, {21U, 87U, 219U, 60U}},
+        {0x77ADADE58E0EEE61ULL, {143U, 11U, 36U, 60U}, {187U, 14U, 47U, 60U}, {183U, 26U, 59U, 60U}},
+    }};
+    struct Dye {
+        AlbwColorPreset Preset;
+        float Hue;
+        float MinValue; // HSV value of the dyed midtone texel
+        float MinSat;
+    };
+    constexpr std::array<Dye, 7> kDyes{{
+        {AlbwColorPreset::Orange, 26.0F, 0.78F, 0.84F},
+        {AlbwColorPreset::Gold, 45.5F, 0.70F, 0.86F},
+        {AlbwColorPreset::Pink, 328.0F, 0.80F, 0.56F},
+        {AlbwColorPreset::Cyan, 182.0F, 0.66F, 0.78F},
+        {AlbwColorPreset::Red, 2.0F, 0.70F, 0.86F},
+        {AlbwColorPreset::Blue, 214.0F, 0.68F, 0.86F},
+        {AlbwColorPreset::Purple, 270.0F, 0.70F, 0.70F},
+    }};
+    constexpr uint32_t kW = 128U;
+    constexpr uint32_t kH = 256U;
+    for (const Mail& mail : kMails) {
+        std::vector<uint8_t> base(kW * kH * 4U);
+        for (uint32_t y = 0U; y < kH; ++y) {
+            for (uint32_t x = 0U; x < kW; ++x) {
+                const Rgba c = (y >= 230U) ? mail.Shadow : ((y >= 220U) ? mail.Bright : mail.Mid);
+                SetPixel(base, kW, x, y, c);
+            }
+        }
+        for (const Dye& dye : kDyes) {
+            AlbwTextureCosmetics cosmetics{};
+            cosmetics.SetTunicPreset(dye.Preset);
+            std::vector<uint8_t> buf = base;
+            cosmetics.TransformRgba8(mail.Hash, 0U, kW, kH, buf.data());
+            const Rgba mid = GetPixel(buf, kW, 30U, 180U);
+            const Rgba shadow = GetPixel(buf, kW, 30U, 240U);
+            const Rgba bright = GetPixel(buf, kW, 30U, 225U);
+            const float value = static_cast<float>(std::max({mid.R, mid.G, mid.B})) / 255.0F;
+            Require(AngularDistanceDeg(HueDegrees(mid), dye.Hue) < 6.0F,
+                    "real mail midtone takes the dye's hue");
+            Require(value >= dye.MinValue && Saturation(mid) >= dye.MinSat,
+                    "real mail midtone is dyed vivid, not dark or washed out");
+            Require(Luma(bright) > Luma(mid) && Luma(mid) > Luma(shadow) + 0.03F,
+                    "real mail folds keep bright > mid > shadow");
+            Require(mid.A == 60U, "real mail specular alpha is untouched");
+        }
     }
 }
 
@@ -736,6 +791,7 @@ int main() {
     TestShadowAndWhiteContrast();
     TestFlatBodyFlatHeadAndIconRouting();
     TestAllChromaticPresets();
+    TestRealMailClothStaysVivid();
     TestRevisionAndRandomBehaviour();
     TestGlobalHooksWiring();
 

@@ -348,20 +348,22 @@ struct SyntheticAlbw {
 };
 
 void TestSignaturesAndRegionDetection() {
-    constexpr std::array<AlbwBuildRegion, 3> kExpectedRegions{
+    constexpr std::array<AlbwBuildRegion, 5> kExpectedRegions{
         AlbwBuildRegion::Europe,
         AlbwBuildRegion::NorthAmerica,
         AlbwBuildRegion::Japan,
+        AlbwBuildRegion::Korea,
+        AlbwBuildRegion::Taiwan,
     };
 
-    for (size_t idx = 0U; idx < 3U; ++idx) {
+    for (size_t idx = 0U; idx < kExpectedRegions.size(); ++idx) {
         SyntheticAlbw sim(idx);
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
 
         hooks.Update(sim.Mem, cfg);
         Require(hooks.GetStats().SignatureChecked && hooks.GetStats().SignatureMatches,
-                "known EU/NA/JP build must match signature");
+                "known EU/NA/JP/KR/TW build must match signature");
         Require(hooks.GetStats().Region == kExpectedRegions[idx],
                 "detected build region must match exact region without cross-region collision");
         Require(sim.Mem.GetU32(sim.Build.RenderCameraStereoGetCameraSlot) ==
@@ -401,7 +403,7 @@ void TestSignaturesAndRegionDetection() {
 }
 
 void TestFrustumCullingAllRegions() {
-    for (size_t idx = 0U; idx < 3U; ++idx) {
+    for (size_t idx = 0U; idx < kAlbwKnownBuilds.size(); ++idx) {
         SyntheticAlbw sim(idx);
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
@@ -1549,6 +1551,7 @@ struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
     int Texts = 0;
     int Images = 0;
     int Glyphs = 0;
+    std::vector<uint32_t> ButtonGlyphIds;
     struct Disc {
         float X = 0.0F;
         float Y = 0.0F;
@@ -1578,13 +1581,22 @@ struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
     void Image(uint32_t, const StarboardCtr::TitleOverlayRect&, float, float, float, float, uint32_t) override {
         ++Images;
     }
-    void ButtonGlyph(uint32_t, float, float, float, float) override { ++Glyphs; }
+    void ButtonGlyph(uint32_t button, float, float, float, float) override {
+        ++Glyphs;
+        ButtonGlyphIds.push_back(button);
+    }
     void ScreenRegion(const StarboardCtr::TitleOverlayScreenRegion& region) override {
         Regions.push_back(region);
     }
     [[nodiscard]] bool Has(std::string_view text) const {
         for (const auto& s : Strings) {
             if (s == text) return true;
+        }
+        return false;
+    }
+    [[nodiscard]] bool HasButtonGlyph(uint32_t button) const {
+        for (const uint32_t b : ButtonGlyphIds) {
+            if (b == button) return true;
         }
         return false;
     }
@@ -1794,6 +1806,97 @@ void TestNativeMenuLogic() {
             "The paused Items tab draws Items/Gear/System tabs, Map switch, Close pill, and icons");
     Require(canvas.Has("Lamp") && !canvas.Has("Equip your items."),
             "Over an owned item the description card shows its name");
+    Require(canvas.HasButtonGlyph(B::X) && canvas.Has("Equip X"),
+            "With the Pouch unlocked, Items tab draws the X slot and Equip X hint");
+    {
+        RecordingCanvas lockedPouchCanvas;
+        const uint8_t savedPouch = shared.Snapshot.Inventory[AlbwInv::kPouch];
+        const uint8_t savedShownX = shared.Menu.ShownX;
+        shared.Snapshot.Inventory[AlbwInv::kPouch] = 0U;
+        shared.Menu.ShownX = AlbwInv::kNone;
+        detail::DrawMenu(lockedPouchCanvas, shared, 2.0);
+        Require(lockedPouchCanvas.HasButtonGlyph(B::Y) && lockedPouchCanvas.Has("Equip Y") &&
+                    !lockedPouchCanvas.HasButtonGlyph(B::X) && !lockedPouchCanvas.Has("Equip X"),
+                "Before unlocking the Pouch, Items tab hides both the X slot and Equip X hint");
+        shared.Snapshot.Inventory[AlbwInv::kPouch] = savedPouch;
+        shared.Menu.ShownX = savedShownX;
+    }
+    // Verify pure UI SFX transitions from AlbwMenuHandleInput.
+    {
+        AlbwMenuShared sfxShared{};
+        sfxShared.Snapshot.PlayerValid = true;
+        sfxShared.Snapshot.Inventory[AlbwInv::kBow] = 2U;
+        sfxShared.Snapshot.Inventory[AlbwInv::kLamp] = 2U;
+        sfxShared.Snapshot.Inventory[AlbwInv::kPouch] = 2U;
+        sfxShared.Snapshot.SlotY = AlbwInv::kBow;
+        StarboardCtr::TitleOverlayInput sfxIn{};
+        sfxIn.Seconds = 5.0;
+
+        // Open Pause (+) -> Open chime.
+        sfxIn.Pressed = sfxIn.Held = B::Plus;
+        auto sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxShared.Menu.Open && sfxRes.HoldsGuest &&
+                    sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Open,
+                "Pressing + to pause emits Open UI SFX");
+
+        // Move cursor in Items -> Cursor pip.
+        sfxIn.Seconds = 5.1;
+        sfxIn.Pressed = 0U;
+        sfxIn.Held = sfxIn.Repeated = B::Right;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Cursor,
+                "Moving cursor in Items emits Cursor UI SFX");
+
+        // Equip Lamp on X -> Equip chime.
+        sfxShared.Menu.Cursor = 9;
+        sfxIn.Seconds = 5.2;
+        sfxIn.Repeated = 0U;
+        sfxIn.Pressed = sfxIn.Held = B::X;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Equip,
+                "Equipping an item emits Equip UI SFX");
+
+        // Switch tab R (Items -> Gear) -> Tab chime.
+        sfxIn.Seconds = 5.3;
+        sfxIn.Pressed = sfxIn.Held = B::R;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxShared.Menu.Tab == AlbwMenuTab::Gear &&
+                    sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Tab,
+                "Switching pause tabs emits Tab UI SFX");
+
+        // Switch to System, move down to Settings, activate -> None (Settings plays its own Open).
+        sfxIn.Seconds = 5.4;
+        sfxIn.Pressed = sfxIn.Held = B::R;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxShared.Menu.Tab == AlbwMenuTab::System &&
+                    sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Tab,
+                "Switching to System emits Tab UI SFX");
+        sfxIn.Seconds = 5.5;
+        sfxIn.Pressed = 0U;
+        sfxIn.Held = sfxIn.Repeated = B::Down;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxShared.Menu.SystemCursor == 1 &&
+                    sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Cursor,
+                "Moving cursor in System emits Cursor UI SFX");
+        sfxIn.Seconds = 5.6;
+        sfxIn.Repeated = 0U;
+        sfxIn.Pressed = sfxIn.Held = B::A;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(sfxRes.OpenSettingsMenu &&
+                    sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::None,
+                "System -> Settings emits None so Starboard Settings Open chime does not double");
+
+        // Close Pause (+) -> Close chime.
+        sfxShared.Menu.ClosingToSettings = false;
+        sfxShared.Menu.Open = true;
+        sfxShared.Menu.Tab = AlbwMenuTab::Items;
+        sfxIn.Seconds = 5.7;
+        sfxIn.Pressed = sfxIn.Held = B::Plus;
+        sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
+        Require(!sfxShared.Menu.Open &&
+                    sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Close,
+                "Pressing + to resume emits Close UI SFX");
+    }
     {
         RecordingCanvas emptyCanvas;
         shared.Menu.Cursor = 14; // Bow of Light, not owned yet

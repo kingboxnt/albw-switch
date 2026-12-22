@@ -15,6 +15,16 @@
       "name": "Japan, v0 (CTR-P-BZLJ, title 00040000000EC200)",
       "code_sha256": "ba7e08facfbff52e9f02ab2c2e7cb5948f5d5304d7edaedd3b38b2b603351cdd",
       "exheader_sha256": "5999ed4912e54ceec58681041624e90e7e63d6329c779edfacb0c24f0cc8f0b3"
+    },
+    {
+      "name": "Korea, v0 (CTR-P-BZLK, title 0004000000115800)",
+      "code_sha256": "b7cd156aab9ffa8fa2cd12e81684a9bdf0a69aea5498303db882ca70064aabb9",
+      "exheader_sha256": "d002ce646ad1f97b4114a1d4192e261a6729e909b77fb2c6e60fb0ca940af4c7"
+    },
+    {
+      "name": "Taiwan, v0 (CTR-P-BZLZ, title 0004000000115700)",
+      "code_sha256": "9334c6fca08d0dbe16f0ff03529e327cc54bda7ab0fa1f6f4d1b990be062a2a7",
+      "exheader_sha256": "9c8621aed38f57c582dc4e529cb4937c8097a1daa153b5c6563d12ae4835c1f4"
     }
   ]
 }

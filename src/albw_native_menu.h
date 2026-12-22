@@ -987,6 +987,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 result.SwallowButtons = kAllButtons;
                 result.SwallowSticks = true;
                 result.SwallowPointer = true;
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Open;
                 return result;
             }
             return result;
@@ -1022,6 +1023,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             result.SwallowButtons = kAllButtons;
             result.SwallowSticks = true;
             result.SwallowPointer = true;
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Open;
             return result;
         }
         // Live corner minimap zoom during overworld gameplay: bound Map In
@@ -1226,15 +1228,18 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 return result;
             }
             closeMenu(!menu.KinstaTutorialOpened, !menu.KinstaTutorialOpened);
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Close;
             return result;
         }
         if (pointerPressed && AlbwRectContains(layout.ClosePill, fingerX, fingerY)) {
             closeMenu(!menu.KinstaTutorialOpened, !menu.KinstaTutorialOpened);
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Close;
             return result;
         }
         if (menu.Tab == AlbwMenuTab::Map) {
             if ((input.Pressed & B::Minus) != 0U) {
                 closeMenu(!menu.KinstaTutorialOpened, !menu.KinstaTutorialOpened);
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Close;
                 return result;
             }
             if (!menu.KinstaTutorialOpened &&
@@ -1249,11 +1254,13 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 AlbwLeaveMapTab(menu);
                 initItemsCursor();
                 result.HoldsGuest = true;
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Tab;
                 return result;
             }
         } else {
             if ((input.Pressed & B::Plus) != 0U) {
                 closeMenu(false);
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Close;
                 return result;
             }
             if ((input.Pressed & B::Minus) != 0U ||
@@ -1264,6 +1271,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 AlbwLeaveMapTab(menu);
                 AlbwPlaceMapCursor(menu, snapshot);
                 result.HoldsGuest = false;
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Tab;
                 return result;
             }
         }
@@ -1296,11 +1304,16 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             menu.ChangedAt = input.Seconds;
             menu.OpenFromMinimap = false;
             AlbwLeaveMapTab(menu);
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Tab;
         }
     }
 
     if (menu.Tab == AlbwMenuTab::Items) {
+        const int prevCursor = menu.Cursor;
         menu.Cursor = AlbwMoveCursor(menu.Cursor, input.Repeated);
+        if (menu.Cursor != prevCursor && result.SoundEffect == StarboardCtr::UiSfxEvent::None) {
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Cursor;
+        }
         const bool toY = (input.Pressed & B::Y) != 0U;
         const bool toX = (input.Pressed & B::X) != 0U;
         const AlbwMenuItemSpec& spec = kAlbwMenuItems[static_cast<size_t>(menu.Cursor)];
@@ -1312,16 +1325,25 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 shared.Request.X = menu.ShownX;
                 shared.Request.Attempts = 0U;
                 menu.ChangedAt = input.Seconds;
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Equip;
             }
         }
     } else if (menu.Tab == AlbwMenuTab::Gear) {
+        const int prevGearCursor = menu.GearCursor;
         menu.GearCursor = AlbwMoveCollectCursor(menu.GearCursor, input.Repeated);
+        if (menu.GearCursor != prevGearCursor && result.SoundEffect == StarboardCtr::UiSfxEvent::None) {
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Cursor;
+        }
     } else if (menu.Tab == AlbwMenuTab::System) {
+        const int prevSystemCursor = menu.SystemCursor;
         if ((input.Repeated & B::Up) != 0U) {
             menu.SystemCursor = (menu.SystemCursor + kAlbwSystemOptionCount - 1) % kAlbwSystemOptionCount;
         }
         if ((input.Repeated & B::Down) != 0U) {
             menu.SystemCursor = (menu.SystemCursor + 1) % kAlbwSystemOptionCount;
+        }
+        if (menu.SystemCursor != prevSystemCursor && result.SoundEffect == StarboardCtr::UiSfxEvent::None) {
+            result.SoundEffect = StarboardCtr::UiSfxEvent::Cursor;
         }
         bool activate = (input.Pressed & B::A) != 0U;
         if (pointerPressed) {
@@ -1337,6 +1359,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             if (menu.SystemCursor == 0) {
                 // Continue
                 closeMenu(false);
+                result.SoundEffect = StarboardCtr::UiSfxEvent::Close;
             } else if (menu.SystemCursor == 1) {
                 // Starboard Settings: keep the native menu visible until
                 // Settings draws on the next frame (zero 1-frame gameplay flash).

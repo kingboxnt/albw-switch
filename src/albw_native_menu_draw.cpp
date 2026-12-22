@@ -539,12 +539,18 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
     const float colPad = 16.0F * s;
     DrawRupees(canvas, palette, snapshot.Rupees, column.X + colPad, column.Y + 30.0F * s, s);
     const float slot = std::round(std::min(108.0F * s, (column.W - colPad * 2.0F - 18.0F * s) * 0.5F));
-    const float slotsTotal = slot * 2.0F + 18.0F * s;
-    const float slotX = column.X + (column.W - slotsTotal) * 0.5F;
     const float slotY = column.Y + 56.0F * s;
-    DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, slotX, slotY, slot, true);
-    DrawSlotBox(canvas, palette, B::X, menu.ShownX, snapshot, slotX + slot + 18.0F * s, slotY, slot,
-                snapshot.XUnlocked());
+    if (snapshot.XUnlocked()) {
+        const float slotsTotal = slot * 2.0F + 18.0F * s;
+        const float slotX = column.X + (column.W - slotsTotal) * 0.5F;
+        DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, slotX, slotY, slot, true);
+        DrawSlotBox(canvas, palette, B::X, menu.ShownX, snapshot, slotX + slot + 18.0F * s, slotY, slot, true);
+    } else {
+        // Hide the X slot completely until the Pouch is unlocked, matching the
+        // original 3DS bottom screen instead of spoiling it greyed out.
+        const float singleSlotX = column.X + (column.W - slot) * 0.5F;
+        DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, singleSlotX, slotY, slot, true);
+    }
 
     // Framed MSBT Description Card (inspired by Gm_MainSystemItemTutorialT).
     const float cardY = slotY + slot + 18.0F * s;
@@ -1393,10 +1399,11 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.EquipY);
             const float yLblW = canvas.MeasureText(TitleOverlayFont::Text, 16.0F * s, tr.EquipY).W;
             lx += std::max(132.0F * s, 16.0F * s + yLblW + 34.0F * s);
-            const float xAlpha = shared.Snapshot.XUnlocked() ? 1.0F : 0.42F;
-            canvas.ButtonGlyph(B::X, lx, cy, 22.0F * s, xAlpha);
-            canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s,
-                        Fade(palette.Text, xAlpha), tr.EquipX);
+            if (shared.Snapshot.XUnlocked()) {
+                canvas.ButtonGlyph(B::X, lx, cy, 22.0F * s, 1.0F);
+                canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s,
+                            palette.Text, tr.EquipX);
+            }
         } else if (menu.Tab == AlbwMenuTab::System) {
             canvas.ButtonGlyph(B::A, lx, cy, 22.0F * s);
             canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.Confirm);

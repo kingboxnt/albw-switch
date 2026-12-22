@@ -1,7 +1,7 @@
 #pragma once
 
-// Verified EUR / USA / JPN build signatures, vtable slots, global manager
-// pointers, and callee addresses for A Link Between Worlds (3DS).
+// Verified EUR / USA / JPN / KOR / TWN build signatures, vtable slots, global
+// manager pointers, and callee addresses for A Link Between Worlds (3DS).
 // Unknown builds fail 10-word signature verification and are left untouched.
 
 #include <array>
@@ -14,6 +14,8 @@ enum class AlbwBuildRegion : uint8_t {
     Europe = 1,
     NorthAmerica = 2,
     Japan = 3,
+    Korea = 4,
+    Taiwan = 5,
 };
 
 
@@ -67,7 +69,7 @@ struct AlbwBuildInfo {
     uint32_t SkipBtnChangeStatePc = 0U;
 };
 
-inline constexpr std::array<AlbwBuildInfo, 3> kAlbwKnownBuilds{{
+inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     // Europe v0 (CTR-P-BZLP, 00040000000EC400)
     {
         AlbwBuildRegion::Europe,
@@ -223,6 +225,110 @@ inline constexpr std::array<AlbwBuildInfo, 3> kAlbwKnownBuilds{{
         0x006F468CU, // DungeonMap vtable
         0x00468128U, // DungeonMap::resetToPlayerFloor
         0x00670FF0U, // StateMgr<Cm_SkipB>::changeState
+    },
+    // Korea v0 (CTR-P-BZLK, 0004000000115800)
+    {
+        AlbwBuildRegion::Korea,
+        {{
+            {0x001312E4U, 0xE92D4FF0U},
+            {0x0013147CU, 0xE12FFF32U},
+            {0x001314B8U, 0xEB0B27FCU},
+            {0x00131804U, 0xE12FFF32U},
+            {0x00132170U, 0xE12FFF32U},
+            {0x003FB4B0U, 0xE92D40F0U},
+            {0x0055A76CU, 0xE3510000U},
+            {0x006E634CU, 0x0055A754U},
+            {0x002D42A8U, 0xE59005F8U},
+            {0x00351E7CU, 0xE5900184U},
+        }},
+        0x006E6344U, // RenderCameraStereo::vtable[6]
+        0x0055A76CU, // RenderCameraStereo::getCamera
+        0x00131480U, // Path 1 Pre-Cull LR
+        0x001315A8U, // Path 1 Post-Cull LR
+        0x00131808U, // Path 2 Pre-Cull LR
+        0x00132174U, // Path 2 Post-Cull LR
+        0x006F5118U, // sead::LookAtCamera::vtable[4]
+        0x0057DE64U, // sead::LookAtCamera::doUpdateMatrix
+        0x00121BF4U, // GameCamera call-site LR
+        0x00712450U, // EventMgr*
+        0x00709DF8U, // StageMgr*
+        0x0070FB60U, // PlayerMgr*
+        0x00708998U, // CameraMgr*
+        0x006C57FCU, // GameCamera vtable
+        0x006E3498U, // CameraQuake vtable
+        0x0070B728U, // EventFlagMgr*
+        0x007142F8U, // UiMgr*
+        0x006F1A4CU, // FieldMap vtable
+        0x006F1864U, // PauseMenu::vtable[20]
+        0x00442F50U, // PauseMenu::calc
+        0x0057447CU, // PauseMenu::canTogglePause
+        0x00519348U, // UiMgr::openPauseMenu
+        0x0051C8F0U, // UiMgr::closePauseMenu
+        0x0066CCE8U, // StateMgr<PauseMenu>::changeState
+        0x0066D0B4U, // StateMgr<FieldMap>::changeState
+        0x0066C880U, // StateMgr<MainSystem>::changeState
+        0x0058DC2CU, // UiMgr::canOpenMenu
+        0x00290734U, // PlayerMgr::tryUseBell
+        0x00446D24U, // FieldMap::placePinAnimated
+        0x00448998U, // FieldMap::refreshPinStock
+        0x00446AE4U, // FieldMap::savePinsToPlayerData
+        0x006EBB10U, // BorderPreloadTrigger::vtable
+        0x004C60B4U, // BorderPreloadTrigger::calc
+        0x006F2618U, // DungeonMap vtable
+        0x00466DB0U, // DungeonMap::resetToPlayerFloor
+        0x0066F714U, // StateMgr<Cm_SkipB>::changeState
+    },
+    // Taiwan v0 (CTR-P-BZLZ, 0004000000115700)
+    {
+        AlbwBuildRegion::Taiwan,
+        {{
+            {0x001312E4U, 0xE92D4FF0U},
+            {0x0013147CU, 0xE12FFF32U},
+            {0x001314B8U, 0xEB0B278EU},
+            {0x00131804U, 0xE12FFF32U},
+            {0x00132170U, 0xE12FFF32U},
+            {0x003FB2F8U, 0xE92D40F0U},
+            {0x0055A594U, 0xE3510000U},
+            {0x006E634CU, 0x0055A57CU},
+            {0x002D416CU, 0xE59005F8U},
+            {0x00351D18U, 0xE5900184U},
+        }},
+        0x006E6344U, // RenderCameraStereo::vtable[6]
+        0x0055A594U, // RenderCameraStereo::getCamera
+        0x00131480U, // Path 1 Pre-Cull LR
+        0x001315A8U, // Path 1 Post-Cull LR
+        0x00131808U, // Path 2 Pre-Cull LR
+        0x00132174U, // Path 2 Post-Cull LR
+        0x006F5118U, // sead::LookAtCamera::vtable[4]
+        0x0057DC8CU, // sead::LookAtCamera::doUpdateMatrix
+        0x00121BF4U, // GameCamera call-site LR
+        0x00712450U, // EventMgr*
+        0x00709DF8U, // StageMgr*
+        0x0070FB60U, // PlayerMgr*
+        0x00708998U, // CameraMgr*
+        0x006C57FCU, // GameCamera vtable
+        0x006E3498U, // CameraQuake vtable
+        0x0070B728U, // EventFlagMgr*
+        0x007142F8U, // UiMgr*
+        0x006F1A4CU, // FieldMap vtable
+        0x006F1864U, // PauseMenu::vtable[20]
+        0x00442DDCU, // PauseMenu::calc
+        0x005742A4U, // PauseMenu::canTogglePause
+        0x00519170U, // UiMgr::openPauseMenu
+        0x0051C718U, // UiMgr::closePauseMenu
+        0x0066CB10U, // StateMgr<PauseMenu>::changeState
+        0x0066CEDCU, // StateMgr<FieldMap>::changeState
+        0x0066C6A8U, // StateMgr<MainSystem>::changeState
+        0x0058DA54U, // UiMgr::canOpenMenu
+        0x002904F0U, // PlayerMgr::tryUseBell
+        0x00446BB8U, // FieldMap::placePinAnimated
+        0x0044882CU, // FieldMap::refreshPinStock
+        0x00446978U, // FieldMap::savePinsToPlayerData
+        0x006EBB10U, // BorderPreloadTrigger::vtable
+        0x004C5EDCU, // BorderPreloadTrigger::calc
+        0x006F2618U, // DungeonMap vtable
+        0x00466C48U, // DungeonMap::resetToPlayerFloor
+        0x0066F53CU, // StateMgr<Cm_SkipB>::changeState
     },
 }};
 

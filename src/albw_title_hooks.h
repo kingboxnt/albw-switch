@@ -778,7 +778,8 @@ inline void RegisterTitleHooks() noexcept {
         "https://github.com/starboard-nx/albw-switch/releases/latest/download/albw-switch-release.json";
     h.Identity.PcSetupToolName = "albw-switch-setup";
     h.Identity.GameFontArchive = "EU/RegionBoot.szs";
-    h.Identity.GameFontArchiveFallbacks = {"US/RegionBoot.szs", "JP/RegionBoot.szs", {}};
+    h.Identity.GameFontArchiveFallbacks = {
+        "US/RegionBoot.szs", "JP/RegionBoot.szs", "KR/RegionBoot.szs", {}, {}, {}};
     h.Identity.TitleFontName = "@largest-font";
     h.Identity.TextFontName = "@largest-font";
     h.Identity.SmallFontName = "";
@@ -824,6 +825,7 @@ inline void RegisterTitleHooks() noexcept {
     h.UseNw4cViewMatrixUniforms = false;
     h.ShowMiiSettings = false;
     h.ShowDistanceFogSetting = false;
+    h.ShowMotionSettings = false;
     h.DefaultTriggersAsShoulders = true;
     h.ButtonMapActionLabels = {
         "A", "B", "X", "Y",
@@ -845,16 +847,19 @@ inline void RegisterTitleHooks() noexcept {
     //     Res:Root from 0x01A60000 -> 0x03260000 (+24 MiB), growing ping-pong
     //     Res:Stage0 / Res:Stage1 from 4.915 MiB -> 16.915 MiB each so full-
     //     detail 1-hop + 2-hop overworld neighbour archives fit comfortably.
-    //  2. ActorMgr::initialize (EU 0x004C58C8 / NA 0x004C58F0 / JP 0x004C70CC):
+    //  2. ActorMgr::initialize (EU 0x004C58C8 / NA 0x004C58F0 / JP 0x004C70CC /
+    //     KR 0x004C5C7C / TW 0x004C5AA4):
     //     double ActorUnitHeap's per-actor block size from 32 KiB (0x8000) ->
     //     64 KiB (0x10000) so dense full-detail 1-hop terrain models (such as
     //     Kakariko Village's ~400-submesh BCH) never exhaust a 32 KiB
     //     ActorAdditionalHeap during nw::gfx::Model construction.
-    static constexpr std::array<StarboardCtr::TitleAotImm32Patch, 4> kAlbwAotImm32Patches{{
+    static constexpr std::array<StarboardCtr::TitleAotImm32Patch, 6> kAlbwAotImm32Patches{{
         {0x00103E9CU, 0x01A60000U, 0x03260000U, 4U},
         {0x004C58C8U, 0x00008000U, 0x00010000U, 2U},
         {0x004C58F0U, 0x00008000U, 0x00010000U, 2U},
         {0x004C70CCU, 0x00008000U, 0x00010000U, 2U},
+        {0x004C5C7CU, 0x00008000U, 0x00010000U, 2U},
+        {0x004C5AA4U, 0x00008000U, 0x00010000U, 2U},
     }};
     h.MinAppMemoryBytes = 96U << 20U;
     h.AotImm32Patches = kAlbwAotImm32Patches;

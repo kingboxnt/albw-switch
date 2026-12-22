@@ -306,10 +306,20 @@ struct PureHueRgb {
 struct ResolvedRecolorTarget {
     AlbwColorPreset Preset = AlbwColorPreset::Default;
     PureHueRgb HueRgb{};
+    // Saturation of the dyed midtone texel (the texture's own median cloth
+    // saturation maps to exactly this value).
     float TargetSat = 0.0F;
     bool Achromatic = false;
-    float LumaOffset = 0.0F;
-    float LumaScale = 1.0F;
+    // Rec.601 luma the texture's median cloth texel is dyed to. Lit: Link's
+    // 3D model, whose combiner outputs 2 x lighting x texture. Flat: unlit
+    // wall-merge and icon art, drawn 1:1.
+    float MidLumaLit = 0.29F;
+    float MidLumaFlat = 0.45F;
+    // Fraction of the midtone kept at black (achromatic dyes only).
+    float ShadeLift = 0.0F;
+    // < 1 compresses shading about the midtone so bright warm dyes do not
+    // sink to brown in the folds.
+    float ShadeGamma = 1.0F;
 
     [[nodiscard]] bool Active() const noexcept { return Preset != AlbwColorPreset::Default; }
 };
@@ -327,58 +337,86 @@ struct ResolvedRecolorTarget {
         return t;
     case AlbwColorPreset::Green:
         hue = 131.0F;
-        t.TargetSat = 0.72F;
+        t.TargetSat = 0.85F;
+        t.MidLumaLit = 0.29F;
+        t.MidLumaFlat = 0.50F;
         break;
     case AlbwColorPreset::Blue:
         hue = 214.0F;
-        t.TargetSat = 0.78F;
+        t.TargetSat = 0.90F;
+        t.MidLumaLit = 0.31F;
+        t.MidLumaFlat = 0.38F;
         break;
     case AlbwColorPreset::Red:
         hue = 2.0F;
-        t.TargetSat = 0.78F;
+        t.TargetSat = 0.90F;
+        t.MidLumaLit = 0.29F;
+        t.MidLumaFlat = 0.34F;
         break;
     case AlbwColorPreset::Purple:
         hue = 270.0F;
-        t.TargetSat = 0.68F;
+        t.TargetSat = 0.75F;
+        t.MidLumaLit = 0.34F;
+        t.MidLumaFlat = 0.39F;
         break;
     case AlbwColorPreset::Shadow:
         hue = 222.0F;
         t.TargetSat = 0.12F;
         t.Achromatic = true;
-        t.LumaOffset = 0.045F;
-        t.LumaScale = 0.42F;
+        t.MidLumaLit = 0.17F;
+        t.MidLumaFlat = 0.27F;
+        t.ShadeLift = 0.27F;
         break;
     case AlbwColorPreset::White:
         hue = 210.0F;
         t.TargetSat = 0.06F;
         t.Achromatic = true;
-        t.LumaOffset = 0.55F;
-        t.LumaScale = 0.45F;
+        t.MidLumaLit = 0.68F;
+        t.MidLumaFlat = 0.82F;
+        t.ShadeLift = 0.72F;
         break;
     case AlbwColorPreset::Gold:
         hue = 45.5F;
-        t.TargetSat = 0.80F;
-        t.LumaOffset = 0.08F;
-        t.LumaScale = 1.25F;
+        t.TargetSat = 0.90F;
+        t.MidLumaLit = 0.56F;
+        t.MidLumaFlat = 0.68F;
+        t.ShadeGamma = 0.80F;
         break;
     case AlbwColorPreset::Pink:
         hue = 328.0F;
         t.TargetSat = 0.60F;
+        t.MidLumaLit = 0.52F;
+        t.MidLumaFlat = 0.54F;
+        t.ShadeGamma = 0.80F;
         break;
     case AlbwColorPreset::Orange:
         hue = 26.0F;
-        t.TargetSat = 0.82F;
+        t.TargetSat = 0.88F;
+        t.MidLumaLit = 0.49F;
+        t.MidLumaFlat = 0.53F;
+        t.ShadeGamma = 0.80F;
         break;
     case AlbwColorPreset::Cyan:
         hue = 182.0F;
-        t.TargetSat = 0.78F;
+        t.TargetSat = 0.82F;
+        t.MidLumaLit = 0.52F;
+        t.MidLumaFlat = 0.60F;
+        t.ShadeGamma = 0.80F;
         break;
     case AlbwColorPreset::Random:
         hue = randomHue;
         t.TargetSat = std::clamp(randomSat, 0.50F, 0.95F);
+        t.ShadeGamma = 0.85F;
         break;
     }
     t.HueRgb = HueToUnitRgb(hue);
+    if (preset == AlbwColorPreset::Random) {
+        // Value ~0.78 on lit cloth and ~0.88 on flat art, the brightness of
+        // the game's own Blue and Red Mail, kept clear of neon greens.
+        const float protoLuma = (1.0F - t.TargetSat) + t.TargetSat * t.HueRgb.Luma;
+        t.MidLumaLit = std::clamp(0.78F * protoLuma, 0.29F, 0.52F);
+        t.MidLumaFlat = std::clamp(0.88F * protoLuma, 0.34F, 0.68F);
+    }
     return t;
 }
 
@@ -400,7 +438,9 @@ struct ResolvedRecolorTarget {
         satWeight = SmoothStep(0.16F, 0.28F, sat);
         break;
     case AlbwBaseMail::Blue:
-        hueWeight = SmoothStep(175.0F, 195.0F, hueDeg) * (1.0F - SmoothStep(252.0F, 270.0F, hueDeg));
+        // Extended lower hue ramp covers both native Blue Mail (~219 deg) and
+        // third-party HD Blue Mail repaints (~188-194 deg).
+        hueWeight = SmoothStep(165.0F, 183.0F, hueDeg) * (1.0F - SmoothStep(252.0F, 270.0F, hueDeg));
         satWeight = SmoothStep(0.18F, 0.30F, sat);
         break;
     case AlbwBaseMail::Red: {
@@ -414,9 +454,20 @@ struct ResolvedRecolorTarget {
     return hueWeight * satWeight * valWeight;
 }
 
+// Median Rec.601 luma and HSV saturation of one texture's cloth texels, so a
+// dye is laid over the texture's own midtone whatever its art style (dark lit
+// 3D cloth, pastel wall-merge art, bright icons, HD replacements).
+struct ClothReference {
+    float Luma = 0.29F;
+    float Sat = 0.85F;
+    bool Valid = false;
+};
+
 inline void RecolorPixelInPlace(uint8_t* pixel,
                                 AlbwBaseMail baseMail,
-                                const ResolvedRecolorTarget& target) noexcept {
+                                const ResolvedRecolorTarget& target,
+                                const ClothReference& ref,
+                                float midLuma) noexcept {
     constexpr float kInv255 = 1.0F / 255.0F;
     const float r = static_cast<float>(pixel[0]) * kInv255;
     const float g = static_cast<float>(pixel[1]) * kInv255;
@@ -448,10 +499,16 @@ inline void RecolorPixelInPlace(uint8_t* pixel,
     }
 
     const float srcLuma = Rec601Luma(r, g, b);
+    const float relSat = std::clamp(srcSat / ref.Sat, 0.0F, 1.25F);
     const float outSat =
         target.Achromatic ? target.TargetSat
-                          : std::clamp(target.TargetSat * (0.45F + 0.55F * srcSat), 0.0F, 1.0F);
-    const float targetLuma = std::clamp(target.LumaOffset + target.LumaScale * srcLuma, 0.0F, 1.0F);
+                          : std::clamp(target.TargetSat * (0.45F + 0.55F * relSat), 0.0F, 1.0F);
+    float shade = srcLuma / ref.Luma;
+    if (target.ShadeGamma != 1.0F) {
+        shade = std::pow(shade, target.ShadeGamma);
+    }
+    const float targetLuma = std::clamp(
+        midLuma * (target.ShadeLift + (1.0F - target.ShadeLift) * shade), 0.0F, 1.0F);
 
     // HsvToRgb(targetHue, outSat, 1.0) = (1 - outSat) + outSat * HsvToRgb(targetHue, 1.0, 1.0).
     const float invSat = 1.0F - outSat;
@@ -612,25 +669,28 @@ public:
             static_cast<float>(capState.RandomHueHundredths) * 0.01F,
             static_cast<float>(capState.RandomSatTenThousandths) * 0.0001F);
 
+        const bool isMain = entry->Kind == AlbwRecolorKind::MainModel3D;
+        const bool usesTunic = entry->Kind != AlbwRecolorKind::FlatHead;
+        const bool usesCap = isMain || entry->Kind == AlbwRecolorKind::FlatHead;
+        if (!(usesTunic && tunicTarget.Active()) && !(usesCap && capTarget.Active())) {
+            return;
+        }
+        const detail::ClothReference ref =
+            MeasureClothReference(width, height, rgba8, isMain, entry->BaseMail);
+        if (!ref.Valid) {
+            return;
+        }
+
         switch (entry->Kind) {
         case AlbwRecolorKind::MainModel3D:
-            if (!tunicTarget.Active() && !capTarget.Active()) {
-                return;
-            }
-            TransformMainModel3D(width, height, rgba8, entry->BaseMail, tunicTarget, capTarget);
+            TransformMainModel3D(width, height, rgba8, entry->BaseMail, tunicTarget, capTarget, ref);
             break;
         case AlbwRecolorKind::FlatBody:
         case AlbwRecolorKind::IconTunic:
-            if (!tunicTarget.Active()) {
-                return;
-            }
-            TransformWholeTexture(width, height, rgba8, entry->BaseMail, tunicTarget);
+            TransformWholeTexture(width, height, rgba8, entry->BaseMail, tunicTarget, ref);
             break;
         case AlbwRecolorKind::FlatHead:
-            if (!capTarget.Active()) {
-                return;
-            }
-            TransformWholeTexture(width, height, rgba8, entry->BaseMail, capTarget);
+            TransformWholeTexture(width, height, rgba8, entry->BaseMail, capTarget, ref);
             break;
         }
     }
@@ -743,14 +803,93 @@ private:
         }
     }
 
+    // Weighted median luma and saturation of the texels the cloth mask
+    // selects. On Link's 3D model the alpha channel is a specular mask and the
+    // rows above the tunic and the hem trim are skipped; everywhere else alpha
+    // is coverage, so fully transparent texels do not count.
+    [[nodiscard]] static detail::ClothReference MeasureClothReference(uint32_t width,
+                                                                      uint32_t height,
+                                                                      const uint8_t* rgba8,
+                                                                      bool mainModel3D,
+                                                                      AlbwBaseMail baseMail) noexcept {
+        constexpr float kInv255 = 1.0F / 255.0F;
+        constexpr float kTopSkipV = 0.53125F;
+        constexpr float kBeltMinV = 202.0F / 256.0F;
+        constexpr float kBeltMaxV = 213.0F / 256.0F;
+        std::array<float, 256> lumaHist{};
+        std::array<float, 256> satHist{};
+        float total = 0.0F;
+        const float invHeight = 1.0F / static_cast<float>(height);
+        for (uint32_t y = 0U; y < height; ++y) {
+            if (mainModel3D) {
+                const float v = (static_cast<float>(y) + 0.5F) * invHeight;
+                if (v < kTopSkipV || (v >= kBeltMinV && v <= kBeltMaxV)) {
+                    continue;
+                }
+            }
+            const uint8_t* px = rgba8 + (static_cast<size_t>(y) * static_cast<size_t>(width) * 4U);
+            for (uint32_t x = 0U; x < width; ++x, px += 4U) {
+                if (!mainModel3D && px[3] == 0U) {
+                    continue;
+                }
+                const float r = static_cast<float>(px[0]) * kInv255;
+                const float g = static_cast<float>(px[1]) * kInv255;
+                const float b = static_cast<float>(px[2]) * kInv255;
+                const float cMax = std::max({r, g, b});
+                const float delta = cMax - std::min({r, g, b});
+                if (cMax <= 1.0e-4F || delta <= 1.0e-4F) {
+                    continue;
+                }
+                float hueDeg = 0.0F;
+                if (cMax == r) {
+                    hueDeg = 60.0F * ((g - b) / delta);
+                    if (hueDeg < 0.0F) {
+                        hueDeg += 360.0F;
+                    }
+                } else if (cMax == g) {
+                    hueDeg = 60.0F * (((b - r) / delta) + 2.0F);
+                } else {
+                    hueDeg = 60.0F * (((r - g) / delta) + 4.0F);
+                }
+                const float sat = delta / cMax;
+                const float weight = detail::ComputeClothMaskWeight(baseMail, hueDeg, sat, cMax);
+                if (weight <= 1.0e-4F) {
+                    continue;
+                }
+                lumaHist[detail::FloatToU8(detail::Rec601Luma(r, g, b))] += weight;
+                satHist[detail::FloatToU8(sat)] += weight;
+                total += weight;
+            }
+        }
+        detail::ClothReference ref{};
+        if (total <= 0.0F) {
+            return ref;
+        }
+        const auto median = [total](const std::array<float, 256>& hist) noexcept {
+            float acc = 0.0F;
+            for (size_t i = 0U; i < hist.size(); ++i) {
+                acc += hist[i];
+                if (acc >= total * 0.5F) {
+                    return static_cast<float>(i) * (1.0F / 255.0F);
+                }
+            }
+            return 1.0F;
+        };
+        ref.Luma = std::clamp(median(lumaHist), 0.06F, 0.90F);
+        ref.Sat = std::clamp(median(satHist), 0.20F, 1.0F);
+        ref.Valid = true;
+        return ref;
+    }
+
     static void TransformWholeTexture(uint32_t width,
                                       uint32_t height,
                                       uint8_t* rgba8,
                                       AlbwBaseMail baseMail,
-                                      const detail::ResolvedRecolorTarget& target) noexcept {
+                                      const detail::ResolvedRecolorTarget& target,
+                                      const detail::ClothReference& ref) noexcept {
         const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
         for (size_t i = 0U; i < pixelCount; ++i) {
-            detail::RecolorPixelInPlace(rgba8 + (i * 4U), baseMail, target);
+            detail::RecolorPixelInPlace(rgba8 + (i * 4U), baseMail, target, ref, target.MidLumaFlat);
         }
     }
 
@@ -759,7 +898,8 @@ private:
                                      uint8_t* rgba8,
                                      AlbwBaseMail baseMail,
                                      const detail::ResolvedRecolorTarget& tunicTarget,
-                                     const detail::ResolvedRecolorTarget& capTarget) noexcept {
+                                     const detail::ResolvedRecolorTarget& capTarget,
+                                     const detail::ClothReference& ref) noexcept {
         constexpr float kTopSkipV = 0.53125F;            // 136 / 256 (hair/face/skin/undershirt)
         constexpr float kCapBandMinV = 152.0F / 256.0F;
         constexpr float kCapBandMinU = 0.5625F;          // 72 / 128
@@ -800,11 +940,12 @@ private:
                 if (u < splitU) {
                     if (rowHasTunic) {
                         detail::RecolorPixelInPlace(rowPtr + (static_cast<size_t>(x) * 4U),
-                                                    baseMail, tunicTarget);
+                                                    baseMail, tunicTarget, ref,
+                                                    tunicTarget.MidLumaLit);
                     }
                 } else if (rowHasCap && (inCapMainRows || u >= kCapBandMinU)) {
                     detail::RecolorPixelInPlace(rowPtr + (static_cast<size_t>(x) * 4U),
-                                                baseMail, capTarget);
+                                                baseMail, capTarget, ref, capTarget.MidLumaLit);
                 }
             }
         }

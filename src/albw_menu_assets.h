@@ -225,11 +225,14 @@ inline void BuildRupeeDigitStrip(uint8_t regionCode, AlbwIconAtlasStaging::Stand
     outCellH = 0U;
     outLeftFrac.fill(0.20F);
     outRightFrac.fill(0.75F);
-    std::array<std::string_view, 3> archives{"EU/RegionBoot.szs", "US/RegionBoot.szs", "JP/RegionBoot.szs"};
-    if (regionCode == 2U) {
-        archives = {"US/RegionBoot.szs", "EU/RegionBoot.szs", "JP/RegionBoot.szs"};
+    std::array<std::string_view, 4> archives{
+        "EU/RegionBoot.szs", "US/RegionBoot.szs", "JP/RegionBoot.szs", "KR/RegionBoot.szs"};
+    if (regionCode == 2U || regionCode == 5U) {
+        archives = {"US/RegionBoot.szs", "EU/RegionBoot.szs", "JP/RegionBoot.szs", "KR/RegionBoot.szs"};
     } else if (regionCode == 3U) {
-        archives = {"JP/RegionBoot.szs", "EU/RegionBoot.szs", "US/RegionBoot.szs"};
+        archives = {"JP/RegionBoot.szs", "EU/RegionBoot.szs", "US/RegionBoot.szs", "KR/RegionBoot.szs"};
+    } else if (regionCode == 4U) {
+        archives = {"KR/RegionBoot.szs", "EU/RegionBoot.szs", "US/RegionBoot.szs", "JP/RegionBoot.szs"};
     }
     std::string_view fontArchive{};
     std::array<StarboardCtr::TitleOverlayPixels, 10> glyphs{};
