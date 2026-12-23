@@ -1659,13 +1659,15 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     const bool useExactLock = useExactPane || useExactDungeon;
     AlbwMinimapSource source = AlbwMinimapSourceForSnapshot(shared.Menu, snapshot, 42.0F);
     AlbwRenderedMapPane renderedPane = AlbwResolveRenderedMapPane(view, snapshot);
-    // Guard against 1-frame overworld area-border discontinuities (e.g. crossing
-    // into Kakariko where guest map pane / lower marks transiently reset for 1
-    // frame): hold both the last clean crop AND renderedPane in lockstep for up
-    // to 3 frames on the same world outside active zoom transitions so the
-    // out-of-bounds mask never flashes across the minimap.
+    // Guard against 1-frame overworld area-border discontinuities ONLY when the
+    // live rendered lower-screen quad (`view.Seen`) is absent (e.g. blank lower
+    // frame). When `view.Seen` is true and exact pane tracking is active,
+    // `AlbwResolveRenderedMapPane` already matches the exact lower-screen
+    // texture rendered on this frame -- holding a stale pre-zoom crop for 3
+    // frames would sample the wrong region of the newly zoomed texture.
     const bool activeZoomTransition =
-        view.IsZoomTransition() || snapshot.MapZoomState == 1U || snapshot.MapZoomState == 3U;
+        view.IsZoomTransition() || snapshot.MapZoomState == 1U || snapshot.MapZoomState == 3U ||
+        (useExactPane && view.Seen);
     if (shared.Menu.SmoothSourceValid && shared.Menu.SmoothSourceWorld == snapshot.World &&
         !activeZoomTransition) {
         const float prevSpan = shared.Menu.SmoothSource.Right - shared.Menu.SmoothSource.Left;
