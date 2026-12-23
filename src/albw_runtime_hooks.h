@@ -2921,10 +2921,12 @@ class AlbwRuntimeHooks {
             return;
         }
         // StateMgr+0x04 (+0x15C) is mCurState; +0x05 (+0x15D) is mPrevState.
+        // Leave zoomingOut (state 3) untouched so ALBW's native smooth 24-frame
+        // ease returns mapPane->pos to (0,0) in exact lockstep with its BFLAN
+        // 512->256 scale curve.
         const bool zoomingIn = (zoomCur == kFieldMapZoomingInState);
         const bool zoomedSteady = (zoomCur == kFieldMapZoomedState);
-        const bool zoomingOut = (zoomCur == kFieldMapZoomingOutState);
-        if (!zoomingIn && !zoomedSteady && !zoomingOut) {
+        if (!zoomingIn && !zoomedSteady) {
             return;
         }
         uint32_t curXBits = 0U;
@@ -2943,46 +2945,21 @@ class AlbwRuntimeHooks {
                                          -kFieldMapPanLimit, kFieldMapPanLimit);
         const float targetY = std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
                                          -kFieldMapPanLimit, kFieldMapPanLimit);
-        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
-        if (zoomingIn || zoomingOut) {
-            // Keep FieldMap pan locked directly to Link proportional to the
-            // current zoom progress throughout zoom-in/zoom-out (e.g. entering
-            // Kakariko from the north archway) so the 3DS lower-screen scroll
-            // viewport [17..188] never clips the top/edge of the minimap.
-            const float curScale =
-                snapshot.MapPaneValid ? snapshot.MapPaneScaleX
-                                      : (zoomingIn ? kAlbwMapZoomOutScale : 1.0F);
-            const float zoomT = std::clamp(
-                (curScale - kAlbwMapZoomOutScale) / (1.0F - kAlbwMapZoomOutScale), 0.0F, 1.0F);
-            const float panX = targetX * zoomT;
-            const float panY = targetY * zoomT;
-            const uint32_t panXBits = std::bit_cast<uint32_t>(panX);
-            const uint32_t panYBits = std::bit_cast<uint32_t>(panY);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartXOffset, panXBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartYOffset, panYBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, panXBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, panYBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, panXBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, panYBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
-            (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
-            uint32_t mapPane = 0U;
-            if (ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) && IsValidHeapPtr(mapPane)) {
-                (void)WriteHostU32(memory, mapPane + kPanePosOffset, panXBits);
-                (void)WriteHostU32(memory, mapPane + kPanePosOffset + 4U, panYBits);
-            }
-            if (snapshot.MapPaneValid) {
-                snapshot.MapPanePosX = panX;
-                snapshot.MapPanePosY = panY;
-            }
-            return;
-        }
-        // Track Link directly every frame with zero lag or deadzone so the
-        // zoomed map never freezes and snaps; DrawMinimapWhole reads the exact
-        // rendered mapPane quad centre from LowerMarks to eliminate 1-frame
-        // guest-vs-render phase jitter.
         const uint32_t nextXBits = std::bit_cast<uint32_t>(targetX);
         const uint32_t nextYBits = std::bit_cast<uint32_t>(targetY);
+        if (zoomingIn) {
+            // Only update PanTarget during zoom-in so ALBW's native ease curve
+            // interpolates PanStart(0,0) -> PanTarget(Link) in lockstep with
+            // P_SampleMap's 256->512 BFLAN scale animation (never snapping pan
+            // ahead of scale, which would push the 256px map off the bottom edge).
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
+            return;
+        }
+        // Track Link directly every frame while zoomed in; keep snapshot's
+        // MapPanePos synchronized with the guest's already-rendered mapPane
+        // so AlbwResolveRenderedMapPane never jumps 1 frame ahead of PICA.
+        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, nextXBits);

@@ -1112,9 +1112,10 @@ void TestCameraZoomAndAutoReset() {
                         "non-gameplay fade shades must never hold stale lower gameplay snapshots");
             }
 
-            // 5d. Kakariko north zoom-in minimap follow: during MapZoomState==1 (zoomingIn),
-            //     pan stays coupled to Link proportional to zoomT so the 3DS lower-screen
-            //     viewport top (y=17) never slices through the Fortune-Teller's tent.
+            // 5d. Kakariko zoom-in/out minimap follow: during MapZoomState==1 (zoomingIn),
+            //     only PanTarget is updated toward Link so ALBW's native BFLAN ease curve
+            //     interpolates PanStart(0,0) -> PanTarget in lockstep with scale (256->512),
+            //     while MapZoomState==3 (zoomingOut) is left completely untouched.
             {
                 constexpr uint32_t kUiMgr = 0x0A110000U;
                 constexpr uint32_t kMainSys = 0x0A120000U;
@@ -1130,13 +1131,17 @@ void TestCameraZoomAndAutoReset() {
                 sim.Mem.PutU32(kFieldMap, sim.Build.FieldMapVtable);
                 sim.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                               AlbwRuntimeHooks::kFieldMapZoomingInState);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanStartXOffset, 0.0F);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanStartYOffset, 0.0F);
                 sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset, 0.0F);
                 sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset, 0.0F);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurXOffset, 12.0F);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurYOffset, -8.0F);
                 sim.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanPaneOffset, kMapPane);
-                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset, 0.0F);
-                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U, 0.0F);
-                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset, 0.85F);
-                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 0.85F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset, 12.0F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U, -8.0F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset, 1.0F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 1.0F);
                 sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
                 sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
                 sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -90.0F);
@@ -1144,11 +1149,19 @@ void TestCameraZoomAndAutoReset() {
                 sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -52.0F);
                 AlbwRuntimeHooks zoomHooks;
                 zoomHooks.Update(sim.Mem, panCfg);
-                const auto& snap = detail::MenuShared().Snapshot;
-                const AlbwMinimapSource src = AlbwMinimapSourceForSnapshot(detail::MenuShared().Menu, snap, 42.0F);
-                const AlbwMapPlacement pl = AlbwMapPlacementFor(0);
-                Require(snap.MapPaneValid && snap.MapPanePosY < -60.0F && src.Top > static_cast<float>(pl.Top),
-                        "Kakariko north zoom-in pan must stay coupled to Link so minimap top never clips at y=17");
+                const float writtenTargetY = sim.Mem.GetF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset);
+                const float curPaneY = sim.Mem.GetF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U);
+                Require(writtenTargetY < -90.0F && ApproxEqual(curPaneY, -8.0F, 0.01F),
+                        "Kakariko zoom-in updates PanTarget toward Link without snapping mapPane ahead of BFLAN scale");
+                // Zoom-out must remain completely untouched so ALBW eases pan back to (0,0).
+                sim.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                              AlbwRuntimeHooks::kFieldMapZoomingOutState);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset, 0.0F);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset, 0.0F);
+                zoomHooks.Update(sim.Mem, panCfg);
+                Require(ApproxEqual(sim.Mem.GetF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset), 0.0F, 0.01F) &&
+                            ApproxEqual(sim.Mem.GetF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset), 0.0F, 0.01F),
+                        "Kakariko zoom-out leaves native pan ease to (0,0) untouched");
                 sim.Mem.PutU32(sim.Build.UiMgrStaticPtr, 0U);
             }
         }
@@ -4765,8 +4778,8 @@ void TestMsbtParserAndWave1Extras() {
             {
                 AlbwMapView renderedView{};
                 renderedView.Seen = true;
-                renderedView.Left = -140.0F;
-                renderedView.Top = -170.0F;
+                renderedView.Left = -161.0F;
+                renderedView.Top = -182.0F;
                 renderedView.Size = 512.0F;
                 AlbwGuestSnapshot aheadSnap{};
                 aheadSnap.MapPaneValid = true;
@@ -4780,21 +4793,47 @@ void TestMsbtParserAndWave1Extras() {
                             ApproxEqual(pane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(pane.ScaleX, 1.0F, 0.01F),
                         "AlbwResolveRenderedMapPane uses phase-matched guest MapPane when steady zoomed in");
+                // 1-frame pan jump at zoom-in completion: guest MapPanePos jumped
+                // ahead of the rendered P_SampleMap quad -> lock onto rendered quad.
+                AlbwMapView laggingQuad = renderedView;
+                laggingQuad.Left = -140.0F;
+                laggingQuad.Top = -170.0F;
+                const auto syncedPane = AlbwResolveRenderedMapPane(laggingQuad, aheadSnap);
+                Require(ApproxEqual(syncedPane.OriginX, laggingQuad.CentreX(), 0.01F) &&
+                            ApproxEqual(syncedPane.OriginY, laggingQuad.CentreY(), 0.01F),
+                        "AlbwResolveRenderedMapPane locks onto rendered quad when guest MapPanePos jumps ahead");
                 aheadSnap.MapPaneValid = false;
                 const auto fallbackPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
                 Require(ApproxEqual(fallbackPane.OriginX, renderedView.CentreX(), 0.01F) &&
                             ApproxEqual(fallbackPane.OriginY, renderedView.CentreY(), 0.01F) &&
                             ApproxEqual(fallbackPane.ScaleX, 1.0F, 0.01F),
                         "AlbwResolveRenderedMapPane falls back to LowerMarks quad when MapPaneValid is false");
+                // During zoom-in/out transitions, prefer live rendered P_SampleMap
+                // quad over mapPane->scale (which stays 1.0 on N_Map_00).
+                AlbwMapView midZoomView{};
+                midZoomView.Seen = true;
+                midZoomView.Left = -20.0F;
+                midZoomView.Top = -60.0F;
+                midZoomView.Size = 384.0F;
                 aheadSnap.MapPaneValid = true;
                 aheadSnap.MapZoomState = 1U;
+                aheadSnap.MapPaneScaleX = 1.0F;
+                aheadSnap.MapPaneScaleY = 1.0F;
+                const auto animPane = AlbwResolveRenderedMapPane(midZoomView, aheadSnap);
+                const float expectedMidScale = kAlbwMapZoomOutScale * midZoomView.Zoom();
+                Require(ApproxEqual(animPane.OriginX, midZoomView.CentreX(), 0.01F) &&
+                            ApproxEqual(animPane.OriginY, midZoomView.CentreY(), 0.01F) &&
+                            ApproxEqual(animPane.ScaleX, expectedMidScale, 0.001F),
+                        "AlbwResolveRenderedMapPane tracks rendered P_SampleMap quad during zoom transition");
+                // Fallback to guest MapPane when view is unseen.
+                AlbwMapView unseenView{};
                 aheadSnap.MapPaneScaleX = 0.55F;
                 aheadSnap.MapPaneScaleY = 0.55F;
-                const auto animPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
-                Require(ApproxEqual(animPane.OriginX, 95.0F, 0.01F) &&
-                            ApproxEqual(animPane.OriginY, 74.0F, 0.01F) &&
-                            ApproxEqual(animPane.ScaleX, 0.55F, 0.01F),
-                        "AlbwResolveRenderedMapPane uses continuous guest MapPane during zoom transition");
+                const auto unseenPane = AlbwResolveRenderedMapPane(unseenView, aheadSnap);
+                Require(ApproxEqual(unseenPane.OriginX, 95.0F, 0.01F) &&
+                            ApproxEqual(unseenPane.OriginY, 74.0F, 0.01F) &&
+                            ApproxEqual(unseenPane.ScaleX, 0.55F, 0.01F),
+                        "AlbwResolveRenderedMapPane falls back to guest MapPane during zoom when view is unseen");
                 // 1-frame Kakariko entry desync: guest MapZoomState switched to 2
                 // while rendered lower texture is still the 256px zoomed-out quad.
                 AlbwMapView staleOutView{};

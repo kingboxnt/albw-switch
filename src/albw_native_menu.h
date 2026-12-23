@@ -469,21 +469,34 @@ struct AlbwRenderedMapPane {
             pane.OriginY = 104.0F - snapshot.MapPanePosY;
             pane.ScaleX = 1.0F;
             pane.ScaleY = 1.0F;
+        } else if (view.Seen) {
+            // During zoomingIn (1) and zoomingOut (3), FieldMap's BFLAN zoom
+            // scales P_SampleMap (256->512) independently of mapPane->scale;
+            // lock directly onto the rendered P_SampleMap quad so crop origin,
+            // scale, and out-of-bounds mask match the GPU texture every frame.
+            pane.OriginX = view.CentreX();
+            pane.OriginY = view.CentreY();
+            const float renderedScale = kAlbwMapZoomOutScale * view.Zoom();
+            pane.ScaleX = renderedScale;
+            pane.ScaleY = renderedScale;
         } else {
             pane.OriginX = 145.0F + snapshot.MapPanePosX;
             pane.OriginY = 104.0F - snapshot.MapPanePosY;
             pane.ScaleX = snapshot.MapPaneScaleX;
             pane.ScaleY = snapshot.MapPaneScaleY;
         }
-        // Cross-check zoom state against the actually rendered lower-screen
-        // FieldMap quad (`view`): on area-border zoom switches (e.g. entering
-        // Kakariko) guest MapZoomState can switch 1 frame ahead of the lower
-        // texture (`P_SampleMapS_00` 256px vs `P_SampleMapL_00` 512px). When
-        // the rendered texture is still in the opposite steady zoom mode, lock
-        // onto the rendered texture's mode so the crop never samples the wrong
-        // scale for that frame.
+        // Cross-check zoom state and pan against the actually rendered lower-screen
+        // FieldMap quad (`view`): on area-border zoom switches (e.g. entering or
+        // leaving Kakariko) guest MapZoomState or MapPanePos can switch 1 frame
+        // ahead of the rendered PICA quad. Always match the rendered texture.
         if (view.Seen) {
-            if (snapshot.MapZoomState == 2U && view.Size <= kAlbwMapPictureSize + 8.0F) {
+            if (view.IsZoomTransition()) {
+                pane.OriginX = view.CentreX();
+                pane.OriginY = view.CentreY();
+                const float renderedScale = kAlbwMapZoomOutScale * view.Zoom();
+                pane.ScaleX = renderedScale;
+                pane.ScaleY = renderedScale;
+            } else if (snapshot.MapZoomState == 2U && view.Size <= kAlbwMapPictureSize + 8.0F) {
                 pane.OriginX = view.CentreX();
                 pane.OriginY = view.CentreY();
                 pane.ScaleX = kAlbwMapZoomOutScale;
@@ -493,6 +506,10 @@ struct AlbwRenderedMapPane {
                 pane.OriginY = view.CentreY();
                 pane.ScaleX = 1.0F;
                 pane.ScaleY = 1.0F;
+            } else if (snapshot.MapZoomState == 2U &&
+                       std::hypot(view.CentreX() - pane.OriginX, view.CentreY() - pane.OriginY) > 6.0F) {
+                pane.OriginX = view.CentreX();
+                pane.OriginY = view.CentreY();
             }
         }
         return pane;

@@ -671,7 +671,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.BackdropHeightFrac = 0.0F;
         sub.SubtitleSpec.Backdrop2dOnly = false;
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
-        sub.EnterStreak = 22U;
+        sub.EnterStreak = 28U;
         sub.ExitStreak = 24U;
         // Between two captions of the story the lower screen can fit the
         // modal rule below for a few frames: it stays out.
@@ -693,7 +693,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         // ExitStreak=24 glides through 15-frame File Select sub-menu fades on B
         // while fast-exiting in 1 frame the moment gameplay HUD returns.
         modal.ModalLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.0F, true, 0.05F, 0.0F};
-        modal.EnterStreak = 20U;
+        modal.EnterStreak = 26U;
         modal.ExitStreak = 24U;
         p.AddLowerAutoModeRule(modal);
     }
