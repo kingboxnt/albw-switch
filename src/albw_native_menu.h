@@ -1728,6 +1728,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
 [[nodiscard]] inline StarboardCtr::TitleOverlayLowerPicture AlbwLowerPictureMode(
     const AlbwMenuShared& shared) noexcept {
     using Mode = StarboardCtr::TitleOverlayLowerPicture;
+    if (!shared.Snapshot.PlayerValid) {
+        return Mode::AsShown;
+    }
     const AlbwMenuState& menu = shared.Menu;
     if (menu.LowerShaded || menu.PictureHeld ||
         (menu.Open && menu.Tab == AlbwMenuTab::Map && !AlbwIsDungeon(shared.Snapshot.World) &&
@@ -1735,10 +1738,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
           (menu.WarpConfirmedLatched && !shared.Snapshot.WarpActive)))) {
         return Mode::Held;
     }
-    return shared.Snapshot.PlayerValid &&
-                   (shared.Snapshot.KinstaTutorialActive ||
-                    (shared.Snapshot.EventActive && shared.Snapshot.KinstaMapOpen) ||
-                    (menu.MinimapEnabled && !menu.HideHud))
+    return (shared.Snapshot.KinstaTutorialActive ||
+            (shared.Snapshot.EventActive && shared.Snapshot.KinstaMapOpen) ||
+            (menu.MinimapEnabled && !menu.HideHud))
                ? Mode::Fresh
                : Mode::AsShown;
 }

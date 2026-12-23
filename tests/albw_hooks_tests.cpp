@@ -1040,6 +1040,117 @@ void TestCameraZoomAndAutoReset() {
                             ApproxEqual(settleZ, 0.5F * (prevZ + doneZ), 2e-2F),
                         "rem=0/1 post-pan settle frame advances halfway to doneZ instead of snapping back to startZ");
             }
+
+            // 5b. Outer-perimeter soft clamping (South perimeter A35/A36 and West Kakariko A15):
+            //     Regular flat/cliff-walled world perimeters hold Very Far zoom without
+            //     2x over-zooming or stepped-cliff bounce, while keeping Link comfortably
+            //     framed (>= 30% from edge) and keeping zero unloaded void off-screen.
+            {
+                AlbwRuntimeHooks outerHooks;
+                sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 35); // X=[-64,0], Z=[64,128]
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -32.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 122.0F);
+                outerHooks.Update(sim.Mem, panCfg);
+                sim.SetCameraVectors(-32.0F, 22.7F, 133.5F, -32.0F, 0.7F, 122.0F);
+                FakeState st{};
+                st.r[0] = SyntheticAlbw::kLookAtCamera;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                uint32_t next = 0U;
+                Require(outerHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                        "outer south perimeter hook executes");
+                const float southAtZ =
+                    sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 8U);
+                Require(outerHooks.SmoothDistScale() > 1.25F,
+                        "outer south perimeter keeps gentle wide framing without 2x over-zooming");
+                Require(southAtZ <= 121.5F && southAtZ >= 120.5F,
+                        "outer south perimeter uses mild north soft-clamp so Link stays well above the bottom edge");
+
+                // West Kakariko perimeter (A15 X=[-128,-64]):
+                // - Walking along west path (X=-117): soft-clamps modestly (~38% of half-frustum)
+                //   and holds full Very far zoom with zero over-zooming.
+                // - Extreme NW corner pressed to X=-121: combines soft clamp + gentle zoom capped
+                //   at native 3DS framing (never 1.15x over-zoom).
+                AlbwRuntimeHooks westHooks;
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -117.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
+                westHooks.Update(sim.Mem, panCfg);
+                sim.SetCameraVectors(-117.0F, 22.7F, 11.5F, -117.0F, 0.7F, 0.0F);
+                Require(westHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                        "outer west path hook executes");
+                const float westPathAtX =
+                    sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                Require(ApproxEqual(westHooks.SmoothDistScale(), 1.0F / 0.70F, 0.04F) &&
+                            westPathAtX > -117.0F && westPathAtX < -110.5F,
+                        "outer west path holds Very far zoom via gentle soft clamp");
+
+                AlbwRuntimeHooks cornerHooks;
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -121.0F);
+                cornerHooks.Update(sim.Mem, panCfg);
+                sim.SetCameraVectors(-121.0F, 22.7F, 11.5F, -121.0F, 0.7F, 0.0F);
+                Require(cornerHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                        "outer west corner hook executes");
+                const float westAtX =
+                    sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                Require(cornerHooks.SmoothDistScale() >= (1.0F / AlbwRuntimeHooks::kEdgeMinWidescreenZoom) - 0.02F &&
+                            westAtX > -121.0F && westAtX < -115.0F,
+                        "outer west corner combines gentle soft clamp with mild zoom capped at native 3DS framing");
+            }
+
+            // 5c. Return-to-Title lower picture mode must never return Held when !PlayerValid
+            //     (prevents stale gameplay lower snapshots from flashing when File Select opens).
+            {
+                AlbwMenuShared titleShared{};
+                titleShared.Snapshot.PlayerValid = false;
+                titleShared.Menu.LowerShaded = true;
+                titleShared.Menu.PictureHeld = true;
+                Require(AlbwLowerPictureMode(titleShared) == StarboardCtr::TitleOverlayLowerPicture::AsShown,
+                        "non-gameplay fade shades must never hold stale lower gameplay snapshots");
+            }
+
+            // 5d. Kakariko north zoom-in minimap follow: during MapZoomState==1 (zoomingIn),
+            //     pan stays coupled to Link proportional to zoomT so the 3DS lower-screen
+            //     viewport top (y=17) never slices through the Fortune-Teller's tent.
+            {
+                constexpr uint32_t kUiMgr = 0x0A110000U;
+                constexpr uint32_t kMainSys = 0x0A120000U;
+                constexpr uint32_t kFieldMap = 0x0A130000U;
+                constexpr uint32_t kMapPane = 0x0A140000U;
+                sim.Mem.MapRange(kUiMgr, 0x100U);
+                sim.Mem.MapRange(kMainSys, 0x100U);
+                sim.Mem.MapRange(kFieldMap, 0x300U);
+                sim.Mem.MapRange(kMapPane, 0x100U);
+                sim.Mem.PutU32(sim.Build.UiMgrStaticPtr, kUiMgr);
+                sim.Mem.PutU32(kUiMgr + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMainSys);
+                sim.Mem.PutU32(kMainSys + AlbwRuntimeHooks::kMainSystemFieldMapOffset, kFieldMap);
+                sim.Mem.PutU32(kFieldMap, sim.Build.FieldMapVtable);
+                sim.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                              AlbwRuntimeHooks::kFieldMapZoomingInState);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset, 0.0F);
+                sim.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset, 0.0F);
+                sim.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanPaneOffset, kMapPane);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset, 0.0F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U, 0.0F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset, 0.85F);
+                sim.Mem.PutF32(kMapPane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 0.85F);
+                sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -90.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -52.0F);
+                AlbwRuntimeHooks zoomHooks;
+                zoomHooks.Update(sim.Mem, panCfg);
+                const auto& snap = detail::MenuShared().Snapshot;
+                const AlbwMinimapSource src = AlbwMinimapSourceForSnapshot(detail::MenuShared().Menu, snap, 42.0F);
+                const AlbwMapPlacement pl = AlbwMapPlacementFor(0);
+                Require(snap.MapPaneValid && snap.MapPanePosY < -60.0F && src.Top > static_cast<float>(pl.Top),
+                        "Kakariko north zoom-in pan must stay coupled to Link so minimap top never clips at y=17");
+                sim.Mem.PutU32(sim.Build.UiMgrStaticPtr, 0U);
+            }
         }
     }
 }
@@ -6300,9 +6411,9 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
-                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
-                "Kakariko outer West perimeter (X=-121.5) smoothly zooms in with zero sideways shift");
+        Require(hooks.SmoothEdgeShiftX() > 1.5F && hooks.SmoothEdgeShiftX() < 6.5F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.010F,
+                "Kakariko outer West perimeter (X=-121.5) combines gentle soft clamp with mild zoom");
         // Verify SuppressInputFrameDelay is false in Kakariko center, true near an interior seam.
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -96.0F);
         sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
@@ -6562,9 +6673,9 @@ int main() {
                 st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
                 (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
             }
-            Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
-                        sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan24 - 0.015F,
-                    "Eastern Palace standing at outer East cliff zooms in cleanly without rigid sideways shift");
+            Require(hooks.SmoothEdgeShiftX() < -1.5F && hooks.SmoothEdgeShiftX() > -6.5F &&
+                        sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan24 - 0.010F,
+                    "Eastern Palace standing at outer East cliff combines gentle soft clamp with mild zoom");
             // Active wall-merge (actionId=145, camera rotated 90 deg CCW facing +X):
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 145);
             for (int i = 0; i < 60; ++i) {

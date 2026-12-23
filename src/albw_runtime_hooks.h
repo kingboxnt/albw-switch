@@ -2923,7 +2923,8 @@ class AlbwRuntimeHooks {
         // StateMgr+0x04 (+0x15C) is mCurState; +0x05 (+0x15D) is mPrevState.
         const bool zoomingIn = (zoomCur == kFieldMapZoomingInState);
         const bool zoomedSteady = (zoomCur == kFieldMapZoomedState);
-        if (!zoomingIn && !zoomedSteady) {
+        const bool zoomingOut = (zoomCur == kFieldMapZoomingOutState);
+        if (!zoomingIn && !zoomedSteady && !zoomingOut) {
             return;
         }
         uint32_t curXBits = 0U;
@@ -2942,10 +2943,38 @@ class AlbwRuntimeHooks {
                                          -kFieldMapPanLimit, kFieldMapPanLimit);
         const float targetY = std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
                                          -kFieldMapPanLimit, kFieldMapPanLimit);
-        if (zoomingIn) {
-            // Keep zoom-in pan destination locked onto Link while running.
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, std::bit_cast<uint32_t>(targetX));
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, std::bit_cast<uint32_t>(targetY));
+        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
+        if (zoomingIn || zoomingOut) {
+            // Keep FieldMap pan locked directly to Link proportional to the
+            // current zoom progress throughout zoom-in/zoom-out (e.g. entering
+            // Kakariko from the north archway) so the 3DS lower-screen scroll
+            // viewport [17..188] never clips the top/edge of the minimap.
+            const float curScale =
+                snapshot.MapPaneValid ? snapshot.MapPaneScaleX
+                                      : (zoomingIn ? kAlbwMapZoomOutScale : 1.0F);
+            const float zoomT = std::clamp(
+                (curScale - kAlbwMapZoomOutScale) / (1.0F - kAlbwMapZoomOutScale), 0.0F, 1.0F);
+            const float panX = targetX * zoomT;
+            const float panY = targetY * zoomT;
+            const uint32_t panXBits = std::bit_cast<uint32_t>(panX);
+            const uint32_t panYBits = std::bit_cast<uint32_t>(panY);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartXOffset, panXBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartYOffset, panYBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, panXBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, panYBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, panXBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, panYBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
+            uint32_t mapPane = 0U;
+            if (ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) && IsValidHeapPtr(mapPane)) {
+                (void)WriteHostU32(memory, mapPane + kPanePosOffset, panXBits);
+                (void)WriteHostU32(memory, mapPane + kPanePosOffset + 4U, panYBits);
+            }
+            if (snapshot.MapPaneValid) {
+                snapshot.MapPanePosX = panX;
+                snapshot.MapPanePosY = panY;
+            }
             return;
         }
         // Track Link directly every frame with zero lag or deadzone so the
@@ -2954,7 +2983,6 @@ class AlbwRuntimeHooks {
         // guest-vs-render phase jitter.
         const uint32_t nextXBits = std::bit_cast<uint32_t>(targetX);
         const uint32_t nextYBits = std::bit_cast<uint32_t>(targetY);
-        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, nextXBits);
@@ -3538,45 +3566,58 @@ class AlbwRuntimeHooks {
                         // grid seam (zero outward skirt pad!), so stopping the
                         // frustum right at the grid seam both prevents blue voids
                         // and triggers region transitions right at the screen edge
-                        // (matching Normal view distance). Outer-perimeter edges
-                        // keep the Y-2.5m lower-ground hull and 0.75u inset.
+                        // (matching Normal view distance). True elevated drop-offs
+                        // (Death Mountain / isolated stages) keep the Y-2.5m hull
+                        // and 0.75u inset; regular flat/cliff-walled world outer
+                        // perimeters use exact per-area bounds + gentle soft
+                        // clamping (up to 32% of half-frustum) so they hold steady
+                        // view distance without 2x over-zooming or cliff bouncing
+                        // while still keeping Link comfortably framed.
                         constexpr float kLowerGroundDepth = 2.5F;
                         constexpr float kInteriorSkirtPad = 0.0F;
                         constexpr float kOuterPerimeterInset = 0.75F;
+                        constexpr float kOuterSoftClampFracX = 0.34F;
+                        constexpr float kOuterSoftClampFracZ = 0.15F;
                         const bool isIsolatedStage =
                             (overworldWorld == 0 &&
                              (resolvedArea == 33 || resolvedArea == 37 || resolvedArea == 38));
-                        const bool outerW = isIsolatedStage || elevatedZoneActive || (boundMinX <= -126.0F);
-                        const bool outerE = isIsolatedStage || elevatedZoneActive || (boundMaxX >= 126.0F);
-                        const bool outerN = isIsolatedStage || elevatedZoneActive || (boundMinZ <= -122.0F);
-                        const bool outerS = isIsolatedStage || elevatedZoneActive || (boundMaxZ >= 125.0F);
+                        const bool hardOuterDropoff = isIsolatedStage || elevatedZoneActive;
+                        const bool worldOuterW = !hardOuterDropoff && (boundMinX <= -126.0F);
+                        const bool worldOuterE = !hardOuterDropoff && (boundMaxX >= 126.0F);
+                        const bool worldOuterN = !hardOuterDropoff && (boundMinZ <= -122.0F);
+                        const bool worldOuterS = !hardOuterDropoff && (boundMaxZ >= 125.0F);
+                        const bool outerW = hardOuterDropoff || worldOuterW;
+                        const bool outerE = hardOuterDropoff || worldOuterE;
+                        const bool outerN = hardOuterDropoff || worldOuterN;
+                        const bool outerS = hardOuterDropoff || worldOuterS;
                         const float effMinX =
                             ((boundMaxX - boundMinX) > 4.0F)
-                                ? (outerW ? (boundMinX + kOuterPerimeterInset)
-                                          : (boundMinX - kInteriorSkirtPad))
+                                ? (hardOuterDropoff ? (boundMinX + kOuterPerimeterInset)
+                                                    : (boundMinX - kInteriorSkirtPad))
                                 : boundMinX;
                         const float effMaxX =
                             ((boundMaxX - boundMinX) > 4.0F)
-                                ? (outerE ? (boundMaxX - kOuterPerimeterInset)
-                                          : (boundMaxX + kInteriorSkirtPad))
+                                ? (hardOuterDropoff ? (boundMaxX - kOuterPerimeterInset)
+                                                    : (boundMaxX + kInteriorSkirtPad))
                                 : boundMaxX;
                         const float effMinZ =
                             ((boundMaxZ - boundMinZ) > 4.0F)
-                                ? (outerN ? (boundMinZ + kOuterPerimeterInset)
-                                          : (boundMinZ - kInteriorSkirtPad))
+                                ? (hardOuterDropoff ? (boundMinZ + kOuterPerimeterInset)
+                                                    : (boundMinZ - kInteriorSkirtPad))
                                 : boundMinZ;
                         const float effMaxZ =
                             ((boundMaxZ - boundMinZ) > 4.0F)
-                                ? (outerS ? (boundMaxZ - kOuterPerimeterInset)
-                                          : (boundMaxZ + kInteriorSkirtPad))
+                                ? (hardOuterDropoff ? (boundMaxZ - kOuterPerimeterInset)
+                                                    : (boundMaxZ + kInteriorSkirtPad))
                                 : boundMaxZ;
                         const float boxSpanX = std::max(0.0F, effMaxX - effMinX);
                         const float boxSpanZ = std::max(0.0F, effMaxZ - effMinZ);
 
                         // Translation-invariant frustum offsets relative to camAt,
                         // taking the full ground-to-head vertical envelope
-                        // [interiorYLow, interiorYHigh] (and outer -2.5u hull)
-                        // so perspective slant never exposes blue voids.
+                        // [interiorYLow, interiorYHigh] (plus -2.5u hull on true
+                        // elevated drop-offs) so perspective slant never exposes
+                        // blue voids.
                         const auto frustumOffsets = [&](float z,
                                                         float& offL, float& offR,
                                                         float& offN, float& offS) noexcept {
@@ -3590,14 +3631,14 @@ class AlbwRuntimeHooks {
                             float maxX = std::max({hx0, hxLow, hxHigh});
                             float minZ = std::min({lz0, lzLow, lzHigh});
                             float maxZ = std::max({hz0, hzLow, hzHigh});
-                            if (outerW || outerE || outerN || outerS) {
+                            if (hardOuterDropoff) {
                                 float lxOut = 0.0F, hxOut = 0.0F, lzOut = 0.0F, hzOut = 0.0F;
                                 cornerExtentsOnPlane(z, curAspect, camAt[1] - kLowerGroundDepth,
                                                      lxOut, hxOut, lzOut, hzOut);
-                                if (outerW) minX = std::min(minX, lxOut);
-                                if (outerE) maxX = std::max(maxX, hxOut);
-                                if (outerN) minZ = std::min(minZ, lzOut);
-                                if (outerS) maxZ = std::max(maxZ, hzOut);
+                                minX = std::min(minX, lxOut);
+                                maxX = std::max(maxX, hxOut);
+                                minZ = std::min(minZ, lzOut);
+                                maxZ = std::max(maxZ, hzOut);
                             }
                             offL = camAt[0] - minX;
                             offR = maxX - camAt[0];
@@ -3606,11 +3647,48 @@ class AlbwRuntimeHooks {
                         };
 
                         // Compute exact clamped camera center for any point (ptX, ptZ) at zoom `z`.
-                        // Rigidly clamp ONLY against interior region borders (!outerW/E/N/S) so
-                        // interior seams hold constant Far/Very Far zoom up to the screen edge
-                        // (matching Normal view distance), while outer world perimeters remain
-                        // unclamped here so Stage-2 zoom-in smoothly pulls toward Normal framing
-                        // and shows the entire outer cliff/edge with Link centred and zero void.
+                        // - Interior region borders (!outer*): full rigid clamp so interior
+                        //   seams hold constant view distance right up to the screen edge.
+                        // - Regular world outer perimeters (worldOuter*): soft clamp up to
+                        //   kOuterSoftClampFrac of the half-frustum (keeping Link >= 34% from
+                        //   screen edge so outer cliffs stay fully visible without 2x over-zoom
+                        //   or stepped-cliff bounce).
+                        // - Hard drop-offs (Death Mountain / isolated stages): unclamped so
+                        //   Stage-2 zoom keeps Link centred and drop-off voids off-screen.
+                        const auto clampAxis = [&](float pt, float offLo, float offHi,
+                                                   float effMin, float effMax, float boxSpan,
+                                                   bool isOuterLo, bool isOuterHi,
+                                                   bool isWorldOuterLo, bool isWorldOuterHi,
+                                                   float softClampFrac) noexcept -> float {
+                            if (!isOuterLo && !isOuterHi) {
+                                if ((offLo + offHi) <= boxSpan) {
+                                    return std::clamp(pt, effMin + offLo, effMax - offHi);
+                                }
+                                return 0.5F * ((effMin + effMax) + (offLo - offHi));
+                            }
+                            float loBound = pt;
+                            if (!isOuterLo) {
+                                loBound = effMin + offLo;
+                            } else if (isWorldOuterLo) {
+                                loBound = std::min(effMin + offLo, pt + softClampFrac * offLo);
+                            }
+                            float hiBound = pt;
+                            if (!isOuterHi) {
+                                hiBound = effMax - offHi;
+                            } else if (isWorldOuterHi) {
+                                hiBound = std::max(effMax - offHi, pt - softClampFrac * offHi);
+                            }
+                            if (loBound <= hiBound) {
+                                return std::clamp(pt, loBound, hiBound);
+                            }
+                            if (!isOuterLo) {
+                                return loBound;
+                            }
+                            if (!isOuterHi) {
+                                return hiBound;
+                            }
+                            return 0.5F * (loBound + hiBound);
+                        };
                         const auto clampPointToZone = [&](float ptX, float ptZ, float z,
                                                           float& outClampedX, float& outClampedZ) noexcept {
                             float offL = 0.0F;
@@ -3618,32 +3696,12 @@ class AlbwRuntimeHooks {
                             float offN = 0.0F;
                             float offS = 0.0F;
                             frustumOffsets(z, offL, offR, offN, offS);
-                            const float spanX = offL + offR;
-                            const float spanZ = offN + offS;
-                            float clampedX = ptX;
-                            if (!outerW && !outerE) {
-                                if (spanX <= boxSpanX) {
-                                    clampedX = std::clamp(ptX, effMinX + offL, effMaxX - offR);
-                                } else {
-                                    clampedX = 0.5F * ((effMinX + effMaxX) + (offL - offR));
-                                }
-                            } else if (!outerW) {
-                                clampedX = std::max(ptX, effMinX + offL);
-                            } else if (!outerE) {
-                                clampedX = std::min(ptX, effMaxX - offR);
-                            }
-                            float clampedZ = ptZ;
-                            if (!outerN && !outerS) {
-                                if (spanZ <= boxSpanZ) {
-                                    clampedZ = std::clamp(ptZ, effMinZ + offN, effMaxZ - offS);
-                                } else {
-                                    clampedZ = 0.5F * ((effMinZ + effMaxZ) + (offN - offS));
-                                }
-                            } else if (!outerN) {
-                                clampedZ = std::max(ptZ, effMinZ + offN);
-                            } else if (!outerS) {
-                                clampedZ = std::min(ptZ, effMaxZ - offS);
-                            }
+                            float clampedX = clampAxis(ptX, offL, offR, effMinX, effMaxX, boxSpanX,
+                                                       outerW, outerE, worldOuterW, worldOuterE,
+                                                       kOuterSoftClampFracX);
+                            float clampedZ = clampAxis(ptZ, offN, offS, effMinZ, effMaxZ, boxSpanZ,
+                                                       outerN, outerS, worldOuterN, worldOuterS,
+                                                       kOuterSoftClampFracZ);
                             if (zone.HasExcludeRect) {
                                 const float elx = clampedX - offL;
                                 const float ehx = clampedX + offR;
@@ -3737,7 +3795,8 @@ class AlbwRuntimeHooks {
                         // leak void without over-zooming or pushing the wall
                         // off-screen.
                         const float edgeMaxZoom =
-                            allowRigidShift ? std::max(edgeMinZoom, kEdgeMaxSolveZoom) : edgeMinZoom;
+                            (allowRigidShift && hardOuterDropoff) ? std::max(edgeMinZoom, kEdgeMaxSolveZoom)
+                                                                  : edgeMinZoom;
                         if (safeZoom < edgeMaxZoom && exceedsAtClamped(safeZoom)) {
                             float lo = safeZoom;
                             float hi = edgeMaxZoom;
