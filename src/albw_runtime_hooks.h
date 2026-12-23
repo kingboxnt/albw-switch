@@ -373,7 +373,8 @@ class AlbwRuntimeHooks {
     // Verified identical across EU/NA/JP PlayerAction table:
     //   category  8 (63..67): Swimming (Link_Swim*)
     //   category  9 (68..73): Pegasus Boots (Link_PDash*)
-    //   category 15 (103..106) + 166..167 (Link_PaintIn): 2D wall-merge.
+    //   category 15 (103..106, PaintOut) + category 21 (145..151, active
+    //   wall-merged idle/move/corner) + 166..167 (Link_PaintIn): 2D wall-merge.
     static constexpr int16_t kActionShock = 21;
     static constexpr int16_t kActionBurn = 22;
     static constexpr int16_t kActionFreeze = 23;
@@ -381,11 +382,14 @@ class AlbwRuntimeHooks {
     static constexpr int16_t kActionWallRecoilB = 32;
     static constexpr int16_t kActionWallMergeMin = 103;
     static constexpr int16_t kActionWallMergeMax = 106;
+    static constexpr int16_t kActionWallMergeActiveMin = 145;
+    static constexpr int16_t kActionWallMergeActiveMax = 151;
     static constexpr int16_t kActionWallMergePaintInA = 166;
     static constexpr int16_t kActionWallMergePaintInB = 167;
 
     [[nodiscard]] static constexpr bool IsWallMergeActionId(int16_t actionId) noexcept {
         return (actionId >= kActionWallMergeMin && actionId <= kActionWallMergeMax) ||
+               (actionId >= kActionWallMergeActiveMin && actionId <= kActionWallMergeActiveMax) ||
                actionId == kActionWallMergePaintInA || actionId == kActionWallMergePaintInB;
     }
 
@@ -3217,15 +3221,8 @@ class AlbwRuntimeHooks {
         //     the tile rather than pumping at borders).
         const float edgeMinZoom = mWidescreenFrustumEnabled ? kEdgeMinWidescreenZoom : 1.00F;
         const bool wallMergeActive = IsWallMergeActive(memory, camera);
-        const bool allowRigidShift = !autoResetToNormal && isOverworldStage && !wallMergeActive;
-        if (wallMergeActive) {
-            mWasWallMergeActive = true;
-            mWallMergeResumeFrames = 0U;
-            mBorderPan.Active = false;
-        } else if (mWasWallMergeActive) {
-            mWasWallMergeActive = false;
-            mWallMergeResumeFrames = 14U;
-        }
+        bool nonStandardOverworldCam = wallMergeActive;
+        bool allowRigidShift = !autoResetToNormal && isOverworldStage && !nonStandardOverworldCam;
         bool elevatedZoneActive = false;
         bool regionGlideActive = false;
         bool titleRegionCutSnap = false;
@@ -3291,6 +3288,15 @@ class AlbwRuntimeHooks {
                     const float fx = vx / dist;
                     const float fy = vy / dist;
                     const float fz = vz / dist;
+                    // Standard top-down overworld gameplay always looks North (-Z)
+                    // and downward (native pitch ~-62 deg). Sideways/rotated wall-merge
+                    // or event cameras must never be clamped to the top-down ground box.
+                    const bool isTopDownNorthUp =
+                        (fy <= -0.35F) && (fz < -0.05F) && (std::fabs(fx) <= 0.35F * (-fz));
+                    if (!isTopDownNorthUp) {
+                        nonStandardOverworldCam = true;
+                        allowRigidShift = false;
+                    }
                     const float rxRaw = -fz;
                     const float rzRaw = fx;
                     const float rLen = std::hypot(rxRaw, rzRaw);
@@ -3630,8 +3636,14 @@ class AlbwRuntimeHooks {
                         };
 
                         // Only solve zoom when rigid clamping physically cannot
-                        // contain the frustum inside solid geometry.
-                        const float edgeMaxZoom = std::max(edgeMinZoom, kEdgeMaxSolveZoom);
+                        // contain the frustum inside solid geometry. During
+                        // wall-merge or sideways cameras, rigid shift stays 0
+                        // and analytical tightening caps at native 3DS 5:3
+                        // framing (edgeMinZoom) so outer cliff corners never
+                        // leak void without over-zooming or pushing the wall
+                        // off-screen.
+                        const float edgeMaxZoom =
+                            allowRigidShift ? std::max(edgeMinZoom, kEdgeMaxSolveZoom) : edgeMinZoom;
                         if (safeZoom < edgeMaxZoom && exceedsAtClamped(safeZoom)) {
                             float lo = safeZoom;
                             float hi = edgeMaxZoom;
@@ -3644,6 +3656,15 @@ class AlbwRuntimeHooks {
                                 }
                             }
                             safeZoom = hi;
+                        }
+
+                        if (nonStandardOverworldCam) {
+                            mWasWallMergeActive = true;
+                            mWallMergeResumeFrames = 0U;
+                            mBorderPan.Active = false;
+                        } else if (mWasWallMergeActive) {
+                            mWasWallMergeActive = false;
+                            mWallMergeResumeFrames = 14U;
                         }
 
                         // Compute the rendered zoom for this frame (smooth when
@@ -3732,7 +3753,7 @@ class AlbwRuntimeHooks {
                     // Shallow-angle intro/title flyover or non-standard camera:
                     // fall back cleanly to native widescreen title framing.
                     autoResetToNormal = true;
-                } else if (safeZoom < edgeMinZoom && playerCtxOk) {
+                } else if (!nonStandardOverworldCam && safeZoom < edgeMinZoom && playerCtxOk) {
                     uint32_t posXBits = 0U;
                     uint32_t posZBits = 0U;
                     if (ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset, posXBits) &&

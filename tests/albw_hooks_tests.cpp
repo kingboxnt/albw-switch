@@ -824,16 +824,20 @@ void TestCameraZoomAndAutoReset() {
         }
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
 
-        // 4c. True 2D wall-merge (category 15: ActionId 103..106, plus PaintIn 166..167)
-        //     must preserve the proportional camera distance (FOV zoom keeps
-        //     LookAtCamera::Pos at exact vanilla depth with no 2x zoom whiplash).
-        for (int16_t mergeId : {int16_t{103}, int16_t{104}, int16_t{105}, int16_t{106}, int16_t{166}, int16_t{167}}) {
+        // 4c. True 2D wall-merge (category 15: 103..106 PaintOut, category 21:
+        //     145..151 active wall-merge, plus PaintIn 166..167) must preserve
+        //     the proportional camera distance and suppress top-down overworld
+        //     edge clamping (FOV zoom keeps LookAtCamera::Pos at exact vanilla
+        //     depth with no 2x zoom whiplash and never pushes the wall off-screen).
+        for (int16_t mergeId : {int16_t{103}, int16_t{104}, int16_t{105}, int16_t{106},
+                                int16_t{145}, int16_t{146}, int16_t{151},
+                                int16_t{166}, int16_t{167}}) {
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            mergeId);
             runCameraTicks(50);
             Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                    "PlayerAction wall-merge (103..106, 166..167) must preserve Very far scale");
+                    "PlayerAction wall-merge (103..106, 145..151, 166..167) must preserve Very far scale");
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            0);
@@ -6293,6 +6297,61 @@ int main() {
             const float a26Tan = sim.Mem.GetF32(gameCamera + 0xB8U);
             Require(std::fabs(a26Tan - expectedTan24) < 0.003F && a26AtX > 14.5F && a26AtX < 16.5F,
                     "Link's House 32x32 interior keeps exact constant Very far (0.70x) zoom and centers cleanly with skirt");
+            //   2. Eastern Palace (A19) outer East cliff wall-merge:
+            //      Standing at X=127 clamps rigidly west; once wall-merged
+            //      (actionId 145 cat 21) or camera rotates 90 deg CCW facing
+            //      East (+X), rigid shift decays cleanly to 0 and Very far
+            //      FOV zoom is preserved instead of pushing the wall off-screen.
+            sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 19); // Eastern Palace A19
+            sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+            for (int i = 0; i < 40; ++i) {
+                sim.Mem.PutF32(lookAt + 0x34U, 127.0F);
+                sim.Mem.PutF32(lookAt + 0x38U, 22.0F);
+                sim.Mem.PutF32(lookAt + 0x3CU, 26.5F);
+                sim.Mem.PutF32(lookAt + 0x40U, 127.0F);
+                sim.Mem.PutF32(lookAt + 0x44U, 0.0F);
+                sim.Mem.PutF32(lookAt + 0x48U, 15.0F);
+                st.r[0] = lookAt;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+            }
+            Require(hooks.SmoothEdgeShiftX() < -5.0F,
+                    "Eastern Palace standing at outer East cliff clamps rigidly west");
+            // Active wall-merge (actionId=145, camera rotated 90 deg CCW facing +X):
+            sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 145);
+            for (int i = 0; i < 60; ++i) {
+                sim.Mem.PutF32(lookAt + 0x34U, 115.5F);
+                sim.Mem.PutF32(lookAt + 0x38U, 22.0F);
+                sim.Mem.PutF32(lookAt + 0x3CU, 15.0F);
+                sim.Mem.PutF32(lookAt + 0x40U, 127.0F);
+                sim.Mem.PutF32(lookAt + 0x44U, 0.0F);
+                sim.Mem.PutF32(lookAt + 0x48U, 15.0F);
+                st.r[0] = lookAt;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+            }
+            const float wallMergeTan = sim.Mem.GetF32(gameCamera + 0xB8U);
+            const float native3dsTan24 = realTan24 / AlbwRuntimeHooks::kEdgeMinWidescreenZoom;
+            Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                        wallMergeTan >= native3dsTan24 - 0.003F &&
+                        wallMergeTan <= expectedTan24 + 0.003F,
+                    "Eastern Palace wall-merge (cat 21 actionId 145) zeroes rigid shift and caps zoom at native 3DS framing");
+            // Even if actionId returns to 0 while camera is still rotated 90 deg CCW facing East,
+            // orientation guard still suppresses top-down rigid shift.
+            sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+            for (int i = 0; i < 20; ++i) {
+                sim.Mem.PutF32(lookAt + 0x34U, 115.5F);
+                sim.Mem.PutF32(lookAt + 0x38U, 22.0F);
+                sim.Mem.PutF32(lookAt + 0x3CU, 15.0F);
+                sim.Mem.PutF32(lookAt + 0x40U, 127.0F);
+                sim.Mem.PutF32(lookAt + 0x44U, 0.0F);
+                sim.Mem.PutF32(lookAt + 0x48U, 15.0F);
+                st.r[0] = lookAt;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+            }
+            Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                    "Rotated East-facing camera suppresses top-down overworld rigid shift");
             // Restore test camera geometry (fovy=20, dy=25, dz=3).
             sim.Mem.PutF32(gameCamera + 0xE8U, 20.0F);
             sim.Mem.PutF32(gameCamera + 0xACU, 20.0F * 3.14159265358979323846F / 180.0F);
