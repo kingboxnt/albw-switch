@@ -94,6 +94,8 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kMenuActionHookPc = 0xFFFF0130U;
     static constexpr uint32_t kMenuActionResumePc = 0xFFFF0134U;
     static constexpr uint32_t kPreloadHookPc = 0xFFFF0140U;
+    static constexpr uint32_t kFieldMapCalcHookPc = 0xFFFF0150U;
+    static constexpr uint32_t kFieldMapCalcPostBasePc = 0xFFFF0154U;
 
     // 16:9 widescreen frustum widening factors:
     //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy/actor margin -> 1.34x
@@ -411,6 +413,7 @@ class AlbwRuntimeHooks {
         bool CameraZoomHookPatched = false;
         bool MenuActionHookPatched = false;
         bool PreloadHookPatched = false;
+        bool FieldMapCalcHookPatched = false;
         uint64_t PatchWrites = 0;
         uint64_t FrustumPreCalls = 0;
         uint64_t FrustumPostRestores = 0;
@@ -446,7 +449,8 @@ class AlbwRuntimeHooks {
 
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
         return mStats.FrustumHookPatched || mStats.CameraZoomHookPatched ||
-               mStats.MenuActionHookPatched || mStats.PreloadHookPatched;
+               mStats.MenuActionHookPatched || mStats.PreloadHookPatched ||
+               mStats.FieldMapCalcHookPatched;
     }
 
     [[nodiscard]] bool IsZoomSettledAtNormal() const noexcept {
@@ -465,7 +469,8 @@ class AlbwRuntimeHooks {
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
         return pc == kFrustumHookPc || pc == kCameraZoomHookPc ||
                pc == kMenuActionHookPc || pc == kMenuActionResumePc ||
-               pc == kPreloadHookPc;
+               pc == kPreloadHookPc || pc == kFieldMapCalcHookPc ||
+               pc == kFieldMapCalcPostBasePc;
     }
 
     [[nodiscard]] bool ShouldUpdate(const AlbwRuntimeConfig& config) const noexcept {
@@ -508,6 +513,9 @@ class AlbwRuntimeHooks {
         mStats.CameraZoomHookPatched = false;
         mStats.MenuActionHookPatched = false;
         mStats.PreloadHookPatched = false;
+        mStats.FieldMapCalcHookPatched = false;
+        mFieldMapCalcOrigPc = 0U;
+        mFieldMapBaseCalcPc = 0U;
         mBuild = nullptr;
         mFrustumSaved = {};
         mGameCameraProjSaved = {};
@@ -608,6 +616,7 @@ class AlbwRuntimeHooks {
         PatchSlotIfMatched(memory, mBuild->BorderPreloadTriggerVtableSlot,
                            mBuild->BorderPreloadTriggerCalcOrigPc, kPreloadHookPc,
                            true, mStats.PreloadHookPatched);
+        PatchFieldMapCalcHook(memory);
         ++mPreloadTick;
 
         const bool rumbleOn = IsRumbleEnabled();
@@ -675,6 +684,12 @@ class AlbwRuntimeHooks {
         }
         if (pc == kPreloadHookPc) {
             return ExecutePreloadHook(state, memory, nextPc);
+        }
+        if (pc == kFieldMapCalcHookPc) {
+            return ExecuteFieldMapCalcHook(state, memory, nextPc);
+        }
+        if (pc == kFieldMapCalcPostBasePc) {
+            return ExecuteFieldMapCalcPostBase(state, memory, nextPc);
         }
         return ExecuteCameraZoomHook(state, memory, nextPc);
     }
@@ -2897,25 +2912,10 @@ class AlbwRuntimeHooks {
 
     // Keeps the game's zoomed-in overworld FieldMap centred smoothly on Link
     // while the native menu is closed, eliminating zoomed minimap boundary
-    // cut-offs without injecting any synthetic touch or button input.
+    // cut-offs and Kakariko center snaps without injecting any synthetic input.
     template <typename Memory>
-    void UpdateZoomedFieldMapFollow(Memory& memory, AlbwGuestSnapshot& snapshot,
-                                    const AlbwMenuShared& shared) const noexcept {
-        if (shared.Menu.Open || !snapshot.InGameplay() || !AlbwIsOverworld(snapshot.World) ||
-            !std::isfinite(snapshot.PosX) || !std::isfinite(snapshot.PosZ) ||
-            mBuild->UiMgrStaticPtr == 0U || mBuild->FieldMapVtable == 0U) {
-            return;
-        }
-        uint32_t uiMgr = 0U;
-        uint32_t mainSys = 0U;
-        uint32_t fieldMap = 0U;
-        uint32_t vtable = 0U;
-        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr) ||
-            !ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) || !IsValidHeapPtr(mainSys) ||
-            !ReadU32(memory, mainSys + kMainSystemFieldMapOffset, fieldMap) || !IsValidHeapPtr(fieldMap) ||
-            !ReadU32(memory, fieldMap, vtable) || vtable != mBuild->FieldMapVtable) {
-            return;
-        }
+    void ApplyZoomedFieldMapFollowTo(Memory& memory, uint32_t fieldMap,
+                                     float posX, float posZ) const noexcept {
         uint8_t zoomCur = 0U;
         if (!ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur)) {
             return;
@@ -2941,36 +2941,157 @@ class AlbwRuntimeHooks {
             std::fabs(curX) > kFieldMapPanLimit + 2.0F || std::fabs(curY) > kFieldMapPanLimit + 2.0F) {
             return;
         }
-        const float targetX = std::clamp(snapshot.PosX * -kFieldMapWorldToPanScale,
-                                         -kFieldMapPanLimit, kFieldMapPanLimit);
-        const float targetY = std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
-                                         -kFieldMapPanLimit, kFieldMapPanLimit);
+        // Floor to exact integer pixels matching FieldMap::computePanTarget and
+        // FieldMap::updatePan. Never write mapPane (+0x21C)->pos directly:
+        // FieldMap::updatePan compares mapPane->pos against floor(PanCur) and
+        // skips updating mapPane2 (+0x220) and NW4C dirty bits (pane+0x44|=0x10,
+        // layout+0x70|=0x02, fieldMap+0x295=1) if they already match.
+        const float targetX = std::floor(std::clamp(posX * -kFieldMapWorldToPanScale,
+                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
+        const float targetY = std::floor(std::clamp(posZ * kFieldMapWorldToPanScale,
+                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
         const uint32_t nextXBits = std::bit_cast<uint32_t>(targetX);
         const uint32_t nextYBits = std::bit_cast<uint32_t>(targetY);
         if (zoomingIn) {
-            // Only update PanTarget during zoom-in so ALBW's native ease curve
-            // interpolates PanStart(0,0) -> PanTarget(Link) in lockstep with
-            // P_SampleMap's 256->512 BFLAN scale animation (never snapping pan
-            // ahead of scale, which would push the 256px map off the bottom edge).
             (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
             (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
             return;
         }
-        // Track Link directly for the next guest frame while zoomed in; leave
-        // snapshot.MapPanePos untouched so DrawTitleOverlay (which runs right
-        // before PresentVisualFrame) crops this exact rendered frame with zero lag.
         const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, nextXBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartXOffset, nextXBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapZoomFramesOffset, zeroBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
-        uint32_t mapPane = 0U;
-        if (ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) && IsValidHeapPtr(mapPane)) {
-            (void)WriteHostU32(memory, mapPane + kPanePosOffset, nextXBits);
-            (void)WriteHostU32(memory, mapPane + kPanePosOffset + 4U, nextYBits);
+    }
+
+    template <typename Memory>
+    void UpdateZoomedFieldMapFollow(Memory& memory, AlbwGuestSnapshot& snapshot,
+                                    const AlbwMenuShared& shared) const noexcept {
+        if (shared.Menu.Open || !snapshot.InGameplay() || !AlbwIsOverworld(snapshot.World) ||
+            !std::isfinite(snapshot.PosX) || !std::isfinite(snapshot.PosZ) ||
+            mBuild->UiMgrStaticPtr == 0U || mBuild->FieldMapVtable == 0U) {
+            return;
         }
+        uint32_t uiMgr = 0U;
+        uint32_t mainSys = 0U;
+        uint32_t fieldMap = 0U;
+        uint32_t vtable = 0U;
+        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr) ||
+            !ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) || !IsValidHeapPtr(mainSys) ||
+            !ReadU32(memory, mainSys + kMainSystemFieldMapOffset, fieldMap) || !IsValidHeapPtr(fieldMap) ||
+            !ReadU32(memory, fieldMap, vtable) || vtable != mBuild->FieldMapVtable) {
+            return;
+        }
+        ApplyZoomedFieldMapFollowTo(memory, fieldMap, snapshot.PosX, snapshot.PosZ);
+    }
+
+    // Patches FieldMap::vtable[3] (FieldMap::calc) so zoomed overworld pan is
+    // re-centered on Link right after base::calc (state_1_calc/state_2_calc) and
+    // right before FieldMap::updatePan commits both map panes + NW4C dirty bits.
+    // Neutralizes ALBW's hardcoded Kakariko Village center snap on frame 0 before
+    // any lower-screen draw ever observes it.
+    template <typename Memory>
+    void PatchFieldMapCalcHook(Memory& memory) noexcept {
+        if (mBuild == nullptr || mBuild->FieldMapVtable == 0U) {
+            return;
+        }
+        const uint32_t slotAddr = mBuild->FieldMapVtable + 0x0CU;
+        uint32_t origPc = mFieldMapCalcOrigPc != 0U ? mFieldMapCalcOrigPc : mBuild->FieldMapCalcOrigPc;
+        if (origPc == 0U) {
+            uint32_t cur = 0U;
+            if (!ReadU32(memory, slotAddr, cur) || cur == 0U || cur == kFieldMapCalcHookPc) {
+                return;
+            }
+            origPc = cur;
+        }
+        if (mFieldMapBaseCalcPc == 0U) {
+            uint32_t w0 = 0U;
+            uint32_t w1 = 0U;
+            uint32_t w2 = 0U;
+            uint32_t w3 = 0U;
+            // Verify exact ARM32 FieldMap::calc prologue:
+            //   push {r4, lr} ; mov r4, r0 ; bl base::calc ; vldr s5, [r4, #0x260]
+            if (!ReadU32(memory, origPc, w0) || w0 != 0xE92D4010U ||
+                !ReadU32(memory, origPc + 4U, w1) || w1 != 0xE1A04000U ||
+                !ReadU32(memory, origPc + 8U, w2) || (w2 & 0xFF000000U) != 0xEB000000U ||
+                !ReadU32(memory, origPc + 12U, w3) || w3 != 0xEDD42A98U) {
+                return;
+            }
+            int32_t imm = static_cast<int32_t>(w2 & 0x00FFFFFFU);
+            if ((imm & 0x00800000) != 0) {
+                imm -= 0x01000000;
+            }
+            const uint32_t baseCalcPc = origPc + 16U + static_cast<uint32_t>(imm << 2);
+            if (baseCalcPc < 0x00100000U || baseCalcPc >= 0x01000000U) {
+                return;
+            }
+            mFieldMapCalcOrigPc = origPc;
+            mFieldMapBaseCalcPc = baseCalcPc;
+        }
+        PatchSlotIfMatched(memory, slotAddr, mFieldMapCalcOrigPc, kFieldMapCalcHookPc,
+                           true, mStats.FieldMapCalcHookPatched);
+    }
+
+    template <typename GuestState, typename Memory>
+    bool ExecuteFieldMapCalcHook(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        if (mFieldMapCalcOrigPc == 0U || mFieldMapBaseCalcPc == 0U) {
+            return false;
+        }
+        // Emulate `push {r4, lr}; mov r4, r0; bl base::calc` with lr set to
+        // kFieldMapCalcPostBasePc so FieldMap::updatePan unwinds via `pop {r4, pc}`.
+        if (state.r[13] < 0x00100008U) {
+            *nextPc = mFieldMapCalcOrigPc;
+            return true;
+        }
+        const uint32_t newSp = state.r[13] - 8U;
+        if (!WriteHostU32(memory, newSp, state.r[4]) ||
+            !WriteHostU32(memory, newSp + 4U, state.r[14])) {
+            *nextPc = mFieldMapCalcOrigPc;
+            return true;
+        }
+        state.r[13] = newSp;
+        state.r[4] = state.r[0];
+        state.r[14] = kFieldMapCalcPostBasePc;
+        *nextPc = mFieldMapBaseCalcPc;
+        return true;
+    }
+
+    template <typename GuestState, typename Memory>
+    bool ExecuteFieldMapCalcPostBase(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        if (mFieldMapCalcOrigPc == 0U) {
+            return false;
+        }
+        const uint32_t fieldMap = state.r[4];
+        const AlbwMenuShared& shared = detail::MenuShared();
+        if (!shared.Menu.Open && !IsNonMainGameTask(memory) && IsValidHeapPtr(fieldMap)) {
+            uint32_t vtable = 0U;
+            uint32_t stageMgr = 0U;
+            uint8_t worldRaw = 0xFFU;
+            PlayerContext ctx{};
+            if (ReadU32(memory, fieldMap, vtable) && vtable == mBuild->FieldMapVtable &&
+                ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+                ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldRaw) &&
+                AlbwIsOverworld(static_cast<int8_t>(worldRaw)) &&
+                ReadValidPlayerContext(memory, ctx)) {
+                uint32_t pxBits = 0U;
+                uint32_t pzBits = 0U;
+                if (ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset, pxBits) &&
+                    ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + 8U, pzBits)) {
+                    const float px = std::bit_cast<float>(pxBits);
+                    const float pz = std::bit_cast<float>(pzBits);
+                    if (std::isfinite(px) && std::isfinite(pz)) {
+                        ApplyZoomedFieldMapFollowTo(memory, fieldMap, px, pz);
+                    }
+                }
+            }
+        }
+        *nextPc = mFieldMapCalcOrigPc + 12U;
+        return true;
     }
 
     template <typename Memory>
@@ -4790,6 +4911,8 @@ private:
     }
 
     uint32_t mDamageCooldownTicks = 0U;
+    uint32_t mFieldMapCalcOrigPc = 0U;
+    uint32_t mFieldMapBaseCalcPc = 0U;
     bool mHeartbeatActive = false;
     uint32_t mHeartbeatTick = 0U;
     mutable std::array<std::array<char, 48>, kStageNameRingSlots> mStageNameSlots{};

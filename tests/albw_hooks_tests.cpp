@@ -3869,18 +3869,71 @@ void TestMsbtParserAndWave1Extras() {
             "SyncNativeMenu reads EventFlagMgr bits and MaiamaisHeld accurately");
     const float panX = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset));
     const float panY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset));
+    const float panCurX = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurXOffset));
+    const float panCurY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurYOffset));
     const float paneMemX = std::bit_cast<float>(game.Mem.GetU32(kMapPane + AlbwRuntimeHooks::kPanePosOffset));
     const float paneMemY = std::bit_cast<float>(game.Mem.GetU32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U));
     Require(panX > 10.0F && panY > 10.0F &&
-                ApproxEqual(paneMemX, panX, 0.01F) &&
-                ApproxEqual(paneMemY, panY, 0.01F) &&
+                ApproxEqual(panX, std::floor(panX), 0.001F) &&
+                ApproxEqual(panY, std::floor(panY), 0.001F) &&
+                ApproxEqual(panCurX, panX, 0.01F) &&
+                ApproxEqual(panCurY, panY, 0.01F) &&
+                ApproxEqual(paneMemX, 0.0F, 0.01F) &&
+                ApproxEqual(paneMemY, 0.0F, 0.01F) &&
                 ApproxEqual(liveShared.Snapshot.MapPanePosX, 0.0F, 0.01F) &&
                 ApproxEqual(liveShared.Snapshot.MapPanePosY, 0.0F, 0.01F),
-            "UpdateZoomedFieldMapFollow updates guest FieldMap pan for next frame while preserving current rendered snapshot MapPanePos");
-    hooks.Update(game.Mem, cfg);
-    Require(ApproxEqual(liveShared.Snapshot.MapPanePosX, panX, 0.01F) &&
-                ApproxEqual(liveShared.Snapshot.MapPanePosY, panY, 0.01F),
-            "Next frame SyncNativeMenu reads the updated guest mapPane position");
+            "UpdateZoomedFieldMapFollow updates floored guest FieldMap pan for FieldMap::updatePan without bypassing mapPane dirty flags");
+
+    // Verify FieldMap::calc post-base::calc hook neutralizes Kakariko center snaps
+    // right before FieldMap::updatePan commits mapPane/mapPane2 + NW4C dirty bits.
+    {
+        const uint32_t calcPc = build.FieldMapCalcOrigPc;
+        game.Mem.MapRange(build.FieldMapVtable, 0x40U);
+        game.Mem.MapRange(calcPc, 0x40U);
+        constexpr uint32_t kFakeStack = 0x0FFFF000U;
+        game.Mem.MapRange(kFakeStack - 0x40U, 0x80U);
+        game.Mem.PutU32(build.FieldMapVtable + 0x0CU, calcPc);
+        game.Mem.PutU32(calcPc, 0xE92D4010U);
+        game.Mem.PutU32(calcPc + 4U, 0xE1A04000U);
+        game.Mem.PutU32(calcPc + 8U, 0xEBF38584U); // bl 0x12c85c
+        game.Mem.PutU32(calcPc + 12U, 0xEDD42A98U);
+        hooks.Update(game.Mem, cfg);
+        Require(hooks.GetStats().FieldMapCalcHookPatched &&
+                    game.Mem.GetU32(build.FieldMapVtable + 0x0CU) == AlbwRuntimeHooks::kFieldMapCalcHookPc,
+                "FieldMap::calc vtable[3] patched after 4-word prologue verification");
+        StarboardCtr::TitleCheatGuestState st{};
+        uint32_t stRegs[16]{};
+        st.r = stRegs;
+        st.r[0] = kFieldMap;
+        st.r[4] = 0x11223344U;
+        st.r[13] = kFakeStack;
+        st.r[14] = 0x00222222U;
+        uint32_t nextPc = 0U;
+        Require(hooks.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcHookPc, st, game.Mem, &nextPc) &&
+                    st.r[13] == kFakeStack - 8U &&
+                    game.Mem.GetU32(kFakeStack - 8U) == 0x11223344U &&
+                    game.Mem.GetU32(kFakeStack - 4U) == 0x00222222U &&
+                    st.r[4] == kFieldMap &&
+                    st.r[14] == AlbwRuntimeHooks::kFieldMapCalcPostBasePc &&
+                    nextPc == 0x0012C85CU,
+                "FieldMap::calc entry hook pushes {r4,lr} and dispatches base::calc");
+        // Simulate base::calc (state_1_calc/state_2_calc) snapping pan to Kakariko center.
+        game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset, 140.0F);
+        game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset, -48.0F);
+        game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurXOffset, 140.0F);
+        game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurYOffset, -48.0F);
+        game.Mem.PutF32(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomFramesOffset, 1.0F);
+        Require(hooks.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, st, game.Mem, &nextPc) &&
+                    nextPc == calcPc + 12U,
+                "FieldMap::calc post-base hook resumes straight into FieldMap::updatePan");
+        const float fixedCurX = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurXOffset));
+        const float fixedCurY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanCurYOffset));
+        const float fixedFrames = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomFramesOffset));
+        Require(ApproxEqual(fixedCurX, panX, 0.01F) &&
+                    ApproxEqual(fixedCurY, panY, 0.01F) &&
+                    ApproxEqual(fixedFrames, 0.0F, 0.001F),
+                "FieldMap::calc post-base hook erases Kakariko center snap before updatePan runs");
+    }
 
     // 7. Direct guest menu hooks (ZoomInAt, ZoomOut, PlacePinAt, OpenWarp,
     //    OpenQuitConfirm -> state 3 -> state 4 caution -> Cancel close) and

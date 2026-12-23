@@ -77,6 +77,9 @@ struct AlbwBuildInfo {
     // CullMgr synchronous camera-cut stale-entry clear (all 5 regions).
     uint32_t CullMgrStaticPtr = 0U;
     uint32_t CullMgrVtable = 0U;
+    // FieldMap::vtable[3] (FieldMap::calc) original PC for savestate-safe
+    // post-base::calc pan tracking before FieldMap::updatePan updates panes.
+    uint32_t FieldMapCalcOrigPc = 0U;
 };
 
 inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
@@ -138,6 +141,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x004EC604U, // SoundMgr::exitItemMenu
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
+        0x0044B23CU, // FieldMap::calc (vtable[3])
     },
     // North America v0 (CTR-P-BZLE, 00040000000EC300)
     {
@@ -197,6 +201,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x004EC62CU, // SoundMgr::exitItemMenu
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
+        0x0044B264U, // FieldMap::calc (vtable[3])
     },
     // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
     {
@@ -256,6 +261,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x004EDE08U, // SoundMgr::exitItemMenu
         0x0070D928U, // g_CullMgr
         0x006F16E0U, // CullMgr vtable
+        0x0044C814U, // FieldMap::calc (vtable[3])
     },
     // Korea v0 (CTR-P-BZLK, 0004000000115800)
     {
@@ -315,6 +321,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x004EC9CCU, // SoundMgr::exitItemMenu
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
+        0x00000000U, // FieldMap::calc (resolved dynamically from FieldMapVtable+0x0C)
     },
     // Taiwan v0 (CTR-P-BZLZ, 0004000000115700)
     {
@@ -374,6 +381,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x004EC7F4U, // SoundMgr::exitItemMenu
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
+        0x00000000U, // FieldMap::calc (resolved dynamically from FieldMapVtable+0x0C)
     },
 }};
 
