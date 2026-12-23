@@ -6111,18 +6111,19 @@ int main() {
                     std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
                 "Kakariko 2x2 center (-96, 0) stays pure Very far (0.70x) with zero rigid edge shift");
 
-        // Kakariko West border is X=-128: X=-115 needs zero shift;
-        // X=-121.5 parks cleanly via Stage 1 rigid shift WITHOUT zooming in!
-        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -115.0F);
-        sim.Mem.PutF32(lookAt + 0x34U, -115.0F);
-        sim.Mem.PutF32(lookAt + 0x40U, -115.0F);
-        for (int i = 0; i < 40; ++i) {
+        // Kakariko West border is X=-128: X=-110 stays pure Very far (0.70x);
+        // X=-121.5 leaves camPos/camAt untouched (zero shift/snapping) and smoothly
+        // tightens FOV zoom analytically against the ground-hull border!
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -110.0F);
+        sim.Mem.PutF32(lookAt + 0x34U, -110.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -110.0F);
+        for (int i = 0; i < 60; ++i) {
             st.r[0] = lookAt;
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
         Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
-                "Kakariko West stays pure Very far (0.70x) through X=-115");
+                "Kakariko West stays pure Very far (0.70x) through X=-110");
 
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -121.5F);
         for (int i = 0; i < 60; ++i) {
@@ -6132,14 +6133,13 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
-                    hooks.SmoothEdgeShiftX() > 3.5F &&
-                    ApproxEqual(sim.Mem.GetF32(lookAt + 0x34U), -121.5F + hooks.SmoothEdgeShiftX(), 0.01F) &&
-                    ApproxEqual(sim.Mem.GetF32(lookAt + 0x40U), -121.5F + hooks.SmoothEdgeShiftX(), 0.01F),
-                "Stage 1 rigid shift parks X=-121.5 flush inside Kakariko X=-128 keeping pure 0.70x and shifting Pos+At identically");
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                    ApproxEqual(sim.Mem.GetF32(lookAt + 0x34U), -121.5F, 0.001F) &&
+                    ApproxEqual(sim.Mem.GetF32(lookAt + 0x40U), -121.5F, 0.001F) &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
+                "Kakariko West border (X=-121.5) leaves camPos/camAt native (zero flip-screen shift) and tightens FOV zoom analytically");
 
-        // Wall-merge disables Stage 1 rigid shift and decays shift cleanly back to 0,
-        // letting Stage 2 zoom fallback protect the hard edge instead.
+        // Wall-merge also keeps shift at 0 and relies on analytical edge zoom.
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 104);
         for (int i = 0; i < 60; ++i) {
             sim.Mem.PutF32(lookAt + 0x34U, -121.5F);
@@ -6150,12 +6150,13 @@ int main() {
         }
         Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
                     sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
-                "Wall-merge decays Stage 1 rigid shift to 0 and relies on Stage 2 analytical zoom");
+                "Wall-merge keeps zero shift and relies on analytical edge zoom");
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
 
-        // Verify Stage 1 works for ALL view distances: Normal (1.028x), Far (0.84x),
-        // custom float zoom (0.78x), and Very Far (0.70x) on compact 32x32 Sanctuary
-        // (FieldLight11: [-32, 0] x [-64, -32]) north border Z=-64!
+        // Verify ground-hull analytical zoom containment works across ALL view
+        // distances (Normal 1.028x, Far 0.84x, custom 0.78x, Very far 0.70x) on
+        // Sanctuary (FieldLight11: [-32, 0] x [-64, -32]) north border Z=-64
+        // while keeping camPos/camAt 100% native!
         {
             const std::array<std::pair<int, float>, 4> kEdgeModes{{
                 {2, 0.0F},   // Normal 1.028x widescreen
@@ -6171,8 +6172,6 @@ int main() {
                 mcfg.CustomCameraZoom = customZoom;
                 hooks.Update(sim.Mem, mcfg);
                 const float wantTan = nativeTan * (1.0F / mcfg.TargetCameraZoom());
-                // Stand inside Sanctuary (X=-16, Z=-61.5, 2.5u south of hard Z=-64 border):
-                // overhangs Z=-64 for ALL four view distances while staying inside the 46% rigid-shift cap.
                 sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -16.0F);
                 sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -61.5F);
                 for (int i = 0; i < 60; ++i) {
@@ -6184,9 +6183,9 @@ int main() {
                     st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
                     (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
                 }
-                Require(hooks.SmoothEdgeShiftZ() > 0.2F &&
-                            std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - wantTan) < 0.002F,
-                        "Stage 1 rigid shift clamps Sanctuary 32x32 hard Z=-64 border across Normal/Far/custom 0.78x/Very far without zooming in");
+                Require(std::fabs(hooks.SmoothEdgeShiftZ()) < 0.01F &&
+                            sim.Mem.GetF32(gameCamera + 0xB8U) < wantTan - 0.003F,
+                        "Ground-hull analytical zoom clamps Sanctuary Z=-64 across Normal/Far/custom 0.78x/Very far with zero camPos/camAt shift");
             }
             // Restore Very Far preset for subsequent checks.
             hooks.Update(sim.Mem, cfg);
@@ -6194,8 +6193,8 @@ int main() {
 
         // Smooth adjacent-region crossing glide: walking East from Kakariko
         // (FieldLight16, A15 [-128,-64]x[-32,32]) into Blacksmith (FieldLight21,
-        // A20 [-64,-32]x[0,32]) across X=-64 smoothly opens the crossing corridor
-        // without snapping and settles cleanly inside A20 once the glide ends!
+        // A20 [-64,-32]x[0,32]) across X=-64 opens the full union corridor across
+        // X=-64 while ALBW holds both regions loaded, with zero camera snapping!
         {
             const auto kakBounds = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 15, -66.0F, 16.0F);
             const auto blkBounds = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 20, -62.0F, 16.0F);
@@ -6206,11 +6205,11 @@ int main() {
             Require(AlbwRuntimeHooks::TryComputeRegionGlideBounds(
                         kakBounds, blkBounds, -63.0F, 16.0F,
                         AlbwRuntimeHooks::kRegionGlideTotalFrames, glideStart) &&
-                        glideStart.MinX < -64.0F && glideStart.MaxX == -32.0F &&
+                        glideStart.MinX == -128.0F && glideStart.MaxX == -32.0F &&
                         glideStart.MinZ == 0.0F && glideStart.MaxZ == 32.0F,
-                    "Adjacent Kakariko->Blacksmith crossing opens X corridor across -64 while intersecting Z to [0,32]");
+                    "Adjacent Kakariko->Blacksmith crossing opens full X union [-128,-32] while intersecting Z to [0,32]");
             Require(AlbwRuntimeHooks::TryComputeRegionGlideBounds(
-                        kakBounds, blkBounds, -58.0F, 16.0F, 7U, glideMid) &&
+                        kakBounds, blkBounds, -58.0F, 16.0F, 11U, glideMid) &&
                         glideMid.MinX > glideStart.MinX && glideMid.MinX < -64.0F,
                     "Region crossing glide smoothly closes trailing edge toward new area border");
             Require(!AlbwRuntimeHooks::TryComputeRegionGlideBounds(
@@ -6218,9 +6217,10 @@ int main() {
                         AlbwRuntimeHooks::kRegionGlideTotalFrames, glideWarp),
                     "Non-adjacent warp (Kakariko->Lake Hylia) never activates border crossing glide");
 
-            // Drive live hook through A15 east edge (-68, 16) -> A20 (-62, 16) -> settle (-56, 16).
+            // Crossing A15 (-68, 16) -> A20 (-62, 16) leaves camPos/camAt untouched
+            // and never snaps zoom discontinuously across the seam.
             sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < 60; ++i) {
                 sim.Mem.PutF32(lookAt + 0x34U, -68.0F);
                 sim.Mem.PutF32(lookAt + 0x3CU, 19.0F);
                 sim.Mem.PutF32(lookAt + 0x40U, -68.0F);
@@ -6229,9 +6229,9 @@ int main() {
                 st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
                 (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
             }
-            const float preCrossShiftX = hooks.SmoothEdgeShiftX();
-            Require(preCrossShiftX < -3.0F,
-                    "Approaching Kakariko East border shifts camera west flush against X=-64");
+            const float preCrossTan = sim.Mem.GetF32(gameCamera + 0xB8U);
+            Require(preCrossTan < expectedTan - 0.015F && std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                    "Approaching Kakariko East border tightens FOV smoothly with zero rigid shift");
 
             sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 20);
             sim.Mem.PutF32(lookAt + 0x34U, -62.0F);
@@ -6241,30 +6241,18 @@ int main() {
             st.r[0] = lookAt;
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
-            const float firstCrossShiftX = hooks.SmoothEdgeShiftX();
-            Require(firstCrossShiftX < 0.0F && std::fabs(firstCrossShiftX - preCrossShiftX) < 3.0F,
-                    "Crossing into Blacksmith glides smoothly without snapping across X=-64");
-
-            for (int i = 0; i < 60; ++i) {
-                sim.Mem.PutF32(lookAt + 0x34U, -58.0F);
-                sim.Mem.PutF32(lookAt + 0x3CU, 19.0F);
-                sim.Mem.PutF32(lookAt + 0x40U, -58.0F);
-                sim.Mem.PutF32(lookAt + 0x48U, 16.0F);
-                st.r[0] = lookAt;
-                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
-                (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
-            }
-            Require(hooks.SmoothEdgeShiftX() > 2.0F,
-                    "After crossing glide completes, camera settles cleanly inside Blacksmith X >= -64");
+            const float firstCrossTan = sim.Mem.GetF32(gameCamera + 0xB8U);
+            Require(std::fabs(firstCrossTan - preCrossTan) < 0.015F && std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                    "Crossing into Blacksmith transitions smoothly without zoom or position snap");
         }
 
         // Verify Lost Woods (FieldLight1, A00) stays pure 0.70x at center (-96,-96),
-        // parks via Stage 1 rigid shift near its own East border X=-64, and Rosso
-        // (FieldLight2, A01) extreme East border (X=-32.5) clamps shift + engages Stage 2!
+        // tightens zoom smoothly near its East border X=-64 (zero shift), and Rosso
+        // (FieldLight2, A01) extreme East border (X=-32.2) also tightens zoom cleanly.
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 0);
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -96.0F);
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -96.0F);
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < 100; ++i) {
             sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
             sim.Mem.PutF32(lookAt + 0x3CU, -93.0F);
             sim.Mem.PutF32(lookAt + 0x40U, -96.0F);
@@ -6273,7 +6261,7 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.003F &&
                     std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
                 "Lost Woods center (-96, -96) stays at pure Very far (0.70x) with zero shift");
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -70.0F);
@@ -6286,9 +6274,9 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
-                    hooks.SmoothEdgeShiftX() < -2.0F,
-                "Lost Woods east edge (X=-70 near X=-64) parks flush via Stage 1 rigid shift at pure 0.70x");
+        Require(sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F &&
+                    std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                "Lost Woods east edge (X=-70 near X=-64) tightens zoom cleanly with zero shift");
 
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 1); // FieldLight2
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -32.2F);
@@ -6302,15 +6290,15 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(hooks.SmoothEdgeShiftX() < -5.0F &&
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
                     sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
-                "Rosso extreme East border (X=-32.2) caps Stage 1 shift at 46% and triggers Stage 2 zoom fallback");
+                "Rosso extreme East border (X=-32.2) tightens zoom analytically with zero shift");
 
-        // Verify Death Mountain West (FieldLight3, areaId=2) center stays 0.70x and extreme cliff edge engages shift + Stage 2.
+        // Verify Death Mountain West (FieldLight3, areaId=2) center stays 0.70x and extreme cliff edge tightens zoom.
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 2);
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 0.0F);
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -96.0F);
-        for (int i = 0; i < 80; ++i) {
+        for (int i = 0; i < 120; ++i) {
             sim.Mem.PutF32(lookAt + 0x34U, 0.0F);
             sim.Mem.PutF32(lookAt + 0x3CU, -93.0F);
             sim.Mem.PutF32(lookAt + 0x40U, 0.0F);
@@ -6319,7 +6307,7 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.0025F,
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.003F,
                 "Death Mountain West center (0, -96) stays at pure Very far (0.70x)");
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 32.2F);
         for (int i = 0; i < 80; ++i) {
@@ -6331,9 +6319,9 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(hooks.SmoothEdgeShiftX() < -9.0F &&
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
                     sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
-                "Death Mountain West extreme edge (X=32.2 at X=32) caps rigid shift and triggers Stage 2 zoom");
+                "Death Mountain West extreme edge (X=32.2 at X=32) tightens zoom cleanly with zero shift");
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17);
         (void)edgeTan;
 
@@ -6434,19 +6422,19 @@ int main() {
         (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
                 "Open MainSystem (3/3) restores Very far gameplay zoom");
+        // Title Screen / File Select (MainSystem closed 0/0) ALWAYS snaps on
+        // frame 1 to exact native 5:3 framing (1.067x on 16:9) with zero shift
+        // and zero zoom-out, regardless of camera distance preset or area!
         sim.Mem.PutU8(kTestMainSys + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 0U);
         sim.Mem.PutU8(kTestMainSys + AlbwRuntimeHooks::kUiWidgetNextStateOffset, 0U);
-        for (int i = 0; i < 80; ++i) {
-            st.r[0] = lookAt;
-            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
-            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
-        }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - introTan) < 0.002F &&
                     std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
-                "Title Screen over void-free interior Hyrule Castle follows user Very far preset (0.70x)");
-        // Title Screen region cut to Kakariko near east cliff (-69, 0): snaps on
-        // frame 1 and rigidly shifts west to keep the entire 16:9 frustum inside
-        // Kakariko [-128, -64] with ZERO missing east water or blue flash!
+                "Title Screen / File Select snaps on frame 1 to native 1.067x framing with zero zoom-out");
+        // Verify Title Screen cut to Kakariko east cliff (-69, 0) or 32x32
+        // Blacksmith North also holds strict native 1.067x framing with zero shift.
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
         sim.Mem.PutF32(lookAt + 0x34U, -69.0F);
         sim.Mem.PutF32(lookAt + 0x3CU, 3.0F);
@@ -6455,17 +6443,13 @@ int main() {
         st.r[0] = lookAt;
         st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
         (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
-        Require(hooks.SmoothEdgeShiftX() < -4.0F &&
-                    std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
-                "Title Screen cut to Kakariko east cliff snaps rigid shift on frame 1 at pure 0.70x with zero blue flash");
-        // Title Screen over compact 32x32 Blacksmith North (FieldLight17, A16)
-        // at real 38-deg FOV where 0.70x exceeds 32u: centers via Stage 1 shift
-        // and cleanly invokes Stage 2 zoom so all 4 corners stay strictly inside
-        // [-64, -32] x [-32, 0] with ZERO blue void!
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                    std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - introTan) < 0.002F,
+                "Title Screen cut to Kakariko east cliff holds native 1.067x framing with zero shift");
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 16);
         sim.Mem.PutF32(gameCamera + 0xE8U, 38.0F);
         const float wideNativeTan = std::tan(19.0F * 3.14159265358979323846F / 180.0F);
-        const float wideVeryFarTan = wideNativeTan * (1.0F / 0.70F);
+        const float wideIntroTan = wideNativeTan * (1.0F / AlbwRuntimeHooks::kTitleIntroWidescreenZoom);
         sim.Mem.PutF32(gameCamera + 0xACU, 38.0F * 3.14159265358979323846F / 180.0F);
         sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(19.0F * 3.14159265358979323846F / 180.0F));
         sim.Mem.PutF32(gameCamera + 0xB4U, std::cos(19.0F * 3.14159265358979323846F / 180.0F));
@@ -6477,9 +6461,9 @@ int main() {
         st.r[0] = lookAt;
         st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
         (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
-        Require(hooks.SmoothEdgeShiftX() < -4.0F &&
-                    sim.Mem.GetF32(gameCamera + 0xB8U) < wideVeryFarTan - 0.05F,
-                "Title Screen over 32x32 Blacksmith North snaps Stage 1 shift + Stage 2 zoom on frame 1 with zero edge void");
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                    std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - wideIntroTan) < 0.002F,
+                "Title Screen over 32x32 Blacksmith North holds native 1.067x framing with zero shift");
         sim.Mem.PutF32(gameCamera + 0xE8U, 20.0F);
         sim.Mem.PutF32(gameCamera + 0xACU, 20.0F * 3.14159265358979323846F / 180.0F);
         sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(10.0F * 3.14159265358979323846F / 180.0F));

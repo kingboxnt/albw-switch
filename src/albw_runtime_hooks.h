@@ -109,7 +109,7 @@ class AlbwRuntimeHooks {
     // of out-of-bounds sky-blue clear-color voids.
     static constexpr float kTitleIntroWidescreenZoom = 1.067F;
     static constexpr float kEdgeMinWidescreenZoom = 1.067F;
-    static constexpr float kEdgeMaxSolveZoom = 1.35F;
+    static constexpr float kEdgeMaxSolveZoom = 1.15F;
 
     // RenderCameraStereo / RenderCameraMgr frustum field offsets.
     // Note: RenderCamMgr+0x2C04 holds a VRAM PICA command buffer pointer and must never be modified.
@@ -130,7 +130,8 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kCullWholeEntryCulledOffset = 0x35U;
 
     // Camera distance / zoom parameters and struct offsets.
-    static constexpr float kCameraZoomSmoothAlpha = 0.18F;
+    static constexpr float kCameraZoomSmoothInAlpha = 0.28F;
+    static constexpr float kCameraZoomSmoothOutAlpha = 0.14F;
     static constexpr float kCameraZoomSnapEpsilon = 0.0005F;
     static constexpr float kCameraZoomMaxCoordMagnitude = 1.0e6F;
     static constexpr float kEdgeShiftSmoothAlpha = 0.45F;
@@ -138,8 +139,8 @@ class AlbwRuntimeHooks {
     static constexpr float kEdgeShiftDecayAlpha = 0.22F;
     static constexpr float kEdgeShiftMaxSpanFraction = 0.46F;
     static constexpr float kEdgeShiftSnapEpsilon = 1.0e-3F;
-    static constexpr uint32_t kRegionGlideTotalFrames = 28U;
-    static constexpr uint32_t kRegionGlideHoldFrames = 14U;
+    static constexpr uint32_t kRegionGlideTotalFrames = 40U;
+    static constexpr uint32_t kRegionGlideHoldFrames = 22U;
     static constexpr uint32_t kLookAtToGameCameraDelta = 0x114U;
     static constexpr uint32_t kLookAtPosOffset = 0x34U;
     static constexpr uint32_t kLookAtAtOffset = 0x40U;
@@ -895,17 +896,16 @@ class AlbwRuntimeHooks {
                               static_cast<float>(kRegionGlideHoldFrames));
         constexpr float kSeamEps = 1.0F;
         constexpr float kMinPerpOverlap = 16.0F;
-        constexpr float kTrailingPadX = 18.0F;
-        constexpr float kTrailingPadZ = 14.0F;
-        constexpr float kMaxCamFromSeam = 26.0F;
+        constexpr float kMaxCamFromSeam = 28.0F;
 
         const float overlapZMin = std::max(prev.MinZ, cur.MinZ);
         const float overlapZMax = std::min(prev.MaxZ, cur.MaxZ);
         if ((overlapZMax - overlapZMin) >= kMinPerpOverlap) {
-            // Crossed East (prev.MaxX == cur.MinX)
+            // Crossed East (prev.MaxX == cur.MinX): ALBW holds both prev and cur
+            // loaded throughout its native ~35-frame border pan.
             if (std::fabs(prev.MaxX - cur.MinX) <= kSeamEps &&
                 std::fabs(atX - cur.MinX) <= kMaxCamFromSeam) {
-                const float openMinX = std::max(prev.MinX, cur.MinX - kTrailingPadX);
+                const float openMinX = prev.MinX;
                 outZone = cur;
                 outZone.MinX = openMinX + (cur.MinX - openMinX) * closeT;
                 outZone.MinZ = overlapZMin + (cur.MinZ - overlapZMin) * closeT;
@@ -916,7 +916,7 @@ class AlbwRuntimeHooks {
             // Crossed West (cur.MaxX == prev.MinX)
             if (std::fabs(cur.MaxX - prev.MinX) <= kSeamEps &&
                 std::fabs(atX - cur.MaxX) <= kMaxCamFromSeam) {
-                const float openMaxX = std::min(prev.MaxX, cur.MaxX + kTrailingPadX);
+                const float openMaxX = prev.MaxX;
                 outZone = cur;
                 outZone.MaxX = openMaxX + (cur.MaxX - openMaxX) * closeT;
                 outZone.MinZ = overlapZMin + (cur.MinZ - overlapZMin) * closeT;
@@ -932,7 +932,7 @@ class AlbwRuntimeHooks {
             // Crossed South (prev.MaxZ == cur.MinZ)
             if (std::fabs(prev.MaxZ - cur.MinZ) <= kSeamEps &&
                 std::fabs(atZ - cur.MinZ) <= kMaxCamFromSeam) {
-                const float openMinZ = std::max(prev.MinZ, cur.MinZ - kTrailingPadZ);
+                const float openMinZ = prev.MinZ;
                 outZone = cur;
                 outZone.MinZ = openMinZ + (cur.MinZ - openMinZ) * closeT;
                 outZone.MinX = overlapXMin + (cur.MinX - overlapXMin) * closeT;
@@ -943,7 +943,7 @@ class AlbwRuntimeHooks {
             // Crossed North (cur.MaxZ == prev.MinZ)
             if (std::fabs(cur.MaxZ - prev.MinZ) <= kSeamEps &&
                 std::fabs(atZ - cur.MaxZ) <= kMaxCamFromSeam) {
-                const float openMaxZ = std::min(prev.MaxZ, cur.MaxZ + kTrailingPadZ);
+                const float openMaxZ = prev.MaxZ;
                 outZone = cur;
                 outZone.MaxZ = openMaxZ + (cur.MaxZ - openMaxZ) * closeT;
                 outZone.MinX = overlapXMin + (cur.MinX - overlapXMin) * closeT;
@@ -3175,32 +3175,29 @@ class AlbwRuntimeHooks {
         int8_t overworldWorld = -1;
         int32_t overworldArea = -1;
         const bool isOverworldStage = ReadOverworldStageWorld(memory, overworldWorld, &overworldArea);
-        const bool isTitleOverworld = inTitleOrMenu && !hardResetToNative && isOverworldStage;
-        bool autoResetToNormal =
-            hardResetToNative || (inTitleOrMenu && !isTitleOverworld);
+        // Title Screen, File Select, and Intro flyovers always stay at native
+        // 5:3-equivalent framing (1.067x on 16:9) with zero zoom-out so scripted
+        // flyovers never expose unloaded neighbouring terrain.
+        const bool isTitleOverworld = false;
+        bool autoResetToNormal = hardResetToNative || inTitleOrMenu;
 
         float safeZoom =
             (std::isfinite(mActiveTargetZoom) && mActiveTargetZoom > 0.1F)
                 ? mActiveTargetZoom
                 : 1.0F;
-        // 2-stage per-region analytical edge containment for ALL view distances
-        // (Normal, Far, Very Far, custom float zoom, and Title/File Select
-        // flyovers) across every Hyrule and Lorule overworld area:
-        //   Stage 1 (gameplay overworld + Title/File Select flyovers, NOT wall-merge):
-        //     Rigidly shifts BOTH camPos and camAt by (shiftX, 0, shiftZ) to
-        //     park frustum edges flush inside the active region's exact bounds
-        //     without zooming in, capped at +-46% of frustum span so Link stays
-        //     on screen right up to the region border.
-        //   Stage 2 (analytical zoom fallback ONLY for any remaining overhang):
-        //     Re-tests the shifted frustum against active region bounds and
-        //     Death Mountain SecondaryPlane; runs the binary search zoom solver
-        //     only if an overhang still remains (e.g. compact 32x32 tiles at
-        //     Very Far, narrow islands, Death Mountain cliff drop-offs, or wide
-        //     Title flyovers).
+        // Per-region ground-hull analytical edge containment for ALL gameplay
+        // view distances (Normal, Far, Very Far, custom float zoom) across every
+        // Hyrule and Lorule overworld area:
+        //   Keep ALBW's native camPos/camAt completely unmodified (zero rigid
+        //   shift, so 32x32 areas never lock or snap like flip-screens and
+        //   ALBW's native smooth border-crossing pan stays untouched) while
+        //   analytically tightening FOV zoom against BOTH Y = camAt.y and the
+        //   lower ground plane Y = camAt.y - 3.5 so sunken paths and borders
+        //   never expose sky-blue voids.
         const float edgeMinZoom = mWidescreenFrustumEnabled ? kEdgeMinWidescreenZoom : 1.00F;
         const bool wallMergeActive = IsWallMergeActive(memory, camera);
-        const bool allowRigidShift =
-            !autoResetToNormal && isOverworldStage && !wallMergeActive;
+        (void)wallMergeActive;
+        const bool allowRigidShift = false;
         bool elevatedZoneActive = false;
         bool regionGlideActive = false;
         bool titleRegionCutSnap = false;
@@ -3456,23 +3453,36 @@ class AlbwRuntimeHooks {
                             targetShiftZ = std::clamp(rawShiftZ, -maxShiftZ, maxShiftZ);
                         }
 
-                        // Stage 2: Re-test with the rigid framing shift applied; only
-                        // invoke the analytical zoom fallback for any remaining overhang
-                        // (e.g. compact 32x32 tiles at Very Far, narrow islands, capped
-                        // extreme corners, Death Mountain SecondaryPlane drop-offs, or
-                        // wide Title Screen flyovers).
+                        // Ground-hull analytical zoom containment: check BOTH the
+                        // look-at plane (Y = camAt.y) and the lower ground plane
+                        // (Y = camAt.y - 3.5) with a 0.75u safety inset so sunken
+                        // terrain/paths right on a region border (e.g. Kakariko
+                        // Z = 32) never expose sky-blue void strips.
+                        constexpr float kLowerGroundDepth = 3.5F;
+                        constexpr float kBorderSafetyInset = 0.75F;
+                        const float insetX = ((boundMaxX - boundMinX) > 4.0F) ? kBorderSafetyInset : 0.0F;
+                        const float insetZ = ((boundMaxZ - boundMinZ) > 4.0F) ? kBorderSafetyInset : 0.0F;
+                        const float effMinX = boundMinX + insetX;
+                        const float effMaxX = boundMaxX - insetX;
+                        const float effMinZ = boundMinZ + insetZ;
+                        const float effMaxZ = boundMaxZ - insetZ;
                         const auto exceeds = [&](float z, float sx, float sz) noexcept -> bool {
-                            float lx = 0.0F;
-                            float hx = 0.0F;
-                            float lz = 0.0F;
-                            float hz = 0.0F;
-                            cornerExtentsOnPlane(z, curAspect, camAt[1], lx, hx, lz, hz);
-                            lx += sx;
-                            hx += sx;
-                            lz += sz;
-                            hz += sz;
-                            if (lx < boundMinX || hx > boundMaxX ||
-                                lz < boundMinZ || hz > boundMaxZ) {
+                            float lx0 = 0.0F;
+                            float hx0 = 0.0F;
+                            float lz0 = 0.0F;
+                            float hz0 = 0.0F;
+                            cornerExtentsOnPlane(z, curAspect, camAt[1], lx0, hx0, lz0, hz0);
+                            float lx1 = lx0;
+                            float hx1 = hx0;
+                            float lz1 = lz0;
+                            float hz1 = hz0;
+                            cornerExtentsOnPlane(z, curAspect, camAt[1] - kLowerGroundDepth, lx1, hx1, lz1, hz1);
+                            const float lx = std::min(lx0, lx1) + sx;
+                            const float hx = std::max(hx0, hx1) + sx;
+                            const float lz = std::min(lz0, lz1) + sz;
+                            const float hz = std::max(hz0, hz1) + sz;
+                            if (lx < effMinX || hx > effMaxX ||
+                                lz < effMinZ || hz > effMaxZ) {
                                 return true;
                             }
                             if (zone.HasExcludeRect &&
@@ -3577,11 +3587,12 @@ class AlbwRuntimeHooks {
         }
         const bool snapNow =
             (!inTitleOrMenu && !autoResetToNormal && mCameraZoomSnapNextGameplay) ||
+            (inTitleOrMenu && autoResetToNormal) ||
             (isTitleOverworld && !autoResetToNormal && titleRegionCutSnap);
         if (snapNow) {
             // Loading directly into gameplay from Title / File Select, or
-            // cutting to a new Title/File Select flyover region: frame cleanly
-            // on frame 1 with zero edge-void flash.
+            // entering Title / File Select / Intro: frame cleanly on frame 1
+            // with zero zoom-out or edge-void flash.
             mSmoothDistScale = targetDistScale;
             mSmoothEdgeShiftX = allowRigidShift ? targetShiftX : 0.0F;
             mSmoothEdgeShiftZ = allowRigidShift ? targetShiftZ : 0.0F;
@@ -3595,7 +3606,9 @@ class AlbwRuntimeHooks {
                 // Death Mountain stairs and ledges.
             } else {
                 const float smoothAlpha =
-                    elevatedZoneActive ? ((diff < 0.0F) ? 0.22F : 0.07F) : kCameraZoomSmoothAlpha;
+                    elevatedZoneActive
+                        ? ((diff < 0.0F) ? 0.24F : kCameraZoomSmoothOutAlpha)
+                        : ((diff < 0.0F) ? kCameraZoomSmoothInAlpha : kCameraZoomSmoothOutAlpha);
                 mSmoothDistScale += diff * smoothAlpha;
                 if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
                     mSmoothDistScale = targetDistScale;
