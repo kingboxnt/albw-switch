@@ -76,6 +76,9 @@ jobs:
             -I deps/starboard-ctr/tools/sm3dl/native_game_runtime \
             -I deps/starboard-ctr/runtime/three_ds_recomp/include \
             tests/albw_hooks_tests.cpp \
+            src/albw_hooks_runtime.cpp \
+            src/albw_native_menu_draw.cpp \
+            src/albw_overworld_lod.cpp \
             -o "$RUNNER_TEMP/albw_hooks_tests"
           "$RUNNER_TEMP/albw_hooks_tests"
           g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
@@ -459,7 +462,7 @@ jobs:
             brew install bison
             python3 -m venv "$WORK/venv"
             "$WORK/venv/bin/pip" install -q meson ninja mako
-            export PATH="$WORK/venv/bin:/opt/homebrew/opt/bison/bin:$PATH"
+            export PATH="$WORK/venv/bin:$(brew --prefix bison)/bin:$PATH"
             bash deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$WORK/uam-src"
             if [ ! -s "$UAM_BASE/arm64/lib/libuam.a" ]; then
               bash deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh "$WORK/uam-src" "$WORK/uam-arm64" "$UAM_BASE/arm64" --arch arm64
@@ -643,7 +646,7 @@ jobs:
              SD card and merge it with your existing switch folder.
           4. Launch from the Homebrew Menu using title override (hold R while
              starting any installed Switch game). Do not use Album/applet mode.
-          5. Controls: Plus pauses and opens Items / Gear / System (L/R switch
+          5. Controls: Plus pauses and opens Items / Status / System (L/R switch
              tabs, Plus or B resumes, Minus flips to the Map; System holds
              Continue, Settings, and Return to Title). Minus (or tapping the
              corner minimap) opens the live Full Map (R/L zoom at pointer,
@@ -652,7 +655,7 @@ jobs:
              zoom the corner minimap live outdoors, L3 + L / L3 + R quick-save
              and quick-load (when enabled), and hold L3 + R3 for Starboard
              Settings (Display, Link, Controls, Camera, Audio, Cheats, Save
-             States, and System).
+             States, and System including Language selection).
 
           First run may warn that albw-switch-setup is unsigned:
           - Windows: click "More info", then "Run anyway".

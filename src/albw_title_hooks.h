@@ -1,8 +1,7 @@
 #pragma once
 
-#include "albw_runtime_hooks.h"
-#include "albw_text_patches.h"
-#include "albw_texture_cosmetics.h"
+#include "albw_hooks_entry.h"
+#include "albw_overworld_lod.h"
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
 
@@ -94,27 +93,6 @@ static_assert([]() constexpr {
 inline constexpr uint32_t kAlbwHidA = 1U << 0U;
 inline constexpr uint32_t kAlbwHidStart = 1U << 3U;
 
-inline constexpr std::array<StarboardCtr::TitleSettingRowSpec, 5> kAlbwSettingsRows{{
-    kAlbwDisplayControlSettingRows[0],
-    kAlbwDisplayControlSettingRows[1],
-    kAlbwDisplayControlSettingRows[2],
-    kAlbwCosmeticSettingRows[0],
-    kAlbwCosmeticSettingRows[1],
-}};
-
-inline void OnAlbwSettingChanged(std::string_view key, int valueIndex) noexcept {
-    OnAlbwRuntimeSettingChanged(key, valueIndex);
-    OnAlbwCosmeticSettingChanged(key, valueIndex);
-}
-
-[[nodiscard]] inline StarboardCtr::TitleSettingsProvider MakeAlbwSettingsProvider() noexcept {
-    StarboardCtr::TitleSettingsProvider provider{};
-    provider.Rows = kAlbwSettingsRows;
-    provider.OnSettingChanged = &OnAlbwSettingChanged;
-    provider.CategoryStyles = kAlbwSettingCategoryStyles;
-    return provider;
-}
-
 inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> titleId) {
     using Sm3dl::Renderer::UiOverlayAnchor;
     using Sm3dl::Renderer::UiOverlayLayoutSpec;
@@ -142,8 +120,9 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenCenteredOverlay = true;
     p.BottomScreenAutoHideAfterBoot = true;
     p.BottomScreenOverlayMinBootDraws = 10U;
-    // The file menu builds up over its first frames (a bare panel, then its
-    // contents): waiting eight frames avoids a split-second texture swap.
+    // The file menu builds up over its first few frames: waiting eight frames
+    // opens right as the title logo finishes fading out with zero entry flicker
+    // (monotonic lower-screen snapshot selection prevents stale-buffer flashes).
     p.BottomScreenOverlayBootEnterFrames = 8U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
@@ -281,30 +260,36 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     // (flush to y = 9.0, matching Link's Awakening on Nintendo Switch).
     // OffscreenSlideMargin keeps relocated widgets anchored throughout slide-in
     // and slide-out transitions so nothing ever snaps back to 4:3 coordinates.
-    // 1. Energy/stamina gauge full frame, drop shadow, and highlights -> top-left (16, 9).
+    // 1. Energy/stamina gauge full frame, drop shadow, highlights, and empty-energy
+    //    red caution pulse (P_Caution_00: 32x128 at [4..36, 129..257], plus upgraded
+    //    L_HangonGaugeL_00 up to 48x128 at [-4..44, 123..251]) -> top-left (16, 9).
     // Keep OffscreenSlideMargin = 0 and SuppressBelowTop just below resting top so
     // dialogue/cutscene downward slide-out/in animations drop cleanly instead of
     // jumping downward or scattering across the top-left viewport.
     {
         CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 2.0F; r.SrcTop = 144.0F; r.SrcRight = 39.0F; r.SrcBottom = 242.0F;
-        r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 100.0F; r.MinDrawHeight = 67.0F;
+        r.SrcLeft = -8.0F; r.SrcTop = 115.0F; r.SrcRight = 48.0F; r.SrcBottom = 266.0F;
+        r.MaxDrawWidth = 56.0F; r.MaxDrawHeight = 148.0F; r.MinDrawHeight = 67.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 155.5F;
         r.ExcludeUpperProbeMask = 8U;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
     }
-    // 2. Energy/stamina gauge drained purple liquid quads.
+    // 2. Energy/stamina gauge drained purple liquid quads (standard + upgraded gauge).
     {
         CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 9.0F; r.SrcTop = 160.0F; r.SrcRight = 31.0F; r.SrcBottom = 222.5F;
-        r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 66.0F; r.MinDrawWidth = 14.0F;
+        r.SrcLeft = 9.0F; r.SrcTop = 149.0F; r.SrcRight = 31.0F; r.SrcBottom = 226.0F;
+        r.MaxDrawWidth = 22.0F; r.MaxDrawHeight = 76.0F; r.MinDrawWidth = 14.0F;
         r.AnchorX = 7.4F; r.AnchorY = 152.9F; r.TargetX = 16.0F; r.TargetY = 9.0F;
         r.Scale = 0.65F; r.WideSide = -1.0F;
         r.ExcludeUpperProbeMask = 8U;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -317,6 +302,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 38.3F; r.AnchorY = 202.8F; r.TargetX = 37.0F; r.TargetY = 22.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
         r.SuppressBelowTop = 205.5F;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -328,7 +315,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 196.0F; r.MaxDrawHeight = 38.0F;
         r.AnchorX = 38.3F; r.AnchorY = 218.8F; r.TargetX = 37.0F; r.TargetY = 9.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
-        r.SuppressBelowTop = 220.2F;
+        // P_HeartS_00 (opaque dark heart base, 16x16) sits +1.0 px lower than
+        // P_Heart_00 (unscaled top = 220.0, small pulse top ~= 220.8-221.2);
+        // 222.5 keeps the dark backing intact across the full pulse cycle while
+        // still dropping downward slide-out frames cleanly.
+        r.SuppressBelowTop = 222.5F;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         r.DialogReaction = HudDialogReaction::HideOnAnyDialog;
         p.AddUpperHudRegion(r);
@@ -428,6 +421,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SrcLeft = 2.0F; r.SrcTop = 200.0F; r.SrcRight = 205.0F; r.SrcBottom = 340.0F;
         r.MaxDrawWidth = 200.0F; r.MaxDrawHeight = 52.0F;
         r.Action = UpperHudAction::Suppress;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
     }
@@ -437,6 +432,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 42.0F; r.MaxDrawHeight = 104.0F; r.MinDrawHeight = 14.0F;
         r.Action = UpperHudAction::Suppress;
         r.ExcludeUpperProbeMask = 8U;
+        r.LowerHudGraceFrames = 4U;
+        r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
         p.AddUpperHudRegion(r);
     }
@@ -454,6 +451,27 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
+    // 14. Relocate top-left dungeon floor banner (Gm_FloorNumberT: B1/1F/2F).
+    //     Gm_FloorNumberT_In.bflan scales N_InOut_00 from 0.8 -> 1.0 and widens
+    //     W_FloorNum_00..03 from 73 -> 96 (leaving resting bounds [7..103, -2..62],
+    //     up to 96x64), so bounds must cover the full animated 9-slice window + text.
+    {
+        CtrTitleProfile::UpperHudRegion r{};
+        r.SrcLeft = 0.0F; r.SrcTop = -6.0F; r.SrcRight = 112.0F; r.SrcBottom = 68.0F;
+        r.MinDrawWidth = 2.0F; r.MaxDrawWidth = 104.0F;
+        r.MinDrawHeight = 2.0F; r.MaxDrawHeight = 70.0F;
+        r.AnchorX = 55.0F; r.AnchorY = 30.0F;
+        r.TargetX = 200.0F; r.TargetY = 22.0F;
+        r.Scale = 0.72F; r.WideSide = 0.0F;
+        r.OffscreenSlideMargin = 48.0F;
+        r.LowerHudGraceFrames = 6U;
+        r.TexturedOnly = true;
+        r.DepthlessOnly = true;
+        r.RequireLowerHudPresent = true;
+        r.SuppressDuringWideOverlay = true;
+        r.DialogReaction = HudDialogReaction::HideOnTopDialog;
+        p.AddUpperHudRegion(r);
+    }
 
     // Native single-screen HUD extraction (Link's Awakening Switch style):
     // compact [Y] [X] assignable item circles snugly side-by-side at top-right
@@ -464,6 +482,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.LowerHudRequiresUpper3dScene = true;
     // Region 0: Rupees (N_Rupee_00: [250..326, 0..35.5]) placed FIRST so its 1px
     // drop shadow can never be matched by the adjacent X-item slot region below it.
+    // Stays cleanly at top-right (flush to y=9 when X/Y hide during top dialogues
+    // or dungeon title banners) instead of nudging down onto the bottom-right [A] prompt.
     {
         CtrTitleProfile::LowerHudRegion r{};
         r.SrcLeft = 250.0F; r.SrcTop = 0.0F; r.SrcRight = 326.0F; r.SrcBottom = 35.5F;
@@ -471,8 +491,8 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.AnchorX = 320.0F; r.AnchorY = 2.0F; r.TargetX = 384.0F; r.TargetY = 40.5F;
         r.Scale = 0.65F; r.WideSide = 1.0F;
         r.YieldToUpperUi = false;
-        r.DialogReaction = HudDialogReaction::NudgeOnTopDialog;
-        r.DialogNudgeY = 168.0F;
+        r.DialogReaction = HudDialogReaction::None;
+        r.DialogNudgeY = 0.0F;
         r.AlignWhenGroupAbsent = 1U;
         r.AbsentTargetY = 9.0F;
         r.OffscreenSlideMargin = 32.0F;
@@ -516,9 +536,36 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         p.AddLowerHudRegion(r);
     }
 
-    // Keep lower-screen popups (Gm_PinMenuWindow) at native 1:1 scale so
-    // editing pins never scales or shifts surrounding map icons, pins, or Xs.
-    p.PopupTransform.Enabled = false;
+    // Compact scaling strictly for Gm_PinMenuWindow (draws [56..60] at the very
+    // end of the lower map pass, anchored uniquely on W_BalloonBase_00's 12-vtx
+    // 9-slice 64x32 quad). Gated by SuppressLowerPopupTransform when PinMenuActive
+    // is false so map tiles, pins, Link's marker, and Red Xs NEVER move or shrink.
+    p.PopupTransform.Enabled = true;
+    p.PopupTransform.ProbeTextureWidth = 64U;
+    p.PopupTransform.ProbeTextureHeight = 32U;
+    p.PopupTransform.ProbeMinVertexCount = 12U;
+    // Wide bounds cover open/close scale bounce animations cleanly while
+    // remaining strictly gated by PinMenuActive + 64x32 + >=12 vertices.
+    p.PopupTransform.ProbeMinWidth = 36.0F;
+    p.PopupTransform.ProbeMaxWidth = 260.0F;
+    p.PopupTransform.ProbeMinHeight = 14.0F;
+    p.PopupTransform.ProbeMaxHeight = 120.0F;
+    p.PopupTransform.ProbeMinLeft = 0.0F;
+    p.PopupTransform.ProbeMaxRight = 320.0F;
+    p.PopupTransform.ProbeMinTop = 0.0F;
+    p.PopupTransform.ProbeMaxBottom = 225.0F;
+    p.PopupTransform.ChildPadLeft = 24.0F;
+    p.PopupTransform.ChildPadRight = 18.0F;
+    p.PopupTransform.ChildPadTop = 16.0F;
+    p.PopupTransform.ChildPadBottom = 16.0F;
+    p.PopupTransform.Scale = 0.56F;
+    p.PopupTransform.AnchorY = 0.0F;
+    p.PopupTransform.AnchorProbeIndex = 4; // enlarged selected pin probe below
+    p.PopupTransform.ClampLeft = 10.0F;
+    p.PopupTransform.ClampTop = 6.0F;
+    p.PopupTransform.ClampRight = 248.0F;
+    p.PopupTransform.ClampBottom = 200.0F;
+    p.PopupTransform.ActiveOnlyDuringCompose = true;
 
     // What the lower screen's map shows, for the native menu and minimap (in
     // the order of kAlbwProbeMapPicture / Pin / Objective / LowerShade): the
@@ -543,17 +590,27 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         objective.MinHeight = 11.5F; objective.MaxHeight = 22.0F;
         p.AddLowerDrawProbe(objective);
         // kAlbwProbeLowerShade: the shade over the whole lower screen during
-        // a talk or an event (a 320 x 240 quad of an 8 x 8 texture).
+        // a talk, event, or white/black screen fade (matches both 8x8 textured
+        // and untextured 320x240 fullscreen lower fade quads).
         CtrTitleProfile::LowerDrawProbe shade{};
-        shade.TextureWidth = 8U; shade.TextureHeight = 8U;
+        shade.TextureWidth = 0U; shade.TextureHeight = 0U;
         shade.MinWidth = 319.0F; shade.MaxWidth = 321.0F;
         shade.MinHeight = 239.0F; shade.MaxHeight = 241.0F;
         p.AddLowerDrawProbe(shade);
+        // Probe 4: enlarged selected pin (64x32 texture, ~35.2x70.4 px) drawn right
+        // before Gm_PinMenuWindow so PopupTransform locks its pointer tail onto the pin.
+        // Wide size bounds keep the anchor locked throughout open/close scale bounce.
+        CtrTitleProfile::LowerDrawProbe selectedPin{};
+        selectedPin.TextureWidth = 64U; selectedPin.TextureHeight = 32U;
+        selectedPin.MinWidth = 16.0F; selectedPin.MaxWidth = 56.0F;
+        selectedPin.MinHeight = 32.0F; selectedPin.MaxHeight = 100.0F;
+        p.AddLowerDrawProbe(selectedPin);
     }
 
-    // Title screen prompt ("Press A", lower screen [125..194, 114..131]):
-    // lifted under the logo. Only its own small glyph draws, only while the
-    // logo is up, so the file menu that follows never matches.
+    // Title screen prompt ("Press A" / "Appuyez sur A" / Japanese prompt,
+    // lower screen y=114..131): lifted under the logo. Horizontal bounds cover
+    // wider French and Japanese prompts cleanly while MaxTexturedDraws=16 and
+    // RequireUpperOverlay ensure File Select never matches.
     {
         CtrTitleProfile::LowerScreenAutoModeRule prompt{};
         prompt.Action = LowerScreenAutoAction::SubtitleStrip;
@@ -561,14 +618,14 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         prompt.MaxTexturedDraws = 16U;
         prompt.RequireNoLowerHudMatch = true;
         prompt.RequireUpperOverlay = true;
-        prompt.ProbeLeft = 100.0F; prompt.ProbeTop = 104.0F;
-        prompt.ProbeRight = 220.0F; prompt.ProbeBottom = 140.0F;
-        prompt.MaxProbeDrawWidth = 110.0F; prompt.MaxProbeDrawHeight = 30.0F;
-        prompt.SubtitleSpec.SrcLeft = 100.0F;
+        prompt.ProbeLeft = 30.0F; prompt.ProbeTop = 104.0F;
+        prompt.ProbeRight = 290.0F; prompt.ProbeBottom = 140.0F;
+        prompt.MaxProbeDrawWidth = 240.0F; prompt.MaxProbeDrawHeight = 30.0F;
+        prompt.SubtitleSpec.SrcLeft = 30.0F;
         prompt.SubtitleSpec.SrcTop = 104.0F;
-        prompt.SubtitleSpec.SrcRight = 220.0F;
+        prompt.SubtitleSpec.SrcRight = 290.0F;
         prompt.SubtitleSpec.SrcBottom = 140.0F;
-        prompt.SubtitleSpec.MaxDrawWidth = 110.0F;
+        prompt.SubtitleSpec.MaxDrawWidth = 240.0F;
         prompt.SubtitleSpec.MaxDrawHeight = 30.0F;
         prompt.SubtitleSpec.TargetCenterX = 200.0F;
         prompt.SubtitleSpec.TargetBottomY = 215.6F;
@@ -614,7 +671,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.BackdropHeightFrac = 0.0F;
         sub.SubtitleSpec.Backdrop2dOnly = false;
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
-        sub.EnterStreak = 10U;
+        sub.EnterStreak = 18U;
         sub.ExitStreak = 24U;
         // Between two captions of the story the lower screen can fit the
         // modal rule below for a few frames: it stays out.
@@ -636,7 +693,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         // ExitStreak=24 glides through 15-frame File Select sub-menu fades on B
         // while fast-exiting in 1 frame the moment gameplay HUD returns.
         modal.ModalLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.0F, true, 0.05F, 0.0F};
-        modal.EnterStreak = 8U;
+        modal.EnterStreak = 12U;
         modal.ExitStreak = 24U;
         p.AddLowerAutoModeRule(modal);
     }
@@ -644,6 +701,13 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
 }
 
 inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootPrewarmTextures{{
+    // Title screen logo & emblem assets first so skipping the intro never waits behind later boot textures.
+    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U},
+    {0x825674110d1e60bdULL, true, 256U, 128U, 0U},
+    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U},
+    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U},
+    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U},
+    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U},
     {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U},
     {0x03ffc198cade288aULL, true, 64U, 64U, 13U},
     {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U},
@@ -661,10 +725,6 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootP
     {0x553d3f96ffabfc57ULL, true, 64U, 128U, 13U},
     {0xd77f64c72a650bf6ULL, true, 32U, 64U, 12U},
     {0xd13ec9b5b2267853ULL, true, 128U, 128U, 13U},
-    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U},
-    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U},
-    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U},
-    {0x825674110d1e60bdULL, true, 256U, 128U, 0U},
     {0x0dad27fd5eb60b42ULL, true, 128U, 512U, 13U},
     {0x02c2342de2ea037dULL, true, 32U, 16U, 4U},
     {0x8ef4c0b2e5500442ULL, true, 64U, 64U, 4U},
@@ -703,8 +763,6 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootP
     {0xba495cfae846cee2ULL, true, 128U, 32U, 13U},
     {0x47d3f3f2d6f1eb5dULL, true, 64U, 64U, 13U},
     {0x068471cfa027336eULL, true, 64U, 64U, 13U},
-    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U},
-    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U},
     {0x2a841253ab3111edULL, true, 32U, 16U, 9U},
     {0x55d948afeef2a7cbULL, true, 32U, 16U, 9U},
     {0x792229b01217b9f1ULL, true, 32U, 16U, 9U},
@@ -728,7 +786,8 @@ inline void RegisterTitleHooks() noexcept {
         "https://github.com/starboard-nx/albw-switch/releases/latest/download/albw-switch-release.json";
     h.Identity.PcSetupToolName = "albw-switch-setup";
     h.Identity.GameFontArchive = "EU/RegionBoot.szs";
-    h.Identity.GameFontArchiveFallbacks = {"US/RegionBoot.szs", "JP/RegionBoot.szs", {}};
+    h.Identity.GameFontArchiveFallbacks = {
+        "US/RegionBoot.szs", "JP/RegionBoot.szs", "KR/RegionBoot.szs", {}, {}, {}};
     h.Identity.TitleFontName = "@largest-font";
     h.Identity.TextFontName = "@largest-font";
     h.Identity.SmallFontName = "";
@@ -773,6 +832,9 @@ inline void RegisterTitleHooks() noexcept {
     h.Native60Hz = true;
     h.UseNw4cViewMatrixUniforms = false;
     h.ShowMiiSettings = false;
+    h.ShowDistanceFogSetting = false;
+    h.ShowMotionSettings = false;
+    h.DefaultDepthPrepassOff = true;
     h.DefaultTriggersAsShoulders = true;
     h.ButtonMapActionLabels = {
         "A", "B", "X", "Y",
@@ -781,13 +843,41 @@ inline void RegisterTitleHooks() noexcept {
         "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right",
     };
     h.Settings = MakeAlbwSettingsProvider();
-    h.Cheats = MakeAlbwCheatsProvider();
-    h.NativeOverlay = MakeAlbwNativeOverlayProvider();
+    h.Cheats = MakeAlbwCheatsProviderOutOfLine();
+    h.NativeOverlay = MakeAlbwNativeOverlayProviderOutOfLine();
     h.DspHaptics = kAlbwDspHaptics;
-    h.TextureHashAliases = kAlbwTextureHashAliases;
+    h.TextureHashAliases = AlbwTextureHashAliasesOutOfLine();
     h.BootPrewarmTextures = kAlbwBootPrewarmTextures;
-    h.TextureColorTransform = MakeAlbwTextureColorTransformHooks();
-    h.PatchDecompressedData = &AlbwPatchMessageText;
+    h.TextureColorTransform = MakeAlbwTextureColorTransformHooksOutOfLine();
+    h.PatchDecompressedData = &AlbwPatchMessageTextOutOfLine;
+    h.SuppressInputFrameDelay = &AlbwSuppressInputFrameDelayOutOfLine;
+    // Build 9+: run pure vanilla-weight FieldLight/FieldDark SZS archives on
+    // normal boot (instant boot, zero 64 ms Relocate stall, zero LOD seam or
+    // missing-water artefacts, 100% native v0.1.0 savestate RomFS size) while
+    // keeping legacy multi-region savestate rescue intact for Builds 5/6/7.
+    h.BuildVirtualRomFsFiles = nullptr;
+    h.BuildLegacyVirtualRomFsFiles = &BuildAlbwLegacyOverworldLodVirtualRomFsFiles;
+    // Standard CTR Memory Mode 2 (96 MiB) + two targeted heap sizing patches:
+    //  1. ResMgr::initialize (0x00103E9C, identical across EU/NA/JP): expand
+    //     Res:Root from 0x01A60000 -> 0x03260000 (+24 MiB), growing ping-pong
+    //     Res:Stage0 / Res:Stage1 from 4.915 MiB -> 16.915 MiB each so full-
+    //     detail 1-hop + 2-hop overworld neighbour archives fit comfortably.
+    //  2. ActorMgr::initialize (EU 0x004C58C8 / NA 0x004C58F0 / JP 0x004C70CC /
+    //     KR 0x004C5C7C / TW 0x004C5AA4):
+    //     double ActorUnitHeap's per-actor block size from 32 KiB (0x8000) ->
+    //     64 KiB (0x10000) so dense full-detail 1-hop terrain models (such as
+    //     Kakariko Village's ~400-submesh BCH) never exhaust a 32 KiB
+    //     ActorAdditionalHeap during nw::gfx::Model construction.
+    static constexpr std::array<StarboardCtr::TitleAotImm32Patch, 6> kAlbwAotImm32Patches{{
+        {0x00103E9CU, 0x01A60000U, 0x03260000U, 4U},
+        {0x004C58C8U, 0x00008000U, 0x00010000U, 2U},
+        {0x004C58F0U, 0x00008000U, 0x00010000U, 2U},
+        {0x004C70CCU, 0x00008000U, 0x00010000U, 2U},
+        {0x004C5C7CU, 0x00008000U, 0x00010000U, 2U},
+        {0x004C5AA4U, 0x00008000U, 0x00010000U, 2U},
+    }};
+    h.MinAppMemoryBytes = 96U << 20U;
+    h.AotImm32Patches = kAlbwAotImm32Patches;
     StarboardCtr::SetTitleHooks(h);
 }
 

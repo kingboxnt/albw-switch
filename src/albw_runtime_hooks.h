@@ -14,14 +14,17 @@
 //   - North America v0 (CTR-P-BZLE, title 00040000000EC300)
 //   - Japan v0         (CTR-P-BZLJ, title 00040000000EC200)
 
+#include "albw_build_signatures.h"
 #include "albw_native_menu.h"
 #include "starboard_hd_rumble.h"
 #include "starboard_title_hooks.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -31,18 +34,14 @@
 
 namespace StarboardTitle {
 
-enum class AlbwBuildRegion : uint8_t {
-    Unknown = 0,
-    Europe = 1,
-    NorthAmerica = 2,
-    Japan = 3,
-};
-
 struct AlbwRuntimeConfig {
     bool WidescreenFrustumEnabled = true;
     bool MinimapEnabled = true;
-    // 0 = Normal (1.00x), 1 = Close (1.15x), 2 = Far (0.88x), 3 = Very far (0.80x).
-    int CameraDistanceIndex = 0;
+    // 0 = Very close (1.22x), 1 = Close (1.11x), 2 = Normal (1.00x, default),
+    // 3 = Far (0.84x), 4 = Very far (0.70x).
+    int CameraDistanceIndex = 2;
+    // Optional custom float camera zoom override (> 0.1x overrides CameraDistanceIndex).
+    float CustomCameraZoom = 0.0F;
     bool LowHpRumble = false;
     bool InfiniteEnergy = false;
     bool MaxRupees = false;
@@ -57,18 +56,23 @@ struct AlbwRuntimeConfig {
     // peeking past Nintendo's 5:3 overworld region ground mesh boundaries while
     // keeping full edge-to-edge 16:9 widescreen and auto-resetting on cutscenes.
     static constexpr float kWidescreenNormalCameraZoom = 1.028F;
+    static constexpr int kNormalCameraDistanceIndex = 2;
 
     [[nodiscard]] static constexpr float ZoomForDistanceIndex(int index) noexcept {
         switch (index) {
-        case 1:  return 1.15F; // Close
-        case 2:  return 0.88F; // Far
-        case 3:  return 0.80F; // Very far
-        default: return 1.00F; // Normal
+        case 0:  return 1.22F; // Very close
+        case 1:  return 1.11F; // Close
+        case 3:  return 0.84F; // Far
+        case 4:  return 0.70F; // Very far
+        default: return 1.00F; // Normal (index 2)
         }
     }
 
     [[nodiscard]] constexpr float TargetCameraZoom() const noexcept {
-        if (CameraDistanceIndex == 0 && WidescreenFrustumEnabled) {
+        if (CustomCameraZoom > 0.1F) {
+            return CustomCameraZoom;
+        }
+        if (CameraDistanceIndex == kNormalCameraDistanceIndex && WidescreenFrustumEnabled) {
             return kWidescreenNormalCameraZoom;
         }
         return ZoomForDistanceIndex(CameraDistanceIndex);
@@ -90,31 +94,79 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kMenuActionHookPc = 0xFFFF0130U;
     static constexpr uint32_t kMenuActionResumePc = 0xFFFF0134U;
     static constexpr uint32_t kPreloadHookPc = 0xFFFF0140U;
+    static constexpr uint32_t kFieldMapCalcHookPc = 0xFFFF0150U;
+    static constexpr uint32_t kFieldMapCalcPostBasePc = 0xFFFF0154U;
 
     // 16:9 widescreen frustum widening factors:
-    //   horiz: (16/9)/(5/3) = 1.0667 + clean edge-canopy safety margin -> 1.22x
-    //   vert:  1.04x normal, 1.10x when camera is zoomed out
-    //   far:   1.06x normal, 1.14x when camera is zoomed out
-    static constexpr float kFrustumHorizFactor = 1.22F;
-    static constexpr float kFrustumVertFactorNormal = 1.04F;
+    //   horiz: (16/9)/(5/3) = 1.0667 + generous edge-canopy/actor margin -> 1.34x
+    //   vert:  1.08x normal, 1.10x when camera is zoomed out
+    //   far:   1.12x normal, 1.14x when camera is zoomed out
+    static constexpr float kFrustumHorizFactor = 1.34F;
+    static constexpr float kFrustumVertFactorNormal = 1.08F;
     static constexpr float kFrustumVertFactorZoomedOut = 1.10F;
-    static constexpr float kFrustumFarFactorNormal = 1.06F;
+    static constexpr float kFrustumFarFactorNormal = 1.12F;
     static constexpr float kFrustumFarFactorZoomedOut = 1.14F;
+    // Exact 3DS 5:3 horizontal framing on 16:9 ((16/9) / (5/3) = 1.0667x):
+    // keeps scripted Title/Intro flyovers and outermost world borders 100% free
+    // of out-of-bounds sky-blue clear-color voids.
+    static constexpr float kTitleIntroWidescreenZoom = 1.067F;
+    static constexpr float kEdgeMinWidescreenZoom = 1.067F;
+    static constexpr float kEdgeMaxSolveZoom = 1.15F;
 
     // RenderCameraStereo / RenderCameraMgr frustum field offsets.
     // Note: RenderCamMgr+0x2C04 holds a VRAM PICA command buffer pointer and must never be modified.
+    static constexpr uint32_t kCamProjRM01Offset = 0x574U;
     static constexpr uint32_t kCamProjRM10Offset = 0x580U;
     static constexpr uint32_t kCamProjLM10Offset = 0x654U;
     static constexpr uint32_t kCamProjLM01Offset = 0x648U;
     static constexpr uint32_t kRenderCamMgrCullFarOffset = 0x2C14U;
 
+    // CullMgr double-buffered wholeModelBuf layout (identical across all 5 regions).
+    static constexpr uint32_t kCullMgrBufStride = 0x5C1CU;
+    static constexpr uint32_t kCullMgrWholeBufOffset = 0x159CU;
+    static constexpr uint32_t kCullMgrCurIdxOffset = 0xB848U;
+    static constexpr uint32_t kCullWholeBufCountOffset = 0x80U;
+    static constexpr uint32_t kCullWholeBufEntriesPtrOffset = 0x88U;
+    static constexpr uint32_t kCullWholeBufMaxEntries = 320U;
+    static constexpr uint32_t kCullWholeEntryStride = 0x38U;
+    static constexpr uint32_t kCullWholeEntryCulledOffset = 0x35U;
+
     // Camera distance / zoom parameters and struct offsets.
-    static constexpr float kCameraZoomSmoothAlpha = 0.18F;
+    static constexpr float kCameraZoomSmoothInAlpha = 0.24F;
+    static constexpr float kCameraZoomSmoothOutAlpha = 0.14F;
     static constexpr float kCameraZoomSnapEpsilon = 0.0005F;
     static constexpr float kCameraZoomMaxCoordMagnitude = 1.0e6F;
+    static constexpr float kEdgeShiftSmoothAlpha = 0.25F;
+    static constexpr float kEdgeShiftGlideAlpha = 0.24F;
+    static constexpr float kEdgeShiftDecayAlpha = 0.22F;
+    static constexpr float kEdgeShiftMaxSpanFraction = 0.46F;
+    static constexpr float kEdgeShiftSnapEpsilon = 1.0e-3F;
+    static constexpr uint32_t kRegionGlideTotalFrames = 40U;
+    static constexpr uint32_t kRegionGlideHoldFrames = 22U;
+    static constexpr uint32_t kBorderPanMaxFrames = 44U;
+    static constexpr uint32_t kBorderPanMinStallCheckFrames = 16U;
     static constexpr uint32_t kLookAtToGameCameraDelta = 0x114U;
     static constexpr uint32_t kLookAtPosOffset = 0x34U;
     static constexpr uint32_t kLookAtAtOffset = 0x40U;
+    // GameCamera embeds sead::PerspectiveProjection at +0x10:
+    // +0x04 mDirty (u8), +0x05 mDeviceDirty (u8), +0x94 mNear (f32), +0x98 mFar (f32),
+    // +0x9C mAngle (f32 rad), +0xA0 mFovySin, +0xA4 mFovyCos, +0xA8 mFovyTan.
+    static constexpr uint32_t kGameCameraProjDirtyOffset = 0x14U;
+    static constexpr uint32_t kGameCameraProjDeviceDirtyOffset = 0x15U;
+    static constexpr uint32_t kGameCameraProjNearOffset = 0xA4U;
+    static constexpr uint32_t kGameCameraProjFarOffset = 0xA8U;
+    static constexpr uint32_t kGameCameraProjAngleOffset = 0xACU;
+    static constexpr uint32_t kGameCameraProjSinOffset = 0xB0U;
+    static constexpr uint32_t kGameCameraProjCosOffset = 0xB4U;
+    static constexpr uint32_t kGameCameraProjTanOffset = 0xB8U;
+    // GameCamera::update native region-transition interpolator fields
+    // (0x001219a0..0x00121aa0): linear lerp from mStartAt to mTargetAt over
+    // mInterpTotalFrames using s0 = 1.0f - remBefore / total.
+    static constexpr uint32_t kGameCameraTargetAtOffset = 0xD4U;
+    static constexpr uint32_t kGameCameraFovyDegOffset = 0xE8U;
+    static constexpr uint32_t kGameCameraStartAtOffset = 0xF8U;
+    static constexpr uint32_t kGameCameraInterpRemainingOffset = 0x10CU;
+    static constexpr uint32_t kGameCameraInterpTotalOffset = 0x110U;
     static constexpr uint32_t kGameCameraStateMgrOffset = 0x1C8U;
     static constexpr uint32_t kCameraStateMgrNormalOffset = 0xE24U;
     static constexpr uint32_t kCameraStateMgrCurrentOffset = 0xE34U;
@@ -146,6 +198,7 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kPlayerDataHeartPiecesOffset = 0x59AU;
     // EventFlagMgr bitfield (verified identical across EUR / USA / JPN).
     static constexpr uint32_t kEventFlagMgrBitsOffset = 0x48U;
+    static constexpr uint32_t kFlagBitItemTutorialDone = 73U; // EventFlag(109)
     static constexpr uint32_t kFlagBitBraceletActive = 173U;
     static constexpr uint32_t kFlagBitSageGulley = 441U;
     static constexpr uint32_t kFlagBitSageOren = 477U;
@@ -164,8 +217,26 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kUiMgrDynamicWidgetOffset = 0x54U;
     static constexpr uint32_t kUiMgrDynamicWidgetTypeOffset = 0x58U;
     static constexpr uint16_t kUiMgrDynamicWidgetWarpMap = 2U;
+    static constexpr uint16_t kUiMgrDynamicWidgetKMapLight = 4U;
+    static constexpr uint16_t kUiMgrDynamicWidgetKMapDark = 5U;
+    static constexpr uint32_t kUiMgrTopDynamicWidgetOffset = 0x70U;
+    static constexpr uint32_t kUiMgrTopDynamicWidgetTypeOffset = 0x74U;
+    static constexpr uint16_t kUiMgrTopDynamicWidgetSelectWarpPoint = 3U;
+    static constexpr uint32_t kWarpMapIconsArrayOffset = 0xECU;
+    static constexpr uint32_t kWarpMapUnlockedCountOffset = 0x160U;
+    static constexpr uint32_t kWarpMapSortedIndicesOffset = 0x164U;
     static constexpr uint32_t kWarpMapSelectedVaneOffset = 0x1B0U;
+    static constexpr uint32_t kWarpPointIconLayoutXOffset = 0x7CU;
+    static constexpr uint32_t kWarpPointIconLayoutYOffset = 0x80U;
+    static constexpr uint32_t kWarpPointIconWorldPosOffset = 0x88U;
+    static constexpr uint32_t kWarpTopUiNamePtrOffset = 0xBCU;
+    static constexpr uint32_t kWarpTopUiAltNamePtrOffset = 0x148U;
     static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
+    static constexpr uint32_t kUiMgrSkipBtnOffset = 0x8CU;
+    static constexpr uint32_t kSkipBtnStateMgrOffset = 0x8CU;
+    static constexpr uint32_t kSkipBtnStateCurOffset = 0x90U;
+    static constexpr uint8_t kSkipBtnWaitState = 2U;
+    static constexpr uint8_t kSkipBtnOutState = 3U;
     static constexpr uint32_t kUiMgrPinMenuOffset = 0xA0U;
     static constexpr uint32_t kUiMgrDestinationIconsOffset = 0xB4U;
     static constexpr uint32_t kDestinationIconCount = 8U;
@@ -177,12 +248,35 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kMainSystemStateMgrOffset = 0x74U;
     static constexpr uint32_t kMainSystemStateCurOffset = 0x78U;
     static constexpr uint32_t kMainSystemStateNextOffset = 0x79U;
+    static constexpr uint32_t kMainSystemStepMgrOffset = 0x98U;
+    static constexpr uint32_t kMainSystemStepCurOffset = 0x9CU;
+    static constexpr uint8_t kMainSystemStepMap = 0U;
+    static constexpr uint8_t kMainSystemStepTutorial = 1U;
+    static constexpr uint8_t kMainSystemStepTutorialKinsta = 4U;
+    static constexpr uint8_t kMainSystemStepWarpOpen = 8U;
+    static constexpr uint32_t kMainSystemWarpOpenCounterOffset = 0x174U;
+    static constexpr int16_t kWarpOpenGraceCounterInit = -4;
+    static constexpr uint32_t kPlayerActionCtrlOffset = 0x48U;
+    static constexpr uint32_t kPlayerActionCtrlPendingOffset = 0x04U;
+    static constexpr int16_t kPlayerActionLinkBellId = 163;
+    static constexpr uint8_t kOpenWarpMaxDeferFrames = 90U;
+    static constexpr uint8_t kOpenWarpMaxRetryFrames = 12U;
     static constexpr uint32_t kMainSystemFieldMapOffset = 0x154U;
     static constexpr std::array<uint32_t, 9> kMainSystemDungeonMapSlotOffsets{
         0x130U, 0x148U, 0x14CU, 0x150U, 0x154U, 0x158U, 0x15CU, 0x160U, 0x164U};
     static constexpr uint32_t kDungeonMapPlayerFloorOffset = 0x129U;
     static constexpr uint32_t kDungeonMapSelectedFloorOffset = 0x12BU;
     static constexpr uint32_t kDungeonMapActiveOffset = 0x12CU;
+    static constexpr uint32_t kDungeonMapWidgetFlagsOffset = 0x18U;
+    static constexpr uint32_t kDungeonMapIconsCountOffset = 0x148U;
+    static constexpr uint32_t kDungeonMapIconsBufferOffset = 0x150U;
+    static constexpr uint32_t kDungeonIconVtableDelta = 0x44U;
+    static constexpr uint32_t kDungeonIconTypeOffset = 0x88U;
+    static constexpr uint32_t kDungeonIconMapXOffset = 0x8CU;
+    static constexpr uint32_t kDungeonIconMapZOffset = 0x90U;
+    static constexpr uint32_t kDungeonIconOriginXOffset = 0x94U;
+    static constexpr uint32_t kDungeonIconOriginYOffset = 0x98U;
+    static constexpr uint32_t kDungeonIconScaleOffset = 0x9CU;
     static constexpr uint8_t kMainSystemStateWarp = 1U;
     static constexpr uint32_t kPauseMenuOpenAOffset = 0x0DU;
     static constexpr uint32_t kPauseMenuOpenBOffset = 0x0EU;
@@ -191,7 +285,12 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapStateMgrOffset = 0x158U;
     static constexpr uint32_t kFieldMapZoomCurOffset = 0x15CU;
     static constexpr uint32_t kFieldMapZoomTargetOffset = 0x15DU;
+    static constexpr uint32_t kFieldMapSwitchOffset = 0x214U;
+    static constexpr uint32_t kFieldMapSwitchBtnPtrOffset = 0x14U;
+    static constexpr uint32_t kFieldMapSwitchFlagsOffset = 0x16U;
+    static constexpr uint16_t kFieldMapSwitchEnabledBit = 0x40U;
     static constexpr uint32_t kFieldMapPanPaneOffset = 0x21CU;
+    static constexpr uint32_t kFieldMapSwitchPeekingOffset = 0x244U;
     static constexpr uint32_t kUiWidgetCurStateOffset = 0x0DU;
     static constexpr uint32_t kUiWidgetNextStateOffset = 0x0EU;
     static constexpr uint32_t kWarpMapStateCurOffset = 0xCCU;
@@ -207,12 +306,23 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kFieldMapVelXOffset = 0x264U;
     static constexpr uint32_t kFieldMapVelYOffset = 0x268U;
     static constexpr uint32_t kFieldMapDragFlagOffset = 0x291U;
+    static constexpr uint32_t kGameMgrPausedOffset = 0x22U;
+    static constexpr uint32_t kGameMgrTaskKindOffset = 0x25U;
+    static constexpr uint32_t kSoundMgrHardPausedOffset = 0x79U;
+    static constexpr uint32_t kSoundMgrMenuDuckedOffset = 0x7AU;
+    static constexpr uint32_t kUiMgrDynWidgetTypeOffset = 0x58U;
+    static constexpr uint8_t kMainSystemStateItemMenu = 4U;
+    static constexpr uint32_t kFieldMapKinstaTutorialFlagOffset = 0x293U;
     static constexpr uint32_t kPanePosOffset = 0x1CU;
     static constexpr uint32_t kPaneScaleOffset = 0x34U;
     static constexpr uint8_t kFieldMapZoomOutState = 0U;
     static constexpr uint8_t kFieldMapZoomingInState = 1U;
     static constexpr uint8_t kFieldMapZoomedState = 2U;
     static constexpr uint8_t kFieldMapZoomingOutState = 3U;
+    static constexpr uint8_t kFieldMapPrepareKinstaState = 4U;
+    static constexpr uint8_t kFieldMapStartKinstaState = 5U;
+    static constexpr uint8_t kFieldMapKinstaState = 6U;
+    static constexpr uint8_t kFieldMapEndKinstaState = 7U;
     static constexpr float kFieldMapZoomRatio = 2.7826087F; // 64.0 / 23.0 (0x4032161E)
     static constexpr float kFieldMapCenterX = -15.0F;
     static constexpr float kFieldMapCenterY = 16.0F;
@@ -269,218 +379,31 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kHeartbeatDubOffsetTicks = 8U;
 
     // PlayerAction IDs used for camera auto-reset and tactile cues.
+    // Verified identical across EU/NA/JP PlayerAction table:
+    //   category  8 (63..67): Swimming (Link_Swim*)
+    //   category  9 (68..73): Pegasus Boots (Link_PDash*)
+    //   category 15 (103..106, PaintOut) + category 21 (145..151, active
+    //   wall-merged idle/move/corner) + 166..167 (Link_PaintIn): 2D wall-merge.
     static constexpr int16_t kActionShock = 21;
     static constexpr int16_t kActionBurn = 22;
     static constexpr int16_t kActionFreeze = 23;
     static constexpr int16_t kActionWallRecoilA = 31;
     static constexpr int16_t kActionWallRecoilB = 32;
-    static constexpr int16_t kActionWallMergeA = 68;
-    static constexpr int16_t kActionWallMergeB = 69;
+    static constexpr int16_t kActionWallMergeMin = 103;
+    static constexpr int16_t kActionWallMergeMax = 106;
+    static constexpr int16_t kActionWallMergeActiveMin = 145;
+    static constexpr int16_t kActionWallMergeActiveMax = 151;
+    static constexpr int16_t kActionWallMergePaintInA = 166;
+    static constexpr int16_t kActionWallMergePaintInB = 167;
 
-    struct BuildInfo {
-        AlbwBuildRegion Region = AlbwBuildRegion::Unknown;
-        std::array<std::array<uint32_t, 2>, 10> Words{};
+    [[nodiscard]] static constexpr bool IsWallMergeActionId(int16_t actionId) noexcept {
+        return (actionId >= kActionWallMergeMin && actionId <= kActionWallMergeMax) ||
+               (actionId >= kActionWallMergeActiveMin && actionId <= kActionWallMergeActiveMax) ||
+               actionId == kActionWallMergePaintInA || actionId == kActionWallMergePaintInB;
+    }
 
-        // RenderCameraStereo::vtable[6] (getCamera) + pre/post cull return PCs.
-        uint32_t RenderCameraStereoGetCameraSlot = 0U;
-        uint32_t RenderCameraStereoGetCameraOrigPc = 0U;
-        uint32_t FrustumPath1PreLr = 0U;
-        uint32_t FrustumPath1PostLr = 0U;
-        uint32_t FrustumPath2PreLr = 0U;
-        uint32_t FrustumPath2PostLr = 0U;
-
-        // sead::LookAtCamera::vtable[4] (doUpdateMatrix) + GameCamera caller LR.
-        uint32_t LookAtCameraDoUpdateMatrixSlot = 0U;
-        uint32_t LookAtCameraDoUpdateMatrixOrigPc = 0U;
-        uint32_t GameCameraUpdateLookAtRetLr = 0U;
-
-        // Global manager pointers and verified vtables.
-        uint32_t EventMgrStaticPtr = 0U;
-        uint32_t StageMgrStaticPtr = 0U;
-        uint32_t PlayerMgrStaticPtr = 0U;
-        uint32_t CameraMgrStaticPtr = 0U;
-        uint32_t GameCameraVtable = 0U;
-        uint32_t CameraQuakeVtable = 0U;
-        uint32_t EventFlagMgrStaticPtr = 0U;
-        uint32_t UiMgrStaticPtr = 0U;
-        uint32_t FieldMapVtable = 0U;
-
-        // Direct guest menu actions (PauseMenu::vtable[20] + callees) and
-        // overworld BorderPreloadTrigger::vtable anti-thrash hook.
-        uint32_t PauseMenuVtableSlot = 0U;
-        uint32_t PauseMenuCalcOrigPc = 0U;
-        uint32_t PauseMenuCanTogglePc = 0U;
-        uint32_t UiMgrOpenPauseMenuPc = 0U;
-        uint32_t UiMgrClosePauseMenuPc = 0U;
-        uint32_t PauseMenuChangeStatePc = 0U;
-        uint32_t FieldMapChangeStatePc = 0U;
-        uint32_t MainSystemChangeStatePc = 0U;
-        uint32_t UiMgrCanOpenWarpPc = 0U;
-        uint32_t PlayerMgrTryUseBellPc = 0U;
-        uint32_t FieldMapPlacePinAnimatedPc = 0U;
-        uint32_t FieldMapRefreshPinStockPc = 0U;
-        uint32_t FieldMapSavePinsPc = 0U;
-        uint32_t BorderPreloadTriggerVtableSlot = 0U;
-        uint32_t BorderPreloadTriggerCalcOrigPc = 0U;
-        uint32_t DungeonMapVtable = 0U;
-        uint32_t DungeonMapResetToPlayerFloorPc = 0U;
-    };
-
-    static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
-        // Europe v0 (CTR-P-BZLP, 00040000000EC400)
-        {
-            AlbwBuildRegion::Europe,
-            {{
-                {0x001312BCU, 0xE92D4FF0U},
-                {0x00131454U, 0xE12FFF32U},
-                {0x00131490U, 0xEB0B2746U},
-                {0x001317DCU, 0xE12FFF32U},
-                {0x00132148U, 0xE12FFF32U},
-                {0x003FB1B0U, 0xE92D40F0U},
-                {0x0055A3A0U, 0xE3510000U},
-                {0x006E634CU, 0x0055A388U},
-                {0x002D4028U, 0xE59005F8U},
-                {0x00351BCCU, 0xE5900184U},
-            }},
-            0x006E6344U, // RenderCameraStereo::vtable[6]
-            0x0055A3A0U, // RenderCameraStereo::getCamera
-            0x00131458U, // Path 1 Pre-Cull LR
-            0x00131580U, // Path 1 Post-Cull LR
-            0x001317E0U, // Path 2 Pre-Cull LR
-            0x0013214CU, // Path 2 Post-Cull LR
-            0x006F5118U, // sead::LookAtCamera::vtable[4]
-            0x0057DA98U, // sead::LookAtCamera::doUpdateMatrix
-            0x00121BCCU, // GameCamera call-site LR
-            0x00712450U, // EventMgr*
-            0x00709DF8U, // StageMgr*
-            0x0070FB60U, // PlayerMgr*
-            0x00708998U, // CameraMgr*
-            0x006C57FCU, // GameCamera vtable
-            0x006E3498U, // CameraQuake vtable
-            0x0070B728U, // EventFlagMgr*
-            0x007142C8U, // UiMgr*
-            0x006F1A4CU, // FieldMap vtable
-            0x006F1864U, // PauseMenu::vtable[20]
-            0x00442C6CU, // PauseMenu::calc
-            0x005740B0U, // PauseMenu::canTogglePause
-            0x00518F7CU, // UiMgr::openPauseMenu
-            0x0051C524U, // UiMgr::closePauseMenu
-            0x0066C864U, // StateMgr<PauseMenu>::changeState
-            0x0066CC30U, // StateMgr<FieldMap>::changeState
-            0x0066C3FCU, // StateMgr<MainSystem>::changeState
-            0x0058D860U, // UiMgr::canOpenMenu
-            0x00290490U, // PlayerMgr::tryUseBell
-            0x00446A40U, // FieldMap::placePinAnimated
-            0x004486D8U, // FieldMap::refreshPinStock
-            0x00446800U, // FieldMap::savePinsToPlayerData
-            0x006EBB10U, // BorderPreloadTrigger::vtable
-            0x004C5D00U, // BorderPreloadTrigger::calc
-            0x006F2618U, // DungeonMap vtable
-            0x00466AF0U, // DungeonMap::resetToPlayerFloor
-        },
-        // North America v0 (CTR-P-BZLE, 00040000000EC300)
-        {
-            AlbwBuildRegion::NorthAmerica,
-            {{
-                {0x001312BCU, 0xE92D4FF0U},
-                {0x00131454U, 0xE12FFF32U},
-                {0x00131490U, 0xEB0B274EU},
-                {0x001317DCU, 0xE12FFF32U},
-                {0x00132148U, 0xE12FFF32U},
-                {0x003FB1D0U, 0xE92D40F0U},
-                {0x0055A3C8U, 0xE3510000U},
-                {0x006E634CU, 0x0055A3B0U},
-                {0x002D404CU, 0xE59005F8U},
-                {0x00351BF0U, 0xE5900184U},
-            }},
-            0x006E6344U, // RenderCameraStereo::vtable[6]
-            0x0055A3C8U, // RenderCameraStereo::getCamera
-            0x00131458U, // Path 1 Pre-Cull LR
-            0x00131580U, // Path 1 Post-Cull LR
-            0x001317E0U, // Path 2 Pre-Cull LR
-            0x0013214CU, // Path 2 Post-Cull LR
-            0x006F5118U, // sead::LookAtCamera::vtable[4]
-            0x0057DAC0U, // sead::LookAtCamera::doUpdateMatrix
-            0x00121BCCU, // GameCamera call-site LR
-            0x00712450U, // EventMgr*
-            0x00709DF8U, // StageMgr*
-            0x0070FB60U, // PlayerMgr*
-            0x00708998U, // CameraMgr*
-            0x006C57FCU, // GameCamera vtable
-            0x006E3498U, // CameraQuake vtable
-            0x0070B728U, // EventFlagMgr*
-            0x007142C8U, // UiMgr*
-            0x006F1A4CU, // FieldMap vtable
-            0x006F1864U, // PauseMenu::vtable[20]
-            0x00442C8CU, // PauseMenu::calc
-            0x005740D8U, // PauseMenu::canTogglePause
-            0x00518FA4U, // UiMgr::openPauseMenu
-            0x0051C54CU, // UiMgr::closePauseMenu
-            0x0066C88CU, // StateMgr<PauseMenu>::changeState
-            0x0066CC58U, // StateMgr<FieldMap>::changeState
-            0x0066C424U, // StateMgr<MainSystem>::changeState
-            0x0058D888U, // UiMgr::canOpenMenu
-            0x00290468U, // PlayerMgr::tryUseBell
-            0x00446A68U, // FieldMap::placePinAnimated
-            0x00448700U, // FieldMap::refreshPinStock
-            0x00446828U, // FieldMap::savePinsToPlayerData
-            0x006EBB10U, // BorderPreloadTrigger::vtable
-            0x004C5D28U, // BorderPreloadTrigger::calc
-            0x006F2618U, // DungeonMap vtable
-            0x00466B18U, // DungeonMap::resetToPlayerFloor
-        },
-        // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
-        {
-            AlbwBuildRegion::Japan,
-            {{
-                {0x00131544U, 0xE92D4FF0U},
-                {0x001316DCU, 0xE12FFF32U},
-                {0x00131718U, 0xEB0B2B98U},
-                {0x00131A64U, 0xE12FFF32U},
-                {0x001323D0U, 0xE12FFF32U},
-                {0x003FC580U, 0xE92D40F0U},
-                {0x0055BE98U, 0xE3510000U},
-                {0x006E83B0U, 0x0055BE80U},
-                {0x002D53ACU, 0xE59005F8U},
-                {0x00352F50U, 0xE5900184U},
-            }},
-            0x006E83A8U, // RenderCameraStereo::vtable[6]
-            0x0055BE98U, // RenderCameraStereo::getCamera
-            0x001316E0U, // Path 1 Pre-Cull LR
-            0x00131808U, // Path 1 Post-Cull LR
-            0x00131A68U, // Path 2 Pre-Cull LR
-            0x001323D4U, // Path 2 Post-Cull LR
-            0x006F718CU, // sead::LookAtCamera::vtable[4]
-            0x0057F590U, // sead::LookAtCamera::doUpdateMatrix
-            0x00121BCCU, // GameCamera call-site LR
-            0x00714458U, // EventMgr*
-            0x0070BDF8U, // StageMgr*
-            0x00711B68U, // PlayerMgr*
-            0x0070A998U, // CameraMgr*
-            0x006C77FCU, // GameCamera vtable
-            0x006E54FCU, // CameraQuake vtable
-            0x0070D728U, // EventFlagMgr*
-            0x007162D0U, // UiMgr*
-            0x006F3AC0U, // FieldMap vtable
-            0x006F38D8U, // PauseMenu::vtable[20]
-            0x004441D0U, // PauseMenu::calc
-            0x00575BA8U, // PauseMenu::canTogglePause
-            0x0051A780U, // UiMgr::openPauseMenu
-            0x0051DD28U, // UiMgr::closePauseMenu
-            0x0066E5C4U, // StateMgr<PauseMenu>::changeState
-            0x0066E990U, // StateMgr<FieldMap>::changeState
-            0x0066E15CU, // StateMgr<MainSystem>::changeState
-            0x0058F44CU, // UiMgr::canOpenMenu
-            0x00291654U, // PlayerMgr::tryUseBell
-            0x00448018U, // FieldMap::placePinAnimated
-            0x00449CB0U, // FieldMap::refreshPinStock
-            0x00447DD8U, // FieldMap::savePinsToPlayerData
-            0x006EDB74U, // BorderPreloadTrigger::vtable
-            0x004C7504U, // BorderPreloadTrigger::calc
-            0x006F468CU, // DungeonMap vtable
-            0x00468128U, // DungeonMap::resetToPlayerFloor
-        },
-    }};
+    using BuildInfo = AlbwBuildInfo;
+    static constexpr const auto& kKnownBuilds = kAlbwKnownBuilds;
 
     struct Stats {
         bool SignatureChecked = false;
@@ -490,11 +413,13 @@ class AlbwRuntimeHooks {
         bool CameraZoomHookPatched = false;
         bool MenuActionHookPatched = false;
         bool PreloadHookPatched = false;
+        bool FieldMapCalcHookPatched = false;
         uint64_t PatchWrites = 0;
         uint64_t FrustumPreCalls = 0;
         uint64_t FrustumPostRestores = 0;
         uint64_t FrustumStaleCleanups = 0;
         uint64_t FrustumPassthroughCalls = 0;
+        uint64_t CullCutClears = 0;
         uint64_t CameraZoomAppliedCalls = 0;
         uint64_t CameraZoomAutoResetCalls = 0;
         uint64_t CameraZoomPassthroughCalls = 0;
@@ -519,14 +444,22 @@ class AlbwRuntimeHooks {
 
     [[nodiscard]] const Stats& GetStats() const noexcept { return mStats; }
     [[nodiscard]] float SmoothDistScale() const noexcept { return mSmoothDistScale; }
+    [[nodiscard]] float SmoothEdgeShiftX() const noexcept { return mSmoothEdgeShiftX; }
+    [[nodiscard]] float SmoothEdgeShiftZ() const noexcept { return mSmoothEdgeShiftZ; }
 
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
         return mStats.FrustumHookPatched || mStats.CameraZoomHookPatched ||
-               mStats.MenuActionHookPatched || mStats.PreloadHookPatched;
+               mStats.MenuActionHookPatched || mStats.PreloadHookPatched ||
+               mStats.FieldMapCalcHookPatched;
     }
 
     [[nodiscard]] bool IsZoomSettledAtNormal() const noexcept {
         return std::fabs(mSmoothDistScale - 1.0F) < kCameraZoomSnapEpsilon;
+    }
+
+    [[nodiscard]] bool IsEdgeShiftSettledAtZero() const noexcept {
+        return std::fabs(mSmoothEdgeShiftX) < kEdgeShiftSnapEpsilon &&
+               std::fabs(mSmoothEdgeShiftZ) < kEdgeShiftSnapEpsilon;
     }
 
     [[nodiscard]] bool IsRumbleEnabled() const noexcept {
@@ -536,7 +469,8 @@ class AlbwRuntimeHooks {
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
         return pc == kFrustumHookPc || pc == kCameraZoomHookPc ||
                pc == kMenuActionHookPc || pc == kMenuActionResumePc ||
-               pc == kPreloadHookPc;
+               pc == kPreloadHookPc || pc == kFieldMapCalcHookPc ||
+               pc == kFieldMapCalcPostBasePc;
     }
 
     [[nodiscard]] bool ShouldUpdate(const AlbwRuntimeConfig& config) const noexcept {
@@ -567,7 +501,11 @@ class AlbwRuntimeHooks {
         detail::MenuShared().Request = {};
         detail::MenuShared().Action = {};
         detail::MenuShared().ReopenSystemMenu = false;
+        detail::MenuShared().WantWorldPause = false;
         detail::MenuShared().Menu.Open = false;
+        detail::MenuShared().Menu.Objective = {};
+        detail::MenuShared().Menu.Objectives = {};
+        detail::MenuShared().Menu.ObjectiveCount = 0U;
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.Region = AlbwBuildRegion::Unknown;
@@ -575,22 +513,54 @@ class AlbwRuntimeHooks {
         mStats.CameraZoomHookPatched = false;
         mStats.MenuActionHookPatched = false;
         mStats.PreloadHookPatched = false;
+        mStats.FieldMapCalcHookPatched = false;
+        mFieldMapCalcOrigPc = 0U;
+        mFieldMapBaseCalcPc = 0U;
         mBuild = nullptr;
         mFrustumSaved = {};
+        mGameCameraProjSaved = {};
+        mLookAtShiftSaved = {};
         mMenuActionStep = MenuActionStep::Idle;
         mMenuActionSaved = {};
         mDirectQuitToCaution = false;
         mDirectQuitEnteredCaution = false;
         mDirectQuitSawCaution = false;
         mDirectQuitPendingReopen = false;
+        mNativeWorldPaused = false;
+        mReconcilePauseAfterRestore = true;
+        mOpenWarpDeferFrames = 0U;
+        mOpenWarpRetryCount = 0U;
         mLastDungeonResetObj = 0U;
         mLastDungeonResetSelected = 0;
         mLastDungeonResetPlayer = 0;
         mPreloadTick = 0U;
+        mLastPreloadTriggerTick = 0U;
         mPreloadRecent = {};
         mPreloadLastWorld = -1;
         mPreloadLastArea = -1;
         mSmoothDistScale = 1.0F;
+        mSmoothEdgeShiftX = 0.0F;
+        mSmoothEdgeShiftZ = 0.0F;
+        mHasSmoothInteriorGroundY = false;
+        mSmoothInteriorGroundY = 0.0F;
+        mCrossingDelaySuppressFrames = 0U;
+        mSuppressInputFrameDelay.store(false, std::memory_order_relaxed);
+        mActiveOverworldWorld = -1;
+        mActiveOverworldArea = -1;
+        mPrevOverworldWorld = -1;
+        mPrevOverworldArea = -1;
+        mRegionGlideFrames = 0U;
+        mBorderPan = {};
+        mHasLastFinalCamAt = false;
+        mLastFinalCamAtX = 0.0F;
+        mLastFinalCamAtZ = 0.0F;
+        mWallMergeResumeFrames = 0U;
+        mWasWallMergeActive = false;
+        mWasTitleOverworld = false;
+        mTitleLastWorld = -1;
+        mTitleLastArea = -1;
+        mCameraZoomSnapNextGameplay = true;
+        mCameraFovModified = false;
         mInvincibleWasApplied = false;
         ResetRumbleState();
     }
@@ -601,15 +571,24 @@ class AlbwRuntimeHooks {
         mActiveTargetZoom = config.TargetCameraZoom();
 
         if (!EnsureSignatureChecked(memory) || mBuild == nullptr) {
+            mCameraZoomSnapNextGameplay = true;
             detail::MenuShared().Snapshot.PlayerValid = false;
             ++detail::MenuShared().Serial;
             return;
         }
 
-        // Always restore any orphaned Pre-Cull frustum modification before the next
-        // guest refresh so widened floats can never leak across frames or savestates.
+        // Always restore any orphaned Pre-Cull frustum modification and keep
+        // GameCamera::mProjection at native unscaled FOV between frames so
+        // ALBW's border/dungeon camera transitions (CameraMgr::getCurrentCameraParam)
+        // never read an already-zoomed FOV and double-scale it across regions.
         if (mFrustumSaved.Active) {
             RestoreFrustumSaved(memory, true);
+        }
+        if (mGameCameraProjSaved.Active) {
+            RestoreGameCameraProjection(memory);
+        }
+        if (mLookAtShiftSaved.Active) {
+            RestoreLookAtShiftSaved(memory);
         }
 
         // 1. Sync RenderCameraStereo::vtable[6] (16:9 widescreen frustum culling).
@@ -618,12 +597,13 @@ class AlbwRuntimeHooks {
                            config.WidescreenFrustumEnabled, mStats.FrustumHookPatched);
 
         // 2. Sync sead::LookAtCamera::vtable[4] (gameplay camera distance / zoom).
-        //    Keep patched only while target != 1.0 or smooth scale has not settled back
-        //    to 1.0; cleanly restores origDoUpdateMatrixPc if loaded from a patched
-        //    savestate while Normal is selected.
+        //    Keep patched while target != 1.0, smooth zoom/edge shift has not settled
+        //    back to neutral, or projection was modified; cleanly restores origPc if
+        //    loaded from a patched savestate while non-widescreen Normal is selected.
         const bool wantCameraZoomHook =
+            mWidescreenFrustumEnabled ||
             (std::fabs(mActiveTargetZoom - 1.0F) >= kCameraZoomSnapEpsilon) ||
-            !IsZoomSettledAtNormal();
+            !IsZoomSettledAtNormal() || !IsEdgeShiftSettledAtZero() || mCameraFovModified;
         PatchSlotIfMatched(memory, mBuild->LookAtCameraDoUpdateMatrixSlot,
                            mBuild->LookAtCameraDoUpdateMatrixOrigPc, kCameraZoomHookPc,
                            wantCameraZoomHook, mStats.CameraZoomHookPatched);
@@ -636,6 +616,7 @@ class AlbwRuntimeHooks {
         PatchSlotIfMatched(memory, mBuild->BorderPreloadTriggerVtableSlot,
                            mBuild->BorderPreloadTriggerCalcOrigPc, kPreloadHookPc,
                            true, mStats.PreloadHookPatched);
+        PatchFieldMapCalcHook(memory);
         ++mPreloadTick;
 
         const bool rumbleOn = IsRumbleEnabled();
@@ -643,7 +624,11 @@ class AlbwRuntimeHooks {
             config.AnyCheatEnabled() || mInvincibleWasApplied || rumbleOn;
 
         PlayerContext playerCtx{};
-        const bool playerCtxValid = ReadValidPlayerContext(memory, playerCtx);
+        const bool playerCtxValid =
+            !IsNonMainGameTask(memory) && ReadValidPlayerContext(memory, playerCtx);
+        if (!playerCtxValid) {
+            mCameraZoomSnapNextGameplay = true;
+        }
         const bool hasPlayerCtx = needPlayerCtx && playerCtxValid;
 
         // 0. Native menu / minimap: read what they show, apply a queued Y / X
@@ -655,8 +640,9 @@ class AlbwRuntimeHooks {
             ApplyCheats(memory, config, playerCtx);
         }
 
-        // 4. Passive read-only Hybrid HD Rumble polling.
-        if (rumbleOn) {
+        // 4. Passive read-only Hybrid HD Rumble polling (paused while the
+        //    native Pause Menu holds the game world frozen with ducked BGM).
+        if (rumbleOn && !mNativeWorldPaused && !detail::MenuShared().WantWorldPause) {
             PollCameraQuake(memory);
             PollPlayerRumble(memory, config, hasPlayerCtx, playerCtx);
         } else {
@@ -699,7 +685,317 @@ class AlbwRuntimeHooks {
         if (pc == kPreloadHookPc) {
             return ExecutePreloadHook(state, memory, nextPc);
         }
+        if (pc == kFieldMapCalcHookPc) {
+            return ExecuteFieldMapCalcHook(state, memory, nextPc);
+        }
+        if (pc == kFieldMapCalcPostBasePc) {
+            return ExecuteFieldMapCalcPostBase(state, memory, nextPc);
+        }
         return ExecuteCameraZoomHook(state, memory, nextPc);
+    }
+
+    struct OverworldSafeBounds {
+        float MinX = -130.5F;
+        float MaxX = 132.0F;
+        float MinZ = -127.0F;
+        float MaxZ = 131.5F;
+        bool HardBounds = false;
+        bool HasSecondaryPlane = false;
+        float SecondaryY = 0.0F;
+        float SecMinX = 0.0F;
+        float SecMaxX = 0.0F;
+        float SecMinZ = 0.0F;
+        float SecMaxZ = 0.0F;
+        bool HasExcludeRect = false;
+        float ExclMinX = 0.0F;
+        float ExclMaxX = 0.0F;
+        float ExclMinZ = 0.0F;
+        float ExclMaxZ = 0.0F;
+    };
+
+    // Exact per-region camera containment rectangle for every Hyrule (world=0)
+    // and Lorule (world=1) area, extracted directly from FieldLight_course.byaml,
+    // FieldDark_course.byaml, and each area's MainFld.bch / vanilla *_low.bch
+    // solid terrain & water coverage. Keeps every 16:9 frustum (Normal, Far,
+    // Very Far, custom float zoom, and Title/File Select flyovers) strictly
+    // inside the active region's loaded geometry with zero blue voids.
+    static constexpr float kOuterWorldHalfExtent = 128.0F;
+    static constexpr float kOuterWorldMaxCoord = 128.0F;
+
+    struct OverworldAreaCell {
+        int32_t AreaId = -1; // 0-based StageMgr AreaId (FieldLightN -> N - 1)
+        float MinX = 0.0F;
+        float MaxX = 0.0F;
+        float MinZ = 0.0F;
+        float MaxZ = 0.0F;
+    };
+
+    // Exact 37-area partition of [-128, 128] x [-128, 128] (9 x 64x64 areas +
+    // 28 x 32x32 areas = 64 tiles with zero overlaps and zero gaps).
+    static constexpr std::array<OverworldAreaCell, 37> kOverworldGridCells{{
+        { 0, -128.0F,  -64.0F, -128.0F,  -64.0F}, // Field1  (Lost Woods / Skull Woods)
+        { 1,  -64.0F,  -32.0F, -128.0F,  -96.0F}, // Field2  (Rosso's Ore Mine)
+        { 2,  -32.0F,   32.0F, -128.0F,  -64.0F}, // Field3  (Death Mountain West VR)
+        { 3,   32.0F,   96.0F, -128.0F,  -64.0F}, // Field4  (Death Mountain East VR)
+        { 4,   96.0F,  128.0F, -128.0F,  -96.0F}, // Field5  (Death Mountain NE VR)
+        { 5,  -64.0F,  -32.0F,  -96.0F,  -64.0F}, // Field6  (Rosso South / Sanctuary W)
+        { 6,   96.0F,  128.0F,  -96.0F,  -64.0F}, // Field7  (Zora's Domain)
+        { 7, -128.0F,  -96.0F,  -64.0F,  -32.0F}, // Field8  (NW of Kakariko)
+        { 8,  -96.0F,  -64.0F,  -64.0F,  -32.0F}, // Field9  (North of Kakariko)
+        { 9,  -64.0F,  -32.0F,  -64.0F,  -32.0F}, // Field10 (NW of Castle)
+        {10,  -32.0F,    0.0F,  -64.0F,  -32.0F}, // Field11 (Sanctuary)
+        {11,    0.0F,   32.0F,  -64.0F,  -32.0F}, // Field12 (Graveyard / N of Castle)
+        {12,   32.0F,   64.0F,  -64.0F,  -32.0F}, // Field13 (Witch's House W)
+        {13,   64.0F,   96.0F,  -64.0F,  -32.0F}, // Field14 (Witch's House)
+        {14,   96.0F,  128.0F,  -64.0F,  -32.0F}, // Field15 (Zora River South)
+        {15, -128.0F,  -64.0F,  -32.0F,   32.0F}, // Field16 (Kakariko / Thieves' Town)
+        {16,  -64.0F,  -32.0F,  -32.0F,    0.0F}, // Field17 (Blacksmith North)
+        {17,  -32.0F,   32.0F,  -32.0F,   32.0F}, // Field18 (Hyrule / Lorule Castle)
+        {18,   32.0F,   64.0F,  -32.0F,    0.0F}, // Field19 (East of Castle North)
+        {19,   64.0F,  128.0F,  -32.0F,   32.0F}, // Field20 (Eastern / Dark Palace)
+        {20,  -64.0F,  -32.0F,    0.0F,   32.0F}, // Field21 (Blacksmith)
+        {21,   32.0F,   64.0F,    0.0F,   32.0F}, // Field22 (East of Castle South)
+        {22, -128.0F,  -96.0F,   32.0F,   64.0F}, // Field23 (SW of Kakariko)
+        {23,  -96.0F,  -64.0F,   32.0F,   64.0F}, // Field24 (South of Kakariko)
+        {24,  -64.0F,  -32.0F,   32.0F,   64.0F}, // Field25 (Haunted Grove North)
+        {25,  -32.0F,    0.0F,   32.0F,   64.0F}, // Field26 (Link's House West)
+        {26,    0.0F,   32.0F,   32.0F,   64.0F}, // Field27 (Link's House)
+        {27,   32.0F,   64.0F,   32.0F,   64.0F}, // Field28 (River Bridge)
+        {28,   64.0F,   96.0F,   32.0F,   64.0F}, // Field29 (South of Eastern Palace W)
+        {29,   96.0F,  128.0F,   32.0F,   64.0F}, // Field30 (South of Eastern Palace E)
+        {30, -128.0F,  -64.0F,   64.0F,  128.0F}, // Field31 (Desert / Misery Mire)
+        {31,  -64.0F,  -32.0F,   64.0F,   96.0F}, // Field32 (Swamp West North)
+        {32,  -32.0F,   32.0F,   64.0F,  128.0F}, // Field33 (Great Swamp)
+        {34,   32.0F,   96.0F,   64.0F,  128.0F}, // Field35 (Lake Hylia / Turtle Rock)
+        {35,   96.0F,  128.0F,   64.0F,   96.0F}, // Field36 (East of Lake Hylia N)
+        {36,  -64.0F,  -32.0F,   96.0F,  128.0F}, // Field37 (Swamp West South)
+        {39,   96.0F,  128.0F,   96.0F,  128.0F}, // Field40 (Lake Hylia SE)
+    }};
+
+    [[nodiscard]] static constexpr int32_t FindOverworldGridAreaForPoint(
+        float atX, float atZ) noexcept {
+        for (const auto& cell : kOverworldGridCells) {
+            const bool inX = (atX >= cell.MinX) &&
+                             ((cell.MaxX >= 128.0F) ? (atX <= cell.MaxX) : (atX < cell.MaxX));
+            const bool inZ = (atZ >= cell.MinZ) &&
+                             ((cell.MaxZ >= 128.0F) ? (atZ <= cell.MaxZ) : (atZ < cell.MaxZ));
+            if (inX && inZ) {
+                return cell.AreaId;
+            }
+        }
+        int32_t bestArea = 17;
+        float bestDistSq = 1.0e30F;
+        for (const auto& cell : kOverworldGridCells) {
+            const float dx = (atX < cell.MinX) ? (cell.MinX - atX)
+                                               : ((atX > cell.MaxX) ? (atX - cell.MaxX) : 0.0F);
+            const float dz = (atZ < cell.MinZ) ? (cell.MinZ - atZ)
+                                               : ((atZ > cell.MaxZ) ? (atZ - cell.MaxZ) : 0.0F);
+            const float d2 = dx * dx + dz * dz;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestArea = cell.AreaId;
+            }
+        }
+        return bestArea;
+    }
+
+    [[nodiscard]] static constexpr int32_t ResolveOverworldAreaId(
+        int8_t world, int32_t areaId, float atX, float atZ) noexcept {
+        if (world == 0 && (areaId == 33 || areaId == 37 || areaId == 38)) {
+            return areaId;
+        }
+        if (areaId >= 0) {
+            for (const auto& cell : kOverworldGridCells) {
+                if (cell.AreaId == areaId) {
+                    const float dx = (atX < cell.MinX) ? (cell.MinX - atX)
+                                                       : ((atX > cell.MaxX) ? (atX - cell.MaxX) : 0.0F);
+                    const float dz = (atZ < cell.MinZ) ? (cell.MinZ - atZ)
+                                                       : ((atZ > cell.MaxZ) ? (atZ - cell.MaxZ) : 0.0F);
+                    if (dx <= 20.0F && dz <= 20.0F) {
+                        return areaId;
+                    }
+                    break;
+                }
+            }
+        }
+        return FindOverworldGridAreaForPoint(atX, atZ);
+    }
+
+    [[nodiscard]] static constexpr OverworldSafeBounds ComputeOverworldAreaBoundsById(
+        int8_t world, int32_t areaId, float atX, float atZ) noexcept {
+        // Isolated Hyrule stages (Lost Woods Maze, Sacred Grove, Under Bridge).
+        if (world == 0 && areaId == 37) {
+            constexpr OverworldSafeBounds kLostWoodsMazeIslands[10] = {
+                { -35.0F,    3.0F,  105.0F,  140.0F, true}, // fld_o_P2
+                {-123.5F,  -85.5F,   77.4F,  140.0F, true}, // fld_o_P4
+                {-124.0F,  -86.0F,  -14.5F,   20.5F, true}, // fld_o_P2
+                {  55.2F,   97.8F,   93.0F,  131.0F, true}, // fld_o_P4_B
+                {  76.0F,  101.8F,  212.5F,  249.5F, true}, // fld_o_P3
+                {-308.5F, -271.5F,  217.5F,  242.5F, true}, // fld_o_P3_B
+                {-220.5F, -157.9F,  220.2F,  258.5F, true}, // fld_o_P4_C
+                {-121.3F,  -84.2F,  -96.2F,  -71.2F, true}, // fld_o_P3_B
+                { -31.0F,    7.0F,  205.5F,  240.5F, true}, // fld_o_P1
+                {-218.5F, -178.9F,  105.0F,  140.0F, true}, // fld_o_P5
+            };
+            int bestIdx = 0;
+            float bestDistSq = 1.0e30F;
+            for (int i = 0; i < 10; ++i) {
+                const auto& b = kLostWoodsMazeIslands[i];
+                const float dx = (atX < b.MinX) ? (b.MinX - atX) : ((atX > b.MaxX) ? (atX - b.MaxX) : 0.0F);
+                const float dz = (atZ < b.MinZ) ? (b.MinZ - atZ) : ((atZ > b.MaxZ) ? (atZ - b.MaxZ) : 0.0F);
+                const float d2 = dx * dx + dz * dz;
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestIdx = i;
+                }
+            }
+            return kLostWoodsMazeIslands[bestIdx];
+        }
+        if (world == 0 && areaId == 33) {
+            return {10.5F, 37.5F, 52.5F, 94.0F, true};
+        }
+        if (world == 0 && areaId == 38) {
+            return {27.0F, 50.5F, 79.0F, 95.0F, true};
+        }
+
+        // Elevated Death Mountain VR stages (exact area cell + Y=-11 skybox SecondaryPlane).
+        if (areaId == 2) {
+            if (world == 1) {
+                return {-32.0F, 32.0F, -124.0F, -64.0F, true, true, -11.0F, -84.0F, 156.0F, -155.0F, -49.0F};
+            }
+            return {-32.0F, 32.0F, -124.0F, -64.0F, true, true, -11.0F, -84.0F, 92.0F, -155.0F, -49.0F};
+        }
+        if (areaId == 3) {
+            if (world == 1) {
+                return {32.0F, 96.0F, -124.0F, -64.0F, true, true, -11.0F, -84.0F, 156.0F, -155.0F, -49.0F};
+            }
+            return {32.0F, 96.0F, -124.0F, -64.0F, true, true, -11.0F, -20.0F, 156.0F, -155.0F, -49.0F};
+        }
+        if (areaId == 4) {
+            if (world == 1) {
+                return {96.0F, 124.0F, -122.0F, -96.0F, true, true, -11.0F, 32.0F, 135.5F, -137.0F, -89.0F};
+            }
+            return {96.0F, 124.0F, -122.0F, -96.0F, true, true, -11.0F, 72.0F, 135.5F, -137.0F, -89.0F};
+        }
+
+        // Per-area exact solid bounds from MainFld.bch / vanilla SZS coverage.
+        if (areaId == 0) {
+            // Lost Woods / Skull Woods: MainFld stops at Z=-128.5 (Light), keep 0.5u margin.
+            return {-128.0F, -64.0F, -127.5F, -64.0F, true};
+        }
+        if (areaId == 1) {
+            // Rosso's Ore Mine: Light north cliff stops at -124.5; Dark solid to -128.0.
+            return {-64.0F, -32.0F, (world == 0) ? -124.5F : -128.0F, -96.0F, true};
+        }
+        if (areaId == 6) {
+            // Zora's Domain: keep 0.5u east margin inside 128.0.
+            return {96.0F, 127.5F, -96.0F, -64.0F, true};
+        }
+        if (areaId == 7) {
+            // Field8 (NW of Kakariko): west stops hard at -128.0, north KCL starts at -61.8.
+            return {-127.5F, -96.0F, -62.0F, -32.0F, true};
+        }
+        if (areaId == 34) {
+            // Field35 (Lake Hylia / Turtle Rock): south water edge stops at 126.5.
+            return {32.0F, 96.0F, 64.0F, 126.5F, true};
+        }
+
+        for (const auto& cell : kOverworldGridCells) {
+            if (cell.AreaId == areaId) {
+                return {cell.MinX, cell.MaxX, cell.MinZ, cell.MaxZ, true};
+            }
+        }
+        return {-32.0F, 32.0F, -32.0F, 32.0F, true};
+    }
+
+    [[nodiscard]] static constexpr OverworldSafeBounds ComputeOverworldSafeCameraBounds(
+        int8_t world, int32_t areaId, float atX, float atZ) noexcept {
+        const int32_t resolvedArea = ResolveOverworldAreaId(world, areaId, atX, atZ);
+        return ComputeOverworldAreaBoundsById(world, resolvedArea, atX, atZ);
+    }
+
+    [[nodiscard]] static constexpr OverworldSafeBounds ComputeOverworldSafeCameraBounds(
+        int8_t world, float atX, float atZ) noexcept {
+        return ComputeOverworldSafeCameraBounds(world, -1, atX, atZ);
+    }
+
+    // Computes a silky-smooth crossing-corridor clamp when transitioning
+    // between two adjacent same-world areas (while ALBW natively holds both
+    // regions loaded during the border camera scroll). Returns false if the
+    // two areas are not adjacent or the camera is not near their shared seam.
+    [[nodiscard]] static constexpr bool TryComputeRegionGlideBounds(
+        const OverworldSafeBounds& prev,
+        const OverworldSafeBounds& cur,
+        float atX, float atZ,
+        uint32_t remainingFrames,
+        OverworldSafeBounds& outZone) noexcept {
+        if (remainingFrames == 0U || prev.HasSecondaryPlane || cur.HasSecondaryPlane) {
+            return false;
+        }
+        const float closeT =
+            (remainingFrames >= kRegionGlideHoldFrames)
+                ? 0.0F
+                : (1.0F - static_cast<float>(remainingFrames) /
+                              static_cast<float>(kRegionGlideHoldFrames));
+        constexpr float kSeamEps = 1.0F;
+        constexpr float kMinPerpOverlap = 16.0F;
+        constexpr float kMaxCamFromSeam = 28.0F;
+
+        const float overlapZMin = std::max(prev.MinZ, cur.MinZ);
+        const float overlapZMax = std::min(prev.MaxZ, cur.MaxZ);
+        if ((overlapZMax - overlapZMin) >= kMinPerpOverlap) {
+            // Crossed East (prev.MaxX == cur.MinX): ALBW holds both prev and cur
+            // loaded throughout its native ~35-frame border pan.
+            if (std::fabs(prev.MaxX - cur.MinX) <= kSeamEps &&
+                std::fabs(atX - cur.MinX) <= kMaxCamFromSeam) {
+                const float openMinX = prev.MinX;
+                outZone = cur;
+                outZone.MinX = openMinX + (cur.MinX - openMinX) * closeT;
+                outZone.MinZ = overlapZMin + (cur.MinZ - overlapZMin) * closeT;
+                outZone.MaxZ = overlapZMax + (cur.MaxZ - overlapZMax) * closeT;
+                outZone.HardBounds = true;
+                return true;
+            }
+            // Crossed West (cur.MaxX == prev.MinX)
+            if (std::fabs(cur.MaxX - prev.MinX) <= kSeamEps &&
+                std::fabs(atX - cur.MaxX) <= kMaxCamFromSeam) {
+                const float openMaxX = prev.MaxX;
+                outZone = cur;
+                outZone.MaxX = openMaxX + (cur.MaxX - openMaxX) * closeT;
+                outZone.MinZ = overlapZMin + (cur.MinZ - overlapZMin) * closeT;
+                outZone.MaxZ = overlapZMax + (cur.MaxZ - overlapZMax) * closeT;
+                outZone.HardBounds = true;
+                return true;
+            }
+        }
+
+        const float overlapXMin = std::max(prev.MinX, cur.MinX);
+        const float overlapXMax = std::min(prev.MaxX, cur.MaxX);
+        if ((overlapXMax - overlapXMin) >= kMinPerpOverlap) {
+            // Crossed South (prev.MaxZ == cur.MinZ)
+            if (std::fabs(prev.MaxZ - cur.MinZ) <= kSeamEps &&
+                std::fabs(atZ - cur.MinZ) <= kMaxCamFromSeam) {
+                const float openMinZ = prev.MinZ;
+                outZone = cur;
+                outZone.MinZ = openMinZ + (cur.MinZ - openMinZ) * closeT;
+                outZone.MinX = overlapXMin + (cur.MinX - overlapXMin) * closeT;
+                outZone.MaxX = overlapXMax + (cur.MaxX - overlapXMax) * closeT;
+                outZone.HardBounds = true;
+                return true;
+            }
+            // Crossed North (cur.MaxZ == prev.MinZ)
+            if (std::fabs(cur.MaxZ - prev.MinZ) <= kSeamEps &&
+                std::fabs(atZ - cur.MaxZ) <= kMaxCamFromSeam) {
+                const float openMaxZ = prev.MaxZ;
+                outZone = cur;
+                outZone.MaxZ = openMaxZ + (cur.MaxZ - openMaxZ) * closeT;
+                outZone.MinX = overlapXMin + (cur.MinX - overlapXMin) * closeT;
+                outZone.MaxX = overlapXMax + (cur.MaxX - overlapXMax) * closeT;
+                outZone.HardBounds = true;
+                return true;
+            }
+        }
+        return false;
     }
 
   private:
@@ -712,6 +1008,7 @@ class AlbwRuntimeHooks {
         AfterCanOpenWarp,
         AfterWarpIsAllowed,
         AfterMainSystemWarp,
+        AfterOpenWarpStateChange,
         AfterPauseCanToggle,
         AfterOpenPauseMenu,
         AfterPauseFirstCalc,
@@ -719,6 +1016,11 @@ class AlbwRuntimeHooks {
         AfterPauseChangeToCaution,
         AfterClosePauseMenu,
         AfterDungeonMapResetFloor,
+        AfterEnterWorldPauseSnd,
+        AfterExitWorldPauseGame,
+        AfterWorldPauseDone,
+        AfterQuitPrepUnpauseGame,
+        AfterQuitPrepUnduckSnd,
     };
 
     struct MenuActionSavedState {
@@ -733,6 +1035,8 @@ class AlbwRuntimeHooks {
         uint32_t MainSystem = 0U;
         uint32_t FieldMap = 0U;
         uint32_t PauseMenu = 0U;
+        uint32_t GameMgr = 0U;
+        uint32_t SoundMgr = 0U;
         uint32_t ScratchSp = 0U;
     };
 
@@ -783,6 +1087,9 @@ class AlbwRuntimeHooks {
     // Title straight to G_CautionWindow_00) without any timed input injection.
     template <typename GuestState, typename Memory>
     bool ExecuteMenuActionHook(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        if (mGameCameraProjSaved.Active) {
+            RestoreGameCameraProjection(memory);
+        }
         const uint32_t origPc = mBuild->PauseMenuCalcOrigPc;
         const auto branchOrig = [&]() noexcept -> bool {
             state.r[15] = origPc;
@@ -813,6 +1120,66 @@ class AlbwRuntimeHooks {
             mMenuActionSaved.UiMgr = uiMgr;
             mMenuActionSaved.PauseMenu = pauseMenu;
         };
+
+        const auto readPauseManagers = [&](uint32_t& outGameMgr, uint32_t& outSoundMgr) noexcept -> bool {
+            if (mBuild->GameMgrStaticPtr == 0U || mBuild->SoundMgrStaticPtr == 0U ||
+                mBuild->GameMgrSetPausePc == 0U || mBuild->SoundMgrEnterItemMenuPc == 0U ||
+                mBuild->SoundMgrExitItemMenuPc == 0U) {
+                return false;
+            }
+            return ReadU32(memory, mBuild->GameMgrStaticPtr, outGameMgr) && IsValidHeapPtr(outGameMgr) &&
+                   ReadU32(memory, mBuild->SoundMgrStaticPtr, outSoundMgr) && IsValidHeapPtr(outSoundMgr);
+        };
+
+        AlbwMenuShared& shared = detail::MenuShared();
+
+        // 0. Reconcile orphaned native world-pause/duck state if a savestate was
+        //    captured from System -> Starboard Settings (where GameMgr+0x22 == 1
+        //    and SoundMgr+0x7A == 1 in guest RAM while our menu is now closed).
+        if (mReconcilePauseAfterRestore) {
+            uint32_t gm = 0U;
+            uint32_t sm = 0U;
+            if (readPauseManagers(gm, sm)) {
+                mReconcilePauseAfterRestore = false;
+                uint8_t openA = 1U;
+                uint8_t openB = 1U;
+                uint8_t gmPaused = 0U;
+                uint8_t smDucked = 0U;
+                uint8_t taskKind = 1U;
+                if (!shared.WantWorldPause && !mDirectQuitToCaution &&
+                    ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
+                    ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
+                    openA == 0U && openB == 0U &&
+                    ReadU8(memory, gm + kGameMgrTaskKindOffset, taskKind) && taskKind == 0U &&
+                    ReadU8(memory, gm + kGameMgrPausedOffset, gmPaused) && gmPaused != 0U &&
+                    ReadU8(memory, sm + kSoundMgrMenuDuckedOffset, smDucked) && smDucked != 0U) {
+                    bool nativeItemMenuOpen = false;
+                    uint32_t mainSys = 0U;
+                    uint8_t msCur = 0U;
+                    uint8_t msNxt = 0U;
+                    uint8_t msState = 0U;
+                    uint16_t dynType = 0U;
+                    if (ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) && IsValidHeapPtr(mainSys) &&
+                        ReadU8(memory, mainSys + kUiWidgetCurStateOffset, msCur) &&
+                        ReadU8(memory, mainSys + kUiWidgetNextStateOffset, msNxt) &&
+                        ReadU8(memory, mainSys + kMainSystemStateCurOffset, msState) &&
+                        msCur == 3U && msNxt == 3U && msState == kMainSystemStateItemMenu) {
+                        nativeItemMenuOpen = true;
+                    }
+                    if (ReadU16(memory, uiMgr + kUiMgrDynWidgetTypeOffset, dynType) && dynType == 3U) {
+                        nativeItemMenuOpen = true;
+                    }
+                    if (!nativeItemMenuOpen) {
+                        saveCaller();
+                        mMenuActionSaved.GameMgr = gm;
+                        mMenuActionSaved.SoundMgr = sm;
+                        InvokeGuestHelper(state, nextPc, mBuild->GameMgrSetPausePc,
+                                          MenuActionStep::AfterExitWorldPauseGame, gm, 0U);
+                        return true;
+                    }
+                }
+            }
+        }
 
         // 1. Continue direct-to-caution Return to Title state machine:
         //    PauseMenu states (0x6a6550):
@@ -858,7 +1225,10 @@ class AlbwRuntimeHooks {
                     mDirectQuitToCaution = false;
                     mDirectQuitEnteredCaution = false;
                     mDirectQuitSawCaution = false;
-                    mDirectQuitPendingReopen = true;
+                    mDirectQuitPendingReopen = false;
+                    // Reopen our opaque System menu immediately on Cancel so
+                    // PauseMenu finishes closing behind it with zero HUD leak.
+                    detail::MenuShared().ReopenSystemMenu = true;
                     saveCaller();
                     InvokeGuestHelper(state, nextPc, mBuild->UiMgrClosePauseMenuPc,
                                       MenuActionStep::AfterClosePauseMenu, uiMgr);
@@ -867,11 +1237,95 @@ class AlbwRuntimeHooks {
             }
         }
 
+        // 1b. Native 3DS Item-Menu world freeze + 40% BGM ducking for our Pause
+        //     Menu (Items | Gear | System): freezes TaskMainGame (Link, enemies,
+        //     timers, lava, stamina, particles) via GameMgr::setPause(1) while
+        //     keeping SoundMgr running with BGM smoothly faded to 40% and world /
+        //     ambient SE muted via SoundMgr::enterItemMenu / exitItemMenu.
+        //     OpenQuitConfirm handles its own same-frame unpause + unduck chain.
+        const bool isQuitConfirmAction =
+            shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm;
+        if (!isQuitConfirmAction) {
+            if (mNativeWorldPaused && !shared.WantWorldPause) {
+                mNativeWorldPaused = false;
+                uint32_t gm = 0U;
+                uint32_t sm = 0U;
+                if (readPauseManagers(gm, sm)) {
+                    saveCaller();
+                    mMenuActionSaved.GameMgr = gm;
+                    mMenuActionSaved.SoundMgr = sm;
+                    InvokeGuestHelper(state, nextPc, mBuild->GameMgrSetPausePc,
+                                      MenuActionStep::AfterExitWorldPauseGame, gm, 0U);
+                    return true;
+                }
+            } else if (shared.WantWorldPause && !mNativeWorldPaused && !mDirectQuitToCaution) {
+                uint8_t openA = 1U;
+                uint8_t openB = 1U;
+                uint32_t gm = 0U;
+                uint32_t sm = 0U;
+                uint8_t taskKind = 1U;
+                if (ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
+                    ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
+                    openA == 0U && openB == 0U &&
+                    readPauseManagers(gm, sm) &&
+                    ReadU8(memory, gm + kGameMgrTaskKindOffset, taskKind) && taskKind == 0U) {
+                    mNativeWorldPaused = true;
+                    saveCaller();
+                    mMenuActionSaved.GameMgr = gm;
+                    mMenuActionSaved.SoundMgr = sm;
+                    InvokeGuestHelper(state, nextPc, mBuild->SoundMgrEnterItemMenuPc,
+                                      MenuActionStep::AfterEnterWorldPauseSnd, sm);
+                    return true;
+                }
+            } else if (mNativeWorldPaused) {
+                uint32_t gm = 0U;
+                uint32_t sm = 0U;
+                uint8_t taskKind = 0U;
+                if (readPauseManagers(gm, sm) &&
+                    ReadU8(memory, gm + kGameMgrTaskKindOffset, taskKind) && taskKind != 0U) {
+                    mNativeWorldPaused = false;
+                }
+            }
+        }
+
         // 2. Consume at most one pending direct action queued by AlbwMenuHandleInput,
-        //    or auto-sync the dungeon minimap back to Link's current floor once the
+        //    auto-complete the 3DS touch-screen Lamp equip tutorial (cStep_Tutorial)
+        //    once the player has equipped an item via our native Items menu, or
+        //    auto-sync the dungeon minimap back to Link's current floor once the
         //    full map menu is closed.
-        AlbwMenuShared& shared = detail::MenuShared();
         if (!shared.Action.Pending) {
+            if (!shared.Menu.Open || shared.Menu.Tab != AlbwMenuTab::Map) {
+                mOpenWarpDeferFrames = 0U;
+                mOpenWarpRetryCount = 0U;
+            }
+            if (!shared.Menu.Open && !mDirectQuitToCaution &&
+                mBuild->MainSystemChangeStatePc != 0U && mBuild->EventFlagMgrStaticPtr != 0U &&
+                shared.Snapshot.PlayerValid &&
+                (shared.Snapshot.SlotY != AlbwInv::kNone || shared.Snapshot.SlotX != AlbwInv::kNone)) {
+                uint32_t mainSysTut = 0U;
+                uint8_t msStep = 0U;
+                if (ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSysTut) &&
+                    IsValidHeapPtr(mainSysTut) &&
+                    ReadU8(memory, mainSysTut + kMainSystemStepCurOffset, msStep) &&
+                    msStep == kMainSystemStepTutorial) {
+                    uint32_t flagMgr = 0U;
+                    uint32_t word = 0U;
+                    const uint32_t wordOff = kEventFlagMgrBitsOffset + (kFlagBitItemTutorialDone >> 5U) * 4U;
+                    if (ReadU32(memory, mBuild->EventFlagMgrStaticPtr, flagMgr) && IsValidHeapPtr(flagMgr) &&
+                        ReadU32(memory, flagMgr + wordOff, word)) {
+                        const uint32_t bit = 1U << (kFlagBitItemTutorialDone & 31U);
+                        if ((word & bit) == 0U) {
+                            (void)WriteHostU32(memory, flagMgr + wordOff, word | bit);
+                        }
+                    }
+                    saveCaller();
+                    ++mStats.DirectMenuActions;
+                    InvokeGuestHelper(state, nextPc, mBuild->MainSystemChangeStatePc,
+                                      MenuActionStep::AfterMainSystemWarp,
+                                      mainSysTut + kMainSystemStepMgrOffset, kMainSystemStepMap);
+                    return true;
+                }
+            }
             if (shared.Menu.Open || !AlbwIsDungeon(shared.Snapshot.World)) {
                 mLastDungeonResetObj = 0U;
                 return branchOrig();
@@ -940,10 +1394,10 @@ class AlbwRuntimeHooks {
             float panY = 0.0F;
             if (req.PinColor == 99U && shared.Snapshot.PlayerValid &&
                 std::isfinite(shared.Snapshot.PosX) && std::isfinite(shared.Snapshot.PosZ)) {
-                panX = std::floor(std::clamp(shared.Snapshot.PosX * -kFieldMapWorldToPanScale,
-                                             -kFieldMapPanLimit, kFieldMapPanLimit));
-                panY = std::floor(std::clamp(shared.Snapshot.PosZ * kFieldMapWorldToPanScale,
-                                             -kFieldMapPanLimit, kFieldMapPanLimit));
+                panX = std::clamp(shared.Snapshot.PosX * -kFieldMapWorldToPanScale,
+                                  -kFieldMapPanLimit, kFieldMapPanLimit);
+                panY = std::clamp(shared.Snapshot.PosZ * kFieldMapWorldToPanScale,
+                                  -kFieldMapPanLimit, kFieldMapPanLimit);
             } else {
                 const float cx = req.ScreenX - 160.0F;
                 const float cy = 120.0F - req.ScreenY;
@@ -1031,7 +1485,78 @@ class AlbwRuntimeHooks {
 
         if (req.Kind == AlbwMenuActionKind::OpenWarp) {
             if (!hasMainSys) {
+                mOpenWarpDeferFrames = 0U;
+                mOpenWarpRetryCount = 0U;
+                shared.WarpRejected = true;
                 return branchOrig();
+            }
+            // 1. Wait if GameMgr world-pause is still releasing (e.g. fast tab
+            //    switch from Pause Menu -> Map -> Y) so TaskMainGame ticks.
+            uint32_t gm = 0U;
+            uint32_t sm = 0U;
+            uint8_t gmPaused = 0U;
+            if (readPauseManagers(gm, sm) &&
+                ReadU8(memory, gm + kGameMgrPausedOffset, gmPaused) && gmPaused != 0U) {
+                if (mOpenWarpDeferFrames < kOpenWarpMaxDeferFrames) {
+                    ++mOpenWarpDeferFrames;
+                    shared.Action = req;
+                } else {
+                    mOpenWarpDeferFrames = 0U;
+                    mOpenWarpRetryCount = 0U;
+                    shared.WarpRejected = true;
+                }
+                return branchOrig();
+            }
+            // 2. FieldMap only reads [FieldMap + 0x284] (WarpMap slide trigger)
+            //    in State 0 (ZoomOut) and State 7 (EndKinsta) -- NEVER in ZoomedIn
+            //    (State 2) or mid-zoom (States 1/3). Zoom FieldMap back to State 0
+            //    first so pressing Y from a zoomed map works on the very first press.
+            if (hasFieldMap) {
+                uint8_t zoomCur = kFieldMapZoomOutState;
+                if (ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) &&
+                    zoomCur != kFieldMapZoomOutState) {
+                    if (mOpenWarpDeferFrames >= kOpenWarpMaxDeferFrames) {
+                        mOpenWarpDeferFrames = 0U;
+                        mOpenWarpRetryCount = 0U;
+                        shared.WarpRejected = true;
+                        return branchOrig();
+                    }
+                    ++mOpenWarpDeferFrames;
+                    shared.Action = req;
+                    if (zoomCur == kFieldMapZoomedState && mBuild->FieldMapChangeStatePc != 0U) {
+                        (void)WriteHostU8(memory, fieldMap + kFieldMapDragFlagOffset, 0U);
+                        saveCaller();
+                        mMenuActionSaved.FieldMap = fieldMap;
+                        InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                                          MenuActionStep::AfterFieldMapChangeState,
+                                          fieldMap + kFieldMapStateMgrOffset,
+                                          kFieldMapZoomingOutState);
+                        return true;
+                    }
+                    return branchOrig();
+                }
+            }
+            // 3. Ensure MainSystem is in State 0 (Normal) before entering State 1
+            //    (Warp). If already in State 1 (Warp), we're done; if transitioning
+            //    from another state, defer cleanly until it settles.
+            uint8_t msCur = 0U;
+            if (ReadU8(memory, mainSys + kMainSystemStateCurOffset, msCur)) {
+                if (msCur == kMainSystemStateWarp) {
+                    mOpenWarpDeferFrames = 0U;
+                    mOpenWarpRetryCount = 0U;
+                    return branchOrig();
+                }
+                if (msCur != 0U) {
+                    if (mOpenWarpDeferFrames < kOpenWarpMaxDeferFrames) {
+                        ++mOpenWarpDeferFrames;
+                        shared.Action = req;
+                    } else {
+                        mOpenWarpDeferFrames = 0U;
+                        mOpenWarpRetryCount = 0U;
+                        shared.WarpRejected = true;
+                    }
+                    return branchOrig();
+                }
             }
             saveCaller();
             mMenuActionSaved.MainSystem = mainSys;
@@ -1073,6 +1598,70 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
+        if (req.Kind == AlbwMenuActionKind::OpenKinstaMap) {
+            uint8_t fmCur = 0xFFU;
+            uint8_t msStep = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, fmCur) ||
+                (fmCur != kFieldMapZoomOutState && fmCur != kFieldMapZoomedState) ||
+                !ReadU8(memory, mainSys + kMainSystemStepCurOffset, msStep) ||
+                (msStep != kMainSystemStepMap && msStep != kMainSystemStepTutorialKinsta)) {
+                return branchOrig();
+            }
+            if (msStep == kMainSystemStepMap) {
+                uint16_t dynType = 0xFFFFU;
+                uint32_t dynWidget = 0U;
+                uint8_t cur = 0U;
+                uint8_t nxt = 0U;
+                if (ReadU16(memory, uiMgr + kUiMgrDynamicWidgetTypeOffset, dynType) && dynType <= 1U &&
+                    ReadU32(memory, uiMgr + kUiMgrDynamicWidgetOffset, dynWidget) && IsValidHeapPtr(dynWidget) &&
+                    ReadU8(memory, dynWidget + kUiWidgetCurStateOffset, cur) &&
+                    ReadU8(memory, dynWidget + kUiWidgetNextStateOffset, nxt) &&
+                    (cur != 0U || nxt != 0U)) {
+                    return branchOrig();
+                }
+            }
+            (void)WriteHostU8(memory, fieldMap + kFieldMapDragFlagOffset, 0U);
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                              MenuActionStep::AfterFieldMapChangeState,
+                              fieldMap + kFieldMapStateMgrOffset, kFieldMapPrepareKinstaState);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::CloseKinstaMap) {
+            uint8_t fmCur = 0xFFU;
+            if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, fmCur) ||
+                (fmCur != kFieldMapStartKinstaState && fmCur != kFieldMapKinstaState)) {
+                return branchOrig();
+            }
+            saveCaller();
+            mMenuActionSaved.FieldMap = fieldMap;
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->FieldMapChangeStatePc,
+                              MenuActionStep::AfterFieldMapChangeState,
+                              fieldMap + kFieldMapStateMgrOffset, kFieldMapEndKinstaState);
+            return true;
+        }
+
+        if (req.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip) {
+            uint32_t skipBtn = 0U;
+            uint8_t skipCur = 0xFFU;
+            if (mBuild->SkipBtnChangeStatePc == 0U ||
+                !ReadU32(memory, uiMgr + kUiMgrSkipBtnOffset, skipBtn) || !IsValidHeapPtr(skipBtn) ||
+                !ReadU8(memory, skipBtn + kSkipBtnStateCurOffset, skipCur) ||
+                skipCur != kSkipBtnWaitState) {
+                return branchOrig();
+            }
+            saveCaller();
+            ++mStats.DirectMenuActions;
+            InvokeGuestHelper(state, nextPc, mBuild->SkipBtnChangeStatePc,
+                              MenuActionStep::AfterMainSystemWarp,
+                              skipBtn + kSkipBtnStateMgrOffset, kSkipBtnOutState);
+            return true;
+        }
+
         if (req.Kind == AlbwMenuActionKind::OpenQuitConfirm) {
             uint8_t openA = 1U;
             uint8_t openB = 1U;
@@ -1082,6 +1671,19 @@ class AlbwRuntimeHooks {
                 return branchOrig();
             }
             saveCaller();
+            uint32_t gm = 0U;
+            uint32_t sm = 0U;
+            if (mNativeWorldPaused && readPauseManagers(gm, sm)) {
+                // Release native item-menu world pause + 40% BGM duck in the
+                // exact same frame before opening PauseMenu caution so Title
+                // Screen BGM/SE play at full 100% volume with zero leaked frames.
+                mNativeWorldPaused = false;
+                mMenuActionSaved.GameMgr = gm;
+                mMenuActionSaved.SoundMgr = sm;
+                InvokeGuestHelper(state, nextPc, mBuild->GameMgrSetPausePc,
+                                  MenuActionStep::AfterQuitPrepUnpauseGame, gm, 0U);
+                return true;
+            }
             InvokeGuestHelper(state, nextPc, mBuild->PauseMenuCanTogglePc,
                               MenuActionStep::AfterPauseCanToggle, pauseMenu);
             return true;
@@ -1099,7 +1701,32 @@ class AlbwRuntimeHooks {
         case MenuActionStep::AfterPauseChangeToCaution:
         case MenuActionStep::AfterClosePauseMenu:
         case MenuActionStep::AfterDungeonMapResetFloor:
+        case MenuActionStep::AfterWorldPauseDone:
             RestoreMenuActionAndBranchOrig(state, nextPc);
+            return true;
+
+        case MenuActionStep::AfterEnterWorldPauseSnd:
+            InvokeGuestHelper(state, nextPc, mBuild->GameMgrSetPausePc,
+                              MenuActionStep::AfterWorldPauseDone,
+                              mMenuActionSaved.GameMgr, 1U);
+            return true;
+
+        case MenuActionStep::AfterExitWorldPauseGame:
+            InvokeGuestHelper(state, nextPc, mBuild->SoundMgrExitItemMenuPc,
+                              MenuActionStep::AfterWorldPauseDone,
+                              mMenuActionSaved.SoundMgr);
+            return true;
+
+        case MenuActionStep::AfterQuitPrepUnpauseGame:
+            InvokeGuestHelper(state, nextPc, mBuild->SoundMgrExitItemMenuPc,
+                              MenuActionStep::AfterQuitPrepUnduckSnd,
+                              mMenuActionSaved.SoundMgr);
+            return true;
+
+        case MenuActionStep::AfterQuitPrepUnduckSnd:
+            InvokeGuestHelper(state, nextPc, mBuild->PauseMenuCanTogglePc,
+                              MenuActionStep::AfterPauseCanToggle,
+                              mMenuActionSaved.PauseMenu);
             return true;
 
         case MenuActionStep::AfterOpenPauseMenu:
@@ -1131,13 +1758,26 @@ class AlbwRuntimeHooks {
             return true;
 
         case MenuActionStep::AfterCanOpenWarp: {
+            AlbwMenuShared& shared = detail::MenuShared();
             if (state.r[0] == 0U) {
+                if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map &&
+                    mOpenWarpRetryCount < kOpenWarpMaxRetryFrames) {
+                    ++mOpenWarpRetryCount;
+                    shared.Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+                } else {
+                    mOpenWarpDeferFrames = 0U;
+                    mOpenWarpRetryCount = 0U;
+                    shared.WarpRejected = true;
+                }
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
             uint32_t playerMgr = 0U;
             if (!ReadU32(memory, mBuild->PlayerMgrStaticPtr, playerMgr) ||
                 !IsValidHeapPtr(playerMgr)) {
+                mOpenWarpDeferFrames = 0U;
+                mOpenWarpRetryCount = 0U;
+                shared.WarpRejected = true;
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
@@ -1146,17 +1786,63 @@ class AlbwRuntimeHooks {
             return true;
         }
 
-        case MenuActionStep::AfterWarpIsAllowed:
+        case MenuActionStep::AfterWarpIsAllowed: {
+            AlbwMenuShared& shared = detail::MenuShared();
             if (state.r[0] == 0U) {
+                if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map &&
+                    mOpenWarpRetryCount < kOpenWarpMaxRetryFrames) {
+                    ++mOpenWarpRetryCount;
+                    shared.Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+                } else {
+                    mOpenWarpDeferFrames = 0U;
+                    mOpenWarpRetryCount = 0U;
+                    shared.WarpRejected = true;
+                }
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
+            mOpenWarpDeferFrames = 0U;
+            mOpenWarpRetryCount = 0U;
             ++mStats.DirectMenuActions;
             InvokeGuestHelper(state, nextPc, mBuild->MainSystemChangeStatePc,
-                              MenuActionStep::AfterMainSystemWarp,
+                              MenuActionStep::AfterOpenWarpStateChange,
                               mMenuActionSaved.MainSystem + kMainSystemStateMgrOffset,
                               kMainSystemStateWarp);
             return true;
+        }
+
+        case MenuActionStep::AfterOpenWarpStateChange: {
+            // MainSystem::cStep_WarpOpen (0x43d16c EUR) only waits 1 tick
+            // (int16 counter at MainSystem+0x174 < 1) before checking whether
+            // BellEvent is active and aborting back to State 0 if not. When
+            // PlayerMgr::tryUseBell queued Link_Bell (action 163), widen that
+            // signed 16-bit counter from 0 to -4 (5 ticks) so a 1-frame delay
+            // in PlayerAction/EventMgr never aborts Fast Travel on press #1.
+            uint8_t msState = 0U;
+            uint8_t msStep = 0U;
+            uint32_t playerMgr = 0U;
+            uint32_t playerAction = 0U;
+            uint32_t actionCtrl = 0U;
+            int16_t pendingAction = -2;
+            if (IsValidHeapPtr(mMenuActionSaved.MainSystem) &&
+                ReadU8(memory, mMenuActionSaved.MainSystem + kMainSystemStateCurOffset, msState) &&
+                msState == kMainSystemStateWarp &&
+                ReadU8(memory, mMenuActionSaved.MainSystem + kMainSystemStepCurOffset, msStep) &&
+                msStep == kMainSystemStepWarpOpen &&
+                ReadU32(memory, mBuild->PlayerMgrStaticPtr, playerMgr) && IsValidHeapPtr(playerMgr) &&
+                ReadU32(memory, playerMgr + kPlayerMgrActionOffset, playerAction) &&
+                IsValidHeapPtr(playerAction) &&
+                ReadU32(memory, playerAction + kPlayerActionCtrlOffset, actionCtrl) &&
+                IsValidHeapPtr(actionCtrl) &&
+                ReadS16(memory, actionCtrl + kPlayerActionCtrlPendingOffset, pendingAction) &&
+                pendingAction == kPlayerActionLinkBellId) {
+                (void)WriteHostU16(memory,
+                                   mMenuActionSaved.MainSystem + kMainSystemWarpOpenCounterOffset,
+                                   static_cast<uint16_t>(kWarpOpenGraceCounterInit));
+            }
+            RestoreMenuActionAndBranchOrig(state, nextPc);
+            return true;
+        }
 
         case MenuActionStep::AfterPauseCanToggle:
             if (state.r[0] == 0U) {
@@ -1233,6 +1919,7 @@ class AlbwRuntimeHooks {
         }
 
         // Record this trigger's requested (world, area) in our tiny recent window.
+        mLastPreloadTriggerTick = mPreloadTick;
         bool recorded = false;
         size_t oldestIdx = 0U;
         for (size_t i = 0U; i < mPreloadRecent.size(); ++i) {
@@ -1284,14 +1971,25 @@ class AlbwRuntimeHooks {
         bool Active = false;
         uint32_t Cam = 0U;
         uint32_t RenderCamMgr = 0U;
+        bool HasProjRM01 = false;
         bool HasProjRM10 = false;
         bool HasProjLM10 = false;
         bool HasProjLM01 = false;
         bool HasCullFar = false;
+        uint32_t ProjRM01Bits = 0U;
         uint32_t ProjRM10Bits = 0U;
         uint32_t ProjLM10Bits = 0U;
         uint32_t ProjLM01Bits = 0U;
         uint32_t CullFarBits = 0U;
+    };
+
+    struct GameCameraProjSavedState {
+        bool Active = false;
+        uint32_t Camera = 0U;
+        uint32_t AngleBits = 0U;
+        uint32_t SinBits = 0U;
+        uint32_t CosBits = 0U;
+        uint32_t TanBits = 0U;
     };
 
     struct PlayerContext {
@@ -1404,6 +2102,9 @@ class AlbwRuntimeHooks {
         const uint32_t cam = mFrustumSaved.Cam;
         const uint32_t r9 = mFrustumSaved.RenderCamMgr;
         if (IsValidHeapPtr(cam)) {
+            if (mFrustumSaved.HasProjRM01) {
+                (void)WriteU32(memory, cam + kCamProjRM01Offset, mFrustumSaved.ProjRM01Bits);
+            }
             if (mFrustumSaved.HasProjRM10) {
                 (void)WriteU32(memory, cam + kCamProjRM10Offset, mFrustumSaved.ProjRM10Bits);
             }
@@ -1464,10 +2165,24 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
-        // Pre-Cull: restore any stale saved state from an interrupted previous pass first
+        // Pre-Cull: RenderCameraMgr::setProjection has already copied this
+        // frame's scaled projection into RenderCameraStereo, so restore
+        // GameCamera::mProjection back to native FOV immediately.
+        if (mGameCameraProjSaved.Active) {
+            RestoreGameCameraProjection(memory);
+        }
+        // Restore any stale saved frustum state from an interrupted previous pass first
         // so values are never double-scaled.
         if (mFrustumSaved.Active) {
             RestoreFrustumSaved(memory, true);
+        }
+        // On a Path 2 camera cut / teleport (r8 == 0: dist > 0.5 or !mHasPrevCamPos),
+        // RenderCamMgr::calc runs its visibility pass BEFORE syncWhole updates
+        // buf[curIdx].wholeModelBuf, leaving actors outside the prior camera's
+        // frustum culled for 1 frame. Clear only entry[i].culled (+0x35) on the
+        // main-thread-exclusive buf[curIdx] (never valid/+0x34 or ready/+0x7C).
+        if (lr == mBuild->FrustumPath2PreLr && state.r[8] == 0U) {
+            ClearStaleWholeModelCullOnCameraCut(memory);
         }
         if (!mWidescreenFrustumEnabled) {
             ++mStats.FrustumPassthroughCalls;
@@ -1478,10 +2193,28 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
+        const float targetScale =
+            (std::isfinite(mActiveTargetZoom) && mActiveTargetZoom > 0.1F)
+                ? (1.0F / mActiveTargetZoom)
+                : 1.0F;
+        const float effectiveDistScale = std::max(mSmoothDistScale, targetScale);
         const bool zoomedOut = (mActiveTargetZoom < 0.999F) || (mSmoothDistScale > 1.005F);
-        const float horizFactor = kFrustumHorizFactor;
-        const float vertFactor = zoomedOut ? kFrustumVertFactorZoomedOut : kFrustumVertFactorNormal;
-        const float farFactor = zoomedOut ? kFrustumFarFactorZoomedOut : kFrustumFarFactorNormal;
+        const float extraOut = std::max(0.0F, effectiveDistScale - 1.0F);
+        // Camera zoom uses proportional FOV scaling (tan(fovy/2) *= effectiveDistScale),
+        // so both horizontal and vertical culling frustum planes must expand by at least
+        // the full effectiveDistScale (1.0 + extraOut) plus safety margin to prevent
+        // submesh culling along screen edges when zoomed out.
+        const float horizFactor =
+            zoomedOut ? std::max(kFrustumHorizFactor, kFrustumHorizFactor * (1.0F + extraOut * 1.25F))
+                      : kFrustumHorizFactor;
+        const float vertFactor =
+            zoomedOut ? std::max(kFrustumVertFactorZoomedOut,
+                                 kFrustumVertFactorNormal * (1.0F + extraOut * 1.35F))
+                      : kFrustumVertFactorNormal;
+        const float farFactor =
+            zoomedOut ? std::max(kFrustumFarFactorZoomedOut,
+                                 kFrustumFarFactorNormal * (1.0F + extraOut * 1.35F))
+                      : kFrustumFarFactorNormal;
 
         FrustumSavedState saved{};
         saved.Cam = cam;
@@ -1509,6 +2242,8 @@ class AlbwRuntimeHooks {
             }
         };
 
+        tryScaleField(cam + kCamProjRM01Offset, vertFactor, true,
+                      saved.HasProjRM01, saved.ProjRM01Bits);
         tryScaleField(cam + kCamProjRM10Offset, horizFactor, true,
                       saved.HasProjRM10, saved.ProjRM10Bits);
         tryScaleField(cam + kCamProjLM10Offset, horizFactor, true,
@@ -1534,8 +2269,10 @@ class AlbwRuntimeHooks {
         AlbwGuestSnapshot snapshot{};
         ++shared.Serial;
         if (!playerCtxValid) {
+            ReadCutsceneSkipState(memory, snapshot);
             shared.Snapshot = snapshot;
             shared.Request = {};
+            PublishDiagnosticMarkers(snapshot, shared);
             return;
         }
         const uint32_t slotY = ctx.PlayerData + kPlayerDataSlotRecordsOffset + kSlotRecordSize;
@@ -1616,6 +2353,7 @@ class AlbwRuntimeHooks {
         if (!ok) {
             shared.Snapshot = {};
             shared.Request = {};
+            PublishDiagnosticMarkers(shared.Snapshot, shared);
             return;
         }
         snapshot.PosX = std::bit_cast<float>(position[0]);
@@ -1624,6 +2362,7 @@ class AlbwRuntimeHooks {
         snapshot.Hp = ctx.Hp;
         snapshot.MaxHp = ctx.MaxHp;
         snapshot.PlayerValid = true;
+        snapshot.CanFastTravel = ReadCanFastTravel(memory, ctx);
         snapshot.EventActive = IsCutsceneOrEventActive(memory) || IsSpecialCameraActive(memory);
         uint32_t stageMgr = 0U;
         if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr)) {
@@ -1637,7 +2376,7 @@ class AlbwRuntimeHooks {
         }
 
         AlbwSlotRequest& request = shared.Request;
-        if (request.Pending) {
+        if (request.Pending && !mNativeWorldPaused && !shared.WantWorldPause) {
             const auto valid = [&snapshot](uint8_t item) noexcept {
                 return item == AlbwInv::kNone || (AlbwInv::Assignable(item) && snapshot.Owns(item));
             };
@@ -1669,6 +2408,83 @@ class AlbwRuntimeHooks {
         ReadUiNavigationState(memory, snapshot);
         UpdateZoomedFieldMapFollow(memory, snapshot, shared);
         shared.Snapshot = snapshot;
+        PublishDiagnosticMarkers(snapshot, shared);
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool ReadCanFastTravel(Memory& memory, const PlayerContext& ctx) const noexcept {
+        // Mirror ALBW's native PlayerMgr::tryUseBell (0x290490 EUR) + UiMgr::canOpenMenu
+        // so Fast Travel is hidden and disabled whenever Irene's Bell is blocked
+        // (swimming, wall-merged, mid-air, climbing, or during modal UI).
+        if (mBuild == nullptr || mBuild->PlayerMgrTryUseBellPc == 0U) {
+            return true;
+        }
+        uint32_t ldrIns = 0U;
+        if (!ReadU32(memory, mBuild->PlayerMgrTryUseBellPc + 0x20U, ldrIns) ||
+            (ldrIns & 0xFFFFF000U) != 0xE59F1000U) {
+            // Host unit-test memory without guest code image: default to allowed.
+            return true;
+        }
+        const uint32_t litAddr = mBuild->PlayerMgrTryUseBellPc + 0x28U + (ldrIns & 0xFFFU);
+        uint32_t actionTableAddr = 0U;
+        if (!ReadU32(memory, litAddr, actionTableAddr) || actionTableAddr < 0x00100000U) {
+            return true;
+        }
+        uint8_t canUseBell = 0U;
+        if (!ReadU8(memory, ctx.PlayerAction + 0xCEU, canUseBell) || canUseBell == 0U) {
+            return false;
+        }
+        int16_t actionId = 0;
+        if (!ReadS16(memory, ctx.PlayerAction + kPlayerActionIdOffset, actionId) || actionId < 0) {
+            return false;
+        }
+        uint32_t actionFlags = 0U;
+        if (!ReadU32(memory, actionTableAddr + (static_cast<uint32_t>(actionId) << 4U) + 4U, actionFlags) ||
+            (actionFlags & 0x10000U) == 0U) {
+            return false;
+        }
+        uint32_t groundObj = 0U;
+        if (!ReadU32(memory, ctx.PlayerAction + 0x1CU, groundObj) || !IsValidHeapPtr(groundObj)) {
+            return false;
+        }
+        uint8_t groundFlags = 0U;
+        uint8_t groundAlt = 0U;
+        if (!ReadU8(memory, groundObj + 0x324U, groundFlags) ||
+            !ReadU8(memory, groundObj + 0x168U, groundAlt) ||
+            ((groundFlags & 0x09U) == 0U && groundAlt == 0U)) {
+            return false;
+        }
+        if (mBuild->UiMgrStaticPtr != 0U) {
+            uint32_t uiMgr = 0U;
+            if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr)) {
+                uint32_t blocker = 0U;
+                if (ReadU32(memory, uiMgr + 0xA0U, blocker) && IsValidHeapPtr(blocker)) {
+                    uint8_t s0 = 0U;
+                    uint8_t s1 = 0U;
+                    if (ReadU8(memory, blocker + 13U, s0) && ReadU8(memory, blocker + 14U, s1) &&
+                        (s0 != 0U || s1 != 0U)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    template <typename Memory>
+    void ReadCutsceneSkipState(Memory& memory, AlbwGuestSnapshot& snapshot) const noexcept {
+        if (mBuild->UiMgrStaticPtr == 0U) {
+            return;
+        }
+        uint32_t uiMgr = 0U;
+        uint32_t skipBtn = 0U;
+        uint8_t skipCur = 0U;
+        if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr) &&
+            ReadU32(memory, uiMgr + kUiMgrSkipBtnOffset, skipBtn) && IsValidHeapPtr(skipBtn) &&
+            ReadU8(memory, skipBtn + kSkipBtnStateCurOffset, skipCur)) {
+            snapshot.CutsceneSkipActive = (skipCur >= 1U && skipCur <= kSkipBtnOutState);
+            snapshot.CutsceneSkipWaiting = (skipCur == kSkipBtnWaitState);
+        }
     }
 
     template <typename Memory>
@@ -1676,6 +2492,7 @@ class AlbwRuntimeHooks {
         if (mBuild->UiMgrStaticPtr == 0U) {
             return;
         }
+        ReadCutsceneSkipState(memory, snapshot);
         uint32_t uiMgr = 0U;
         if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr)) {
             return;
@@ -1693,8 +2510,12 @@ class AlbwRuntimeHooks {
             ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
             ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
             ReadU8(memory, pauseMenu + kPauseMenuStateCurOffset, pState) &&
-            (openA != 0U || openB != 0U) && (pState == 5U || pState == 6U)) {
-            snapshot.QuitCautionActive = true;
+            (openA != 0U || openB != 0U)) {
+            snapshot.PauseMenuActive = true;
+            snapshot.PauseMenuClosing = (pState == 7U);
+            if (pState == 5U || pState == 6U) {
+                snapshot.QuitCautionActive = true;
+            }
         }
         // MainSystem Warp state & exact FieldMap->mapPane transform for pixel-locked minimap centring.
         // Note: StateMgr+0x04 (+0x78) is mCurState; +0x05 (+0x79) is mPrevState (never check +0x79!).
@@ -1705,6 +2526,81 @@ class AlbwRuntimeHooks {
         uint8_t msCur = 0U;
         if (ReadU8(memory, mainSys + kMainSystemStateCurOffset, msCur)) {
             snapshot.WarpActive = (msCur == kMainSystemStateWarp);
+        }
+        uint8_t msStep = 0U;
+        if (ReadU8(memory, mainSys + kMainSystemStepCurOffset, msStep)) {
+            snapshot.MainSystemStep = msStep;
+            snapshot.ItemTutorialActive = (msStep == kMainSystemStepTutorial);
+            snapshot.KinstaTutorialActive = (msStep == kMainSystemStepTutorialKinsta);
+        }
+        // Check active dynamic KMapLight (4) / KMapDark (5) widget on UiMgr.
+        {
+            uint16_t dynType = 0U;
+            uint32_t dynWidget = 0U;
+            uint8_t cur = 0U;
+            uint8_t nxt = 0U;
+            if (ReadU16(memory, uiMgr + kUiMgrDynamicWidgetTypeOffset, dynType) &&
+                (dynType == kUiMgrDynamicWidgetKMapLight || dynType == kUiMgrDynamicWidgetKMapDark) &&
+                ReadU32(memory, uiMgr + kUiMgrDynamicWidgetOffset, dynWidget) &&
+                IsValidHeapPtr(dynWidget) &&
+                ReadU8(memory, dynWidget + kUiWidgetCurStateOffset, cur) &&
+                ReadU8(memory, dynWidget + kUiWidgetNextStateOffset, nxt) &&
+                (cur != 0U || nxt != 0U)) {
+                snapshot.KinstaMapActive = true;
+                snapshot.KinstaMapOpen = true;
+            }
+        }
+        // Upper-screen Gm_SelectWarpPointT dynamic widget (UiMgr + 0x70, type 3
+        // at +0x74): read unconditionally so WarpTopUiActive stays true through
+        // every exit slide-out frame and WarpDestinationName carries the live
+        // localized Weather Vane title.
+        {
+            uint16_t topDynType = 0U;
+            uint32_t warpTop = 0U;
+            if (ReadU16(memory, uiMgr + kUiMgrTopDynamicWidgetTypeOffset, topDynType) &&
+                topDynType == kUiMgrTopDynamicWidgetSelectWarpPoint &&
+                ReadU32(memory, uiMgr + kUiMgrTopDynamicWidgetOffset, warpTop) &&
+                IsValidHeapPtr(warpTop)) {
+                uint8_t topCur = 0U;
+                uint8_t topNxt = 0U;
+                if (ReadU8(memory, warpTop + kUiWidgetCurStateOffset, topCur) &&
+                    ReadU8(memory, warpTop + kUiWidgetNextStateOffset, topNxt)) {
+                    snapshot.WarpTopUiActive = (topCur != 0U || topNxt != 0U);
+                }
+                auto readWarpUtf16 = [&](uint32_t ptrOff) -> std::string {
+                    uint32_t strPtr = 0U;
+                    if (!ReadU32(memory, warpTop + ptrOff, strPtr) || !IsValidHeapPtr(strPtr)) {
+                        return {};
+                    }
+                    std::string out;
+                    out.reserve(48U);
+                    for (uint32_t idx = 0U; idx < 63U; ++idx) {
+                        uint16_t unit = 0U;
+                        if (!ReadU16(memory, strPtr + idx * 2U, unit) || unit == 0U) {
+                            break;
+                        }
+                        if (unit == 0x000AU || unit == 0x000DU) {
+                            out.push_back(' ');
+                            continue;
+                        }
+                        StarboardCtr::AppendNormalizedMsbtUnit(out, unit);
+                    }
+                    while (!out.empty() && out.back() == ' ') {
+                        out.pop_back();
+                    }
+                    return out;
+                };
+                std::string name = readWarpUtf16(kWarpTopUiNamePtrOffset);
+                if (name.empty()) {
+                    name = readWarpUtf16(kWarpTopUiAltNamePtrOffset);
+                }
+                if (!name.empty()) {
+                    const size_t n = std::min(name.size(), snapshot.WarpDestinationName.size() - 1U);
+                    std::copy_n(name.data(), n, snapshot.WarpDestinationName.data());
+                    snapshot.WarpDestinationName[n] = '\0';
+                    snapshot.WarpDestinationNameLen = static_cast<uint8_t>(n);
+                }
+            }
         }
         if (snapshot.WarpActive) {
             uint16_t dynType = 0U;
@@ -1725,8 +2621,155 @@ class AlbwRuntimeHooks {
                 // returns seamlessly to our Native Map with zero prompt flash.
                 int16_t selectedVane = -1;
                 (void)ReadS16(memory, warpMap + kWarpMapSelectedVaneOffset, selectedVane);
+                snapshot.WarpSelectedVane = selectedVane;
+                uint32_t unlockedVanes = 0U;
+                if (ReadU32(memory, warpMap + kWarpMapUnlockedCountOffset, unlockedVanes) &&
+                    unlockedVanes <= 13U) {
+                    snapshot.WarpUnlockedCount = static_cast<uint8_t>(unlockedVanes);
+                }
                 snapshot.WarpConfirmActive =
                     (warpSub == 3U && selectedVane >= 0) || warpSub == 5U || warpSub == 6U;
+                const auto readVaneScreen = [&](uint32_t vaneIdx, float& outX, float& outY,
+                                                float* outWx, float* outWz) noexcept -> bool {
+                    if (vaneIdx >= 13U) {
+                        return false;
+                    }
+                    uint32_t iconPtr = 0U;
+                    uint32_t lxBits = 0U;
+                    uint32_t lyBits = 0U;
+                    if (!ReadU32(memory, warpMap + kWarpMapIconsArrayOffset + vaneIdx * 4U, iconPtr) ||
+                        !IsValidHeapPtr(iconPtr) ||
+                        !ReadU32(memory, iconPtr + kWarpPointIconLayoutXOffset, lxBits) ||
+                        !ReadU32(memory, iconPtr + kWarpPointIconLayoutYOffset, lyBits)) {
+                        return false;
+                    }
+                    const float sx = 160.0F + std::bit_cast<float>(lxBits);
+                    const float sy = 120.0F - std::bit_cast<float>(lyBits);
+                    if (!std::isfinite(sx) || !std::isfinite(sy) ||
+                        sx < 30.0F || sx > 280.0F || sy < 16.0F || sy > 202.0F) {
+                        return false;
+                    }
+                    outX = sx;
+                    outY = sy;
+                    if (outWx != nullptr && outWz != nullptr) {
+                        uint32_t wxBits = 0U;
+                        uint32_t wzBits = 0U;
+                        if (ReadU32(memory, iconPtr + kWarpPointIconWorldPosOffset, wxBits) &&
+                            ReadU32(memory, iconPtr + kWarpPointIconWorldPosOffset + 8U, wzBits)) {
+                            *outWx = std::bit_cast<float>(wxBits);
+                            *outWz = std::bit_cast<float>(wzBits);
+                        }
+                    }
+                    return true;
+                };
+                float fx = 0.0F;
+                float fy = 0.0F;
+                if (selectedVane >= 0 && selectedVane < 13 &&
+                    readVaneScreen(static_cast<uint32_t>(selectedVane), fx, fy, nullptr, nullptr)) {
+                    snapshot.WarpFocusValid = true;
+                    snapshot.WarpFocusX = fx;
+                    snapshot.WarpFocusY = fy;
+                } else if (snapshot.WarpUnlockedCount > 0U) {
+                    const bool hasLinkPos = snapshot.PlayerValid &&
+                                            std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ);
+                    float bestDistSq = 1.0e30F;
+                    for (uint32_t k = 0U; k < snapshot.WarpUnlockedCount; ++k) {
+                        uint32_t idx = 0U;
+                        if (!ReadU32(memory, warpMap + kWarpMapSortedIndicesOffset + k * 4U, idx)) {
+                            continue;
+                        }
+                        float vx = 0.0F;
+                        float vy = 0.0F;
+                        float wx = 0.0F;
+                        float wz = 0.0F;
+                        if (!readVaneScreen(idx, vx, vy, &wx, &wz)) {
+                            continue;
+                        }
+                        if (!hasLinkPos || !std::isfinite(wx) || !std::isfinite(wz)) {
+                            if (!snapshot.WarpFocusValid) {
+                                snapshot.WarpFocusValid = true;
+                                snapshot.WarpFocusX = vx;
+                                snapshot.WarpFocusY = vy;
+                            }
+                            continue;
+                        }
+                        const float dx = wx - snapshot.PosX;
+                        const float dz = wz - snapshot.PosZ;
+                        const float d2 = dx * dx + dz * dz;
+                        if (!snapshot.WarpFocusValid || d2 < bestDistSq) {
+                            bestDistSq = d2;
+                            snapshot.WarpFocusValid = true;
+                            snapshot.WarpFocusX = vx;
+                            snapshot.WarpFocusY = vy;
+                        }
+                    }
+                }
+            }
+        }
+        // Exact Link lower-screen [0..320] x [0..240] position from DungeonMap->mIcons[0]
+        // (DungeonIcon::updatePos) so the dungeon circular minimap stays pixel-locked
+        // on Link across every room and floor of every dungeon.
+        if (AlbwIsDungeon(snapshot.World) && mBuild->DungeonMapVtable != 0U) {
+            const uint32_t iconVt = mBuild->DungeonMapVtable + kDungeonIconVtableDelta;
+            for (const uint32_t slotOff : kMainSystemDungeonMapSlotOffsets) {
+                uint32_t dm = 0U;
+                uint32_t dmVt = 0U;
+                if (!ReadU32(memory, mainSys + slotOff, dm) || !IsValidHeapPtr(dm) ||
+                    !ReadU32(memory, dm, dmVt) || dmVt != mBuild->DungeonMapVtable) {
+                    continue;
+                }
+                uint8_t isActive = 0U;
+                uint32_t dmFlags = 0U;
+                int32_t iconCount = 0;
+                uint32_t iconBuf = 0U;
+                uint32_t linkIcon = 0U;
+                uint32_t liVt = 0U;
+                if (!ReadU8(memory, dm + kDungeonMapActiveOffset, isActive) || isActive == 0U ||
+                    !ReadU32(memory, dm + kDungeonMapWidgetFlagsOffset, dmFlags) ||
+                    (dmFlags & 0x14U) != 0U ||
+                    !ReadS32(memory, dm + kDungeonMapIconsCountOffset, iconCount) || iconCount <= 0 ||
+                    !ReadU32(memory, dm + kDungeonMapIconsBufferOffset, iconBuf) || !IsValidHeapPtr(iconBuf) ||
+                    !ReadU32(memory, iconBuf, linkIcon) || !IsValidHeapPtr(linkIcon) ||
+                    !ReadU32(memory, linkIcon, liVt) || liVt != iconVt) {
+                    break;
+                }
+                uint8_t iconType = 0xFFU;
+                uint8_t iCur = 0U;
+                uint8_t iNxt = 0U;
+                uint32_t iFlags = 0U;
+                uint32_t mxBits = 0U;
+                uint32_t mzBits = 0U;
+                uint32_t oxBits = 0U;
+                uint32_t oyBits = 0U;
+                uint32_t scBits = 0U;
+                if (ReadU8(memory, linkIcon + kDungeonIconTypeOffset, iconType) && iconType <= 3U &&
+                    ReadU8(memory, linkIcon + kUiWidgetCurStateOffset, iCur) &&
+                    ReadU8(memory, linkIcon + kUiWidgetNextStateOffset, iNxt) &&
+                    !(iCur == 0U && iNxt == 0U) &&
+                    ReadU32(memory, linkIcon + kDungeonMapWidgetFlagsOffset, iFlags) &&
+                    (iFlags & 0x02U) != 0U && (iFlags & 0x14U) == 0U &&
+                    ReadU32(memory, linkIcon + kDungeonIconMapXOffset, mxBits) &&
+                    ReadU32(memory, linkIcon + kDungeonIconMapZOffset, mzBits) &&
+                    ReadU32(memory, linkIcon + kDungeonIconOriginXOffset, oxBits) &&
+                    ReadU32(memory, linkIcon + kDungeonIconOriginYOffset, oyBits) &&
+                    ReadU32(memory, linkIcon + kDungeonIconScaleOffset, scBits)) {
+                    const float mapX = std::bit_cast<float>(mxBits);
+                    const float mapZ = std::bit_cast<float>(mzBits);
+                    const float originX = std::bit_cast<float>(oxBits);
+                    const float originY = std::bit_cast<float>(oyBits);
+                    const float scale = std::bit_cast<float>(scBits);
+                    const float screenX = 160.0F + (originX + mapX * scale);
+                    const float screenY = 120.0F - (originY - mapZ * scale);
+                    if (std::isfinite(screenX) && std::isfinite(screenY) &&
+                        std::isfinite(scale) && scale > 0.05F && scale < 4.0F &&
+                        screenX >= 60.0F && screenX <= 260.0F &&
+                        screenY >= 15.0F && screenY <= 210.0F) {
+                        snapshot.DungeonPlayerValid = true;
+                        snapshot.DungeonPlayerX = screenX;
+                        snapshot.DungeonPlayerY = screenY;
+                    }
+                }
+                break;
             }
         }
         if (mBuild->FieldMapVtable == 0U) {
@@ -1739,8 +2782,32 @@ class AlbwRuntimeHooks {
             return;
         }
         uint8_t zoomCur = 0xFFU;
-        if (ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) && zoomCur <= kFieldMapZoomingOutState) {
-            snapshot.MapZoomState = zoomCur;
+        if (ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur)) {
+            if (zoomCur <= kFieldMapZoomingOutState) {
+                snapshot.MapZoomState = zoomCur;
+            } else if (zoomCur >= kFieldMapPrepareKinstaState && zoomCur <= kFieldMapEndKinstaState) {
+                snapshot.KinstaMapActive = true;
+                if (zoomCur == kFieldMapKinstaState) {
+                    snapshot.KinstaMapOpen = true;
+                }
+            }
+        }
+        uint8_t kinstaTut = 0U;
+        if (ReadU8(memory, fieldMap + kFieldMapKinstaTutorialFlagOffset, kinstaTut) && kinstaTut != 0U) {
+            snapshot.KinstaTutorialActive = true;
+        }
+        uint32_t mapSwitch = 0U;
+        uint32_t switchBtn = 0U;
+        uint16_t switchFlags = 0U;
+        if (ReadU32(memory, fieldMap + kFieldMapSwitchOffset, mapSwitch) && IsValidHeapPtr(mapSwitch) &&
+            ReadU32(memory, mapSwitch + kFieldMapSwitchBtnPtrOffset, switchBtn) && IsValidHeapPtr(switchBtn) &&
+            ReadU16(memory, switchBtn + kFieldMapSwitchFlagsOffset, switchFlags) &&
+            (switchFlags & kFieldMapSwitchEnabledBit) != 0U) {
+            snapshot.MapSwitchAvailable = true;
+            uint8_t peeking = 0U;
+            if (ReadU8(memory, fieldMap + kFieldMapSwitchPeekingOffset, peeking) && peeking != 0U) {
+                snapshot.MapSwitchPeeking = true;
+            }
         }
         if (!AlbwIsOverworld(snapshot.World) || snapshot.WarpActive) {
             return;
@@ -1845,7 +2912,63 @@ class AlbwRuntimeHooks {
 
     // Keeps the game's zoomed-in overworld FieldMap centred smoothly on Link
     // while the native menu is closed, eliminating zoomed minimap boundary
-    // cut-offs without injecting any synthetic touch or button input.
+    // cut-offs and Kakariko center snaps without injecting any synthetic input.
+    template <typename Memory>
+    void ApplyZoomedFieldMapFollowTo(Memory& memory, uint32_t fieldMap,
+                                     float posX, float posZ) const noexcept {
+        uint8_t zoomCur = 0U;
+        if (!ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur)) {
+            return;
+        }
+        // StateMgr+0x04 (+0x15C) is mCurState; +0x05 (+0x15D) is mPrevState.
+        // Leave zoomingOut (state 3) untouched so ALBW's native smooth 24-frame
+        // ease returns mapPane->pos to (0,0) in exact lockstep with its BFLAN
+        // 512->256 scale curve.
+        const bool zoomingIn = (zoomCur == kFieldMapZoomingInState);
+        const bool zoomedSteady = (zoomCur == kFieldMapZoomedState);
+        if (!zoomingIn && !zoomedSteady) {
+            return;
+        }
+        uint32_t curXBits = 0U;
+        uint32_t curYBits = 0U;
+        if (!ReadU32(memory, fieldMap + kFieldMapPanTargetXOffset, curXBits) ||
+            !ReadU32(memory, fieldMap + kFieldMapPanTargetYOffset, curYBits)) {
+            return;
+        }
+        const float curX = std::bit_cast<float>(curXBits);
+        const float curY = std::bit_cast<float>(curYBits);
+        if (!std::isfinite(curX) || !std::isfinite(curY) ||
+            std::fabs(curX) > kFieldMapPanLimit + 2.0F || std::fabs(curY) > kFieldMapPanLimit + 2.0F) {
+            return;
+        }
+        // Floor to exact integer pixels matching FieldMap::computePanTarget and
+        // FieldMap::updatePan. Never write mapPane (+0x21C)->pos directly:
+        // FieldMap::updatePan compares mapPane->pos against floor(PanCur) and
+        // skips updating mapPane2 (+0x220) and NW4C dirty bits (pane+0x44|=0x10,
+        // layout+0x70|=0x02, fieldMap+0x295=1) if they already match.
+        const float targetX = std::floor(std::clamp(posX * -kFieldMapWorldToPanScale,
+                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
+        const float targetY = std::floor(std::clamp(posZ * kFieldMapWorldToPanScale,
+                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
+        const uint32_t nextXBits = std::bit_cast<uint32_t>(targetX);
+        const uint32_t nextYBits = std::bit_cast<uint32_t>(targetY);
+        if (zoomingIn) {
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
+            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
+            return;
+        }
+        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, nextXBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartXOffset, nextXBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapPanStartYOffset, nextYBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapZoomFramesOffset, zeroBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
+        (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
+    }
+
     template <typename Memory>
     void UpdateZoomedFieldMapFollow(Memory& memory, AlbwGuestSnapshot& snapshot,
                                     const AlbwMenuShared& shared) const noexcept {
@@ -1864,55 +2987,111 @@ class AlbwRuntimeHooks {
             !ReadU32(memory, fieldMap, vtable) || vtable != mBuild->FieldMapVtable) {
             return;
         }
-        uint8_t zoomCur = 0U;
-        if (!ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur)) {
+        ApplyZoomedFieldMapFollowTo(memory, fieldMap, snapshot.PosX, snapshot.PosZ);
+    }
+
+    // Patches FieldMap::vtable[3] (FieldMap::calc) so zoomed overworld pan is
+    // re-centered on Link right after base::calc (state_1_calc/state_2_calc) and
+    // right before FieldMap::updatePan commits both map panes + NW4C dirty bits.
+    // Neutralizes ALBW's hardcoded Kakariko Village center snap on frame 0 before
+    // any lower-screen draw ever observes it.
+    template <typename Memory>
+    void PatchFieldMapCalcHook(Memory& memory) noexcept {
+        if (mBuild == nullptr || mBuild->FieldMapVtable == 0U) {
             return;
         }
-        // StateMgr+0x04 (+0x15C) is mCurState; +0x05 (+0x15D) is mPrevState.
-        const bool zoomingIn = (zoomCur == kFieldMapZoomingInState);
-        const bool zoomedSteady = (zoomCur == kFieldMapZoomedState);
-        if (!zoomingIn && !zoomedSteady) {
-            return;
+        const uint32_t slotAddr = mBuild->FieldMapVtable + 0x0CU;
+        uint32_t origPc = mFieldMapCalcOrigPc != 0U ? mFieldMapCalcOrigPc : mBuild->FieldMapCalcOrigPc;
+        if (origPc == 0U) {
+            uint32_t cur = 0U;
+            if (!ReadU32(memory, slotAddr, cur) || cur == 0U || cur == kFieldMapCalcHookPc) {
+                return;
+            }
+            origPc = cur;
         }
-        uint32_t curXBits = 0U;
-        uint32_t curYBits = 0U;
-        if (!ReadU32(memory, fieldMap + kFieldMapPanTargetXOffset, curXBits) ||
-            !ReadU32(memory, fieldMap + kFieldMapPanTargetYOffset, curYBits)) {
-            return;
+        if (mFieldMapBaseCalcPc == 0U) {
+            uint32_t w0 = 0U;
+            uint32_t w1 = 0U;
+            uint32_t w2 = 0U;
+            uint32_t w3 = 0U;
+            // Verify exact ARM32 FieldMap::calc prologue:
+            //   push {r4, lr} ; mov r4, r0 ; bl base::calc ; vldr s5, [r4, #0x260]
+            if (!ReadU32(memory, origPc, w0) || w0 != 0xE92D4010U ||
+                !ReadU32(memory, origPc + 4U, w1) || w1 != 0xE1A04000U ||
+                !ReadU32(memory, origPc + 8U, w2) || (w2 & 0xFF000000U) != 0xEB000000U ||
+                !ReadU32(memory, origPc + 12U, w3) || w3 != 0xEDD42A98U) {
+                return;
+            }
+            int32_t imm = static_cast<int32_t>(w2 & 0x00FFFFFFU);
+            if ((imm & 0x00800000) != 0) {
+                imm -= 0x01000000;
+            }
+            const uint32_t baseCalcPc = origPc + 16U + static_cast<uint32_t>(imm << 2);
+            if (baseCalcPc < 0x00100000U || baseCalcPc >= 0x01000000U) {
+                return;
+            }
+            mFieldMapCalcOrigPc = origPc;
+            mFieldMapBaseCalcPc = baseCalcPc;
         }
-        const float curX = std::bit_cast<float>(curXBits);
-        const float curY = std::bit_cast<float>(curYBits);
-        if (!std::isfinite(curX) || !std::isfinite(curY) ||
-            std::fabs(curX) > kFieldMapPanLimit + 2.0F || std::fabs(curY) > kFieldMapPanLimit + 2.0F) {
-            return;
+        PatchSlotIfMatched(memory, slotAddr, mFieldMapCalcOrigPc, kFieldMapCalcHookPc,
+                           true, mStats.FieldMapCalcHookPatched);
+    }
+
+    template <typename GuestState, typename Memory>
+    bool ExecuteFieldMapCalcHook(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        if (mFieldMapCalcOrigPc == 0U || mFieldMapBaseCalcPc == 0U) {
+            return false;
         }
-        const float targetX = std::floor(std::clamp(snapshot.PosX * -kFieldMapWorldToPanScale,
-                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
-        const float targetY = std::floor(std::clamp(snapshot.PosZ * kFieldMapWorldToPanScale,
-                                                    -kFieldMapPanLimit, kFieldMapPanLimit));
-        if (zoomingIn) {
-            // Keep zoom-in pan destination locked onto Link while running.
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, std::bit_cast<uint32_t>(targetX));
-            (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, std::bit_cast<uint32_t>(targetY));
-            return;
+        // Emulate `push {r4, lr}; mov r4, r0; bl base::calc` with lr set to
+        // kFieldMapCalcPostBasePc so FieldMap::updatePan unwinds via `pop {r4, pc}`.
+        if (state.r[13] < 0x00100008U) {
+            *nextPc = mFieldMapCalcOrigPc;
+            return true;
         }
-        // Track Link directly every frame with zero lag or deadzone so the
-        // zoomed map never freezes and snaps; DrawMinimapWhole reads the exact
-        // rendered mapPane quad centre from LowerMarks to eliminate 1-frame
-        // guest-vs-render phase jitter.
-        const uint32_t nextXBits = std::bit_cast<uint32_t>(targetX);
-        const uint32_t nextYBits = std::bit_cast<uint32_t>(targetY);
-        const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
-        (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
-        (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
-        (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurXOffset, nextXBits);
-        (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
-        (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
-        (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
-        if (snapshot.MapPaneValid) {
-            snapshot.MapPanePosX = targetX;
-            snapshot.MapPanePosY = targetY;
+        const uint32_t newSp = state.r[13] - 8U;
+        if (!WriteHostU32(memory, newSp, state.r[4]) ||
+            !WriteHostU32(memory, newSp + 4U, state.r[14])) {
+            *nextPc = mFieldMapCalcOrigPc;
+            return true;
         }
+        state.r[13] = newSp;
+        state.r[4] = state.r[0];
+        state.r[14] = kFieldMapCalcPostBasePc;
+        *nextPc = mFieldMapBaseCalcPc;
+        return true;
+    }
+
+    template <typename GuestState, typename Memory>
+    bool ExecuteFieldMapCalcPostBase(GuestState& state, Memory& memory, uint32_t* nextPc) noexcept {
+        if (mFieldMapCalcOrigPc == 0U) {
+            return false;
+        }
+        const uint32_t fieldMap = state.r[4];
+        const AlbwMenuShared& shared = detail::MenuShared();
+        if (!shared.Menu.Open && !IsNonMainGameTask(memory) && IsValidHeapPtr(fieldMap)) {
+            uint32_t vtable = 0U;
+            uint32_t stageMgr = 0U;
+            uint8_t worldRaw = 0xFFU;
+            PlayerContext ctx{};
+            if (ReadU32(memory, fieldMap, vtable) && vtable == mBuild->FieldMapVtable &&
+                ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+                ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldRaw) &&
+                AlbwIsOverworld(static_cast<int8_t>(worldRaw)) &&
+                ReadValidPlayerContext(memory, ctx)) {
+                uint32_t pxBits = 0U;
+                uint32_t pzBits = 0U;
+                if (ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset, pxBits) &&
+                    ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + 8U, pzBits)) {
+                    const float px = std::bit_cast<float>(pxBits);
+                    const float pz = std::bit_cast<float>(pzBits);
+                    if (std::isfinite(px) && std::isfinite(pz)) {
+                        ApplyZoomedFieldMapFollowTo(memory, fieldMap, px, pz);
+                    }
+                }
+            }
+        }
+        *nextPc = mFieldMapCalcOrigPc + 12U;
+        return true;
     }
 
     template <typename Memory>
@@ -1975,6 +3154,104 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    [[nodiscard]] bool ReadOverworldStageWorld(Memory& memory, int8_t& outWorld,
+                                               int32_t* outAreaId = nullptr) const noexcept {
+        uint32_t stageMgr = 0U;
+        if (!ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) || !IsValidHeapPtr(stageMgr)) {
+            return false;
+        }
+        uint8_t worldByte = 0xFFU;
+        if (!ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldByte)) {
+            return false;
+        }
+        const auto world = static_cast<int8_t>(worldByte);
+        if (!AlbwIsOverworld(world)) {
+            return false;
+        }
+        outWorld = world;
+        if (outAreaId != nullptr) {
+            int32_t area = -1;
+            if (ReadS32(memory, stageMgr + kStageMgrAreaOffset, area)) {
+                *outAreaId = area;
+            } else {
+                *outAreaId = -1;
+            }
+        }
+        return true;
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool IsDedicatedDemoWorld(Memory& memory) const noexcept {
+        if (mBuild == nullptr) {
+            return false;
+        }
+        uint32_t stageMgr = 0U;
+        uint8_t worldByte = 0xFFU;
+        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+            ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldByte)) {
+            const auto world = static_cast<int8_t>(worldByte);
+            return world == 8 || world == 38;
+        }
+        return false;
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool IsOverworldStage(Memory& memory) const noexcept {
+        int8_t world = -1;
+        return ReadOverworldStageWorld(memory, world);
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool IsNonMainGameTask(Memory& memory) const noexcept {
+        if (mBuild == nullptr || mBuild->UiMgrStaticPtr == 0U) {
+            return false;
+        }
+        uint32_t uiMgr = 0U;
+        if (!ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) || !IsValidHeapPtr(uiMgr)) {
+            return false;
+        }
+        uint32_t mainSys = 0U;
+        return ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) &&
+               !IsValidHeapPtr(mainSys);
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool IsTitleFileSelectOrDemo(Memory& memory) const noexcept {
+        if (mBuild == nullptr) {
+            return false;
+        }
+        uint32_t stageMgr = 0U;
+        if (ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr)) {
+            uint8_t worldByte = 0xFFU;
+            if (ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldByte)) {
+                const auto world = static_cast<int8_t>(worldByte);
+                // StageMgr scene IDs 8 (Demo) and 38 (TestDemo) are dedicated
+                // scripted cutscenes that should always keep native framing.
+                if (world == 8 || world == 38) {
+                    return true;
+                }
+            }
+        }
+        if (IsNonMainGameTask(memory)) {
+            return true;
+        }
+        if (mBuild->UiMgrStaticPtr != 0U) {
+            uint32_t uiMgr = 0U;
+            uint32_t mainSys = 0U;
+            uint8_t cur = 0U;
+            uint8_t nxt = 0U;
+            if (ReadU32(memory, mBuild->UiMgrStaticPtr, uiMgr) && IsValidHeapPtr(uiMgr) &&
+                ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) && IsValidHeapPtr(mainSys) &&
+                ReadU8(memory, mainSys + kUiWidgetCurStateOffset, cur) &&
+                ReadU8(memory, mainSys + kUiWidgetNextStateOffset, nxt) &&
+                cur == 0U && nxt == 0U) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    template <typename Memory>
     [[nodiscard]] bool IsOctoballDerbyStage(Memory& memory) const noexcept {
         uint32_t stageMgr = 0U;
         if (!ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) || !IsValidHeapPtr(stageMgr)) {
@@ -1992,12 +3269,11 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
-    [[nodiscard]] bool IsWallMergeActive(Memory& memory, uint32_t camera) const noexcept {
-        uint32_t camMergeFlag = 0U;
-        if (ReadU32(memory, camera + kGameCameraWallMergeFlagOffset, camMergeFlag) &&
-            camMergeFlag != 0U) {
-            return true;
-        }
+    [[nodiscard]] bool IsWallMergeActive(Memory& memory, uint32_t /*camera*/) const noexcept {
+        // Matches ALBW's native wall-merge state helpers (verified identical
+        // across EU/NA/JP): PlayerAction category 15 (103..106) and PaintIn
+        // transitions (166..167). Swimming (63..67) and Pegasus Boots (68..73)
+        // stay false so they keep the player's chosen camera distance.
         uint32_t playerMgr = 0U;
         uint32_t playerAction = 0U;
         int16_t actionId = 0;
@@ -2006,7 +3282,7 @@ class AlbwRuntimeHooks {
             ReadU32(memory, playerMgr + kPlayerMgrActionOffset, playerAction) &&
             IsValidHeapPtr(playerAction) &&
             ReadS16(memory, playerAction + kPlayerActionIdOffset, actionId) &&
-            (actionId == kActionWallMergeA || actionId == kActionWallMergeB)) {
+            IsWallMergeActionId(actionId)) {
             return true;
         }
         return false;
@@ -2039,68 +3315,1076 @@ class AlbwRuntimeHooks {
             return branchOrig();
         }
 
-        const bool autoResetToNormal =
-            IsCutsceneOrEventActive(memory) ||
-            IsSpecialCameraState(memory, camera) ||
-            IsOctoballDerbyStage(memory) ||
-            IsWallMergeActive(memory, camera);
+        // Apply the user's chosen camera distance as a pure proportional
+        // multiplier everywhere during gameplay (overworld, dungeons, indoor
+        // rooms, events, Pegasus Boots dashes, wall-merge, and cutscenes), so
+        // whenever the original game zooms in or out it scales proportionately
+        // instead of snapping back to native 1.0x. Only reset on Title / File
+        // Select (!PlayerValid) and fixed-framing minigames (Octoball Derby).
+        // Because ApplyCameraFovZoom keeps LookAtCamera::Pos at exact vanilla
+        // 3D depth, wall-merge never clips opposing walls.
+        PlayerContext playerCtx{};
+        const bool playerCtxOk = ReadValidPlayerContext(memory, playerCtx);
+        const bool inTitleOrMenu = !playerCtxOk || IsTitleFileSelectOrDemo(memory);
+        const bool hardResetToNative =
+            IsDedicatedDemoWorld(memory) || IsOctoballDerbyStage(memory);
+        int8_t overworldWorld = -1;
+        int32_t overworldArea = -1;
+        const bool isOverworldStage = ReadOverworldStageWorld(memory, overworldWorld, &overworldArea);
+        // Title Screen, File Select, and Intro flyovers always stay at native
+        // 5:3-equivalent framing (1.067x on 16:9) with zero zoom-out so scripted
+        // flyovers never expose unloaded neighbouring terrain.
+        const bool isTitleOverworld = false;
+        bool autoResetToNormal = hardResetToNative || inTitleOrMenu;
 
-        if (autoResetToNormal) {
-            ++mStats.CameraZoomAutoResetCalls;
-        }
-
-        const float safeZoom =
+        float safeZoom =
             (std::isfinite(mActiveTargetZoom) && mActiveTargetZoom > 0.1F)
                 ? mActiveTargetZoom
                 : 1.0F;
-        const float targetDistScale = autoResetToNormal ? 1.0F : (1.0F / safeZoom);
+        // Constant-zoom rigid edge clamping + ALBW-pan-driven cross-border
+        // transitions for ALL gameplay view distances (Normal, Far, Very Far,
+        // custom float zoom) across Hyrule and Lorule:
+        //   - Inside any region that fits the chosen view distance (all 64x64
+        //     areas at Far/Very Far and all North/South edges of 32x32 areas),
+        //     the camera rigidly stops when the screen edge reaches the region
+        //     border at 100% CONSTANT zoom (identical to Normal view distance;
+        //     Link walks right up to the edge of the screen with zero zoom
+        //     pumping).
+        //   - When crossing into an adjacent region, the camera glides smoothly
+        //     from the previous clamped position to the new region's clamped
+        //     position driven directly by ALBW's native ~35-frame border pan
+        //     progress (C0-continuous, monotonic, zero snap).
+        //   - Analytical FOV tightening engages ONLY where rigid clamping still
+        //     cannot keep unloaded voids off-screen (outer perimeter drop-offs,
+        //     Death Mountain VR secondary plane, or narrow 32-wide tiles whose
+        //     solid span is narrower than Far/Very Far -- held steady across
+        //     the tile rather than pumping at borders).
+        const float edgeMinZoom = mWidescreenFrustumEnabled ? kEdgeMinWidescreenZoom : 1.00F;
+        const bool wallMergeActive = IsWallMergeActive(memory, camera);
+        bool nonStandardOverworldCam = wallMergeActive;
+        bool allowRigidShift = !autoResetToNormal && isOverworldStage && !nonStandardOverworldCam;
+        bool elevatedZoneActive = false;
+        bool regionGlideActive = false;
+        bool titleRegionCutSnap = false;
+        float targetShiftX = 0.0F;
+        float targetShiftZ = 0.0F;
+        float origCamPos[3]{};
+        float origCamAt[3]{};
+        bool haveLookAtCoords = false;
+        bool directShiftApply = false;
+        bool directDistScaleApply = false;
+        float appliedDistScale = 1.0F;
+        float appliedFinalAtX = 0.0F;
+        float appliedFinalAtZ = 0.0F;
+        bool haveAppliedFinalAt = false;
 
-        mSmoothDistScale += (targetDistScale - mSmoothDistScale) * kCameraZoomSmoothAlpha;
-        if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
-            mSmoothDistScale = targetDistScale;
+        // If a previous tick shifted lookAt and guest code has not overwritten it
+        // yet (e.g. back-to-back doUpdateMatrix calls), recover exact unshifted
+        // coordinates first so rigid shift never accumulates.
+        if (mLookAtShiftSaved.Active && mLookAtShiftSaved.LookAt == lookAt) {
+            RestoreLookAtShiftSaved(memory);
         }
 
-        if (std::fabs(mSmoothDistScale - 1.0F) >= kCameraZoomSnapEpsilon) {
-            float pos[3]{};
-            float at[3]{};
-            bool ok = true;
-            for (uint32_t i = 0U; i < 3U; ++i) {
+        if (!autoResetToNormal && isOverworldStage) {
+            bool solvedAnalytically = false;
+            uint32_t camVt = 0U;
+            uint32_t fovyDegRaw = 0U;
+            float camPos[3]{};
+            float camAt[3]{};
+            bool geomOk = ReadU32(memory, camera, camVt) && camVt == mBuild->GameCameraVtable &&
+                          ReadU32(memory, camera + kGameCameraFovyDegOffset, fovyDegRaw);
+            for (uint32_t i = 0U; geomOk && i < 3U; ++i) {
                 uint32_t posRaw = 0U;
                 uint32_t atRaw = 0U;
                 if (!ReadU32(memory, lookAt + kLookAtPosOffset + i * 4U, posRaw) ||
                     !ReadU32(memory, lookAt + kLookAtAtOffset + i * 4U, atRaw)) {
-                    ok = false;
+                    geomOk = false;
                     break;
                 }
-                pos[i] = std::bit_cast<float>(posRaw);
-                at[i] = std::bit_cast<float>(atRaw);
-                if (!std::isfinite(pos[i]) || !std::isfinite(at[i]) ||
-                    std::fabs(pos[i]) >= kCameraZoomMaxCoordMagnitude ||
-                    std::fabs(at[i]) >= kCameraZoomMaxCoordMagnitude) {
-                    ok = false;
+                camPos[i] = std::bit_cast<float>(posRaw);
+                camAt[i] = std::bit_cast<float>(atRaw);
+                if (!std::isfinite(camPos[i]) || !std::isfinite(camAt[i])) {
+                    geomOk = false;
                     break;
                 }
             }
-            if (ok) {
-                float newPos[3]{};
-                bool finiteOut = true;
+            const float fovyDeg = std::bit_cast<float>(fovyDegRaw);
+            // Allow up to +-350 u so remote Lost Woods Maze islands (FieldLight38,
+            // X down to -309, Z up to +259) are solved analytically.
+            constexpr float kMaxOverworldSolveCoord = 350.0F;
+            if (geomOk && std::isfinite(fovyDeg) && fovyDeg >= 5.0F && fovyDeg <= 120.0F &&
+                std::fabs(camAt[0]) <= kMaxOverworldSolveCoord &&
+                std::fabs(camAt[2]) <= kMaxOverworldSolveCoord) {
                 for (uint32_t i = 0U; i < 3U; ++i) {
-                    newPos[i] = at[i] + (pos[i] - at[i]) * mSmoothDistScale;
-                    if (!std::isfinite(newPos[i])) {
-                        finiteOut = false;
-                        break;
+                    origCamPos[i] = camPos[i];
+                    origCamAt[i] = camAt[i];
+                }
+                haveLookAtCoords = true;
+                const float vx = camAt[0] - camPos[0];
+                const float vy = camAt[1] - camPos[1];
+                const float vz = camAt[2] - camPos[2];
+                const float dist = std::sqrt(vx * vx + vy * vy + vz * vz);
+                const bool pitchOk =
+                    dist > 1.0F && vy < -0.5F && (!isTitleOverworld || (vy / dist) <= -0.35F);
+                if (pitchOk) {
+                    const float fx = vx / dist;
+                    const float fy = vy / dist;
+                    const float fz = vz / dist;
+                    // Standard top-down overworld gameplay always looks North (-Z)
+                    // and downward (native pitch ~-62 deg). Sideways/rotated wall-merge
+                    // or event cameras must never be clamped to the top-down ground box.
+                    const bool isTopDownNorthUp =
+                        (fy <= -0.35F) && (fz < -0.05F) && (std::fabs(fx) <= 0.35F * (-fz));
+                    if (!isTopDownNorthUp) {
+                        nonStandardOverworldCam = true;
+                        allowRigidShift = false;
+                    }
+                    const float rxRaw = -fz;
+                    const float rzRaw = fx;
+                    const float rLen = std::hypot(rxRaw, rzRaw);
+                    if (rLen > 1.0e-4F) {
+                        const float rx = rxRaw / rLen;
+                        const float rz = rzRaw / rLen;
+                        // up = cross(right, fwd) with right = (rx, 0, rz)
+                        const float ux = -rz * fy;
+                        const float uy = rz * fx - rx * fz;
+                        const float uz = rx * fy;
+                        constexpr float kDegToRad = 3.14159265358979323846F / 180.0F;
+                        const float tanY0 = std::tan(fovyDeg * 0.5F * kDegToRad);
+                        const auto cornerExtentsOnPlane = [&](float zoom, float aspect,
+                                                              float planeY,
+                                                              float& minX, float& maxX,
+                                                              float& minZ, float& maxZ) noexcept {
+                            minX = camAt[0];
+                            maxX = camAt[0];
+                            minZ = camAt[2];
+                            maxZ = camAt[2];
+                            const float planeDy = planeY - camPos[1];
+                            if (planeDy >= -0.25F) {
+                                minX = -1000.0F;
+                                maxX = 1000.0F;
+                                minZ = -1000.0F;
+                                maxZ = 1000.0F;
+                                return;
+                            }
+                            const float ty = tanY0 / zoom;
+                            const float tx = ty * aspect;
+                            constexpr float kSigns[2] = {-1.0F, 1.0F};
+                            for (const float sx : kSigns) {
+                                for (const float sy : kSigns) {
+                                    const float dx = fx + sx * tx * rx + sy * ty * ux;
+                                    const float dy = fy + sy * ty * uy;
+                                    const float dz = fz + sx * tx * rz + sy * ty * uz;
+                                    if (dy >= -0.05F) {
+                                        minX = -1000.0F;
+                                        maxX = 1000.0F;
+                                        minZ = -1000.0F;
+                                        maxZ = 1000.0F;
+                                        return;
+                                    }
+                                    const float t = planeDy / dy;
+                                    const float hx = camPos[0] + t * dx;
+                                    const float hz = camPos[2] + t * dz;
+                                    minX = std::min(minX, hx);
+                                    maxX = std::max(maxX, hx);
+                                    minZ = std::min(minZ, hz);
+                                    maxZ = std::max(maxZ, hz);
+                                }
+                            }
+                        };
+
+                        const int32_t resolvedArea = ResolveOverworldAreaId(
+                            overworldWorld, overworldArea, camAt[0], camAt[2]);
+                        const OverworldSafeBounds zone = ComputeOverworldAreaBoundsById(
+                            overworldWorld, resolvedArea, camAt[0], camAt[2]);
+
+                        // Read ALBW's native GameCamera transition interpolator
+                        // (+0x10C remaining frames, +0x110 total frames, +0xD4
+                        // destination targetAt) so cross-border glides match
+                        // Normal view distance's exact timing and velocity curve
+                        // with zero stalls or snaps.
+                        // Note: an idle GameCamera leaves rem == -1 alongside a
+                        // stale non-zero total (e.g. 30). Only enter
+                        // UsingNativeTimer when rem >= 0 (actively counting down);
+                        // rem == -1 is only accepted as the final completion tick
+                        // of an already-running native timer.
+                        int32_t nativePanRemAfter = -1;
+                        int32_t nativePanTotal = 0;
+                        bool nativePanTimerRunning = false;
+                        bool nativePanTimerFinishing = false;
+                        float nativeTargetAt[3]{};
+                        bool nativeTargetAtOk = false;
+                        {
+                            uint32_t remRaw = 0U;
+                            uint32_t totRaw = 0U;
+                            if (ReadU32(memory, camera + kGameCameraInterpRemainingOffset, remRaw) &&
+                                ReadU32(memory, camera + kGameCameraInterpTotalOffset, totRaw)) {
+                                nativePanRemAfter = static_cast<int32_t>(remRaw);
+                                nativePanTotal = static_cast<int32_t>(totRaw);
+                                nativePanTimerRunning =
+                                    (nativePanTotal > 0 && nativePanTotal <= 180 &&
+                                     nativePanRemAfter >= 0 && nativePanRemAfter < nativePanTotal);
+                                nativePanTimerFinishing =
+                                    (nativePanTotal > 0 && nativePanTotal <= 180 &&
+                                     nativePanRemAfter == -1);
+                            }
+                            uint32_t tx = 0U;
+                            uint32_t ty = 0U;
+                            uint32_t tz = 0U;
+                            if (ReadU32(memory, camera + kGameCameraTargetAtOffset + 0U, tx) &&
+                                ReadU32(memory, camera + kGameCameraTargetAtOffset + 4U, ty) &&
+                                ReadU32(memory, camera + kGameCameraTargetAtOffset + 8U, tz)) {
+                                nativeTargetAt[0] = std::bit_cast<float>(tx);
+                                nativeTargetAt[1] = std::bit_cast<float>(ty);
+                                nativeTargetAt[2] = std::bit_cast<float>(tz);
+                                nativeTargetAtOk =
+                                    std::isfinite(nativeTargetAt[0]) &&
+                                    std::isfinite(nativeTargetAt[1]) &&
+                                    std::isfinite(nativeTargetAt[2]) &&
+                                    std::fabs(nativeTargetAt[0]) <= kMaxOverworldSolveCoord &&
+                                    std::fabs(nativeTargetAt[2]) <= kMaxOverworldSolveCoord;
+                            }
+                        }
+
+                        // Detect adjacent walking border crossings and start a
+                        // C0/C1-continuous cross-border glide driven directly by
+                        // ALBW's native GameCamera pan state.
+                        mWasTitleOverworld = false;
+                        if (allowRigidShift && mHasLastFinalCamAt &&
+                            mActiveOverworldWorld == overworldWorld &&
+                            mActiveOverworldArea >= 0 &&
+                            mActiveOverworldArea != resolvedArea &&
+                            !mCameraZoomSnapNextGameplay) {
+                            const OverworldSafeBounds prevZone = ComputeOverworldAreaBoundsById(
+                                overworldWorld, mActiveOverworldArea, camAt[0], camAt[2]);
+                            constexpr float kSeamEps = 1.5F;
+                            constexpr float kMinPerpOverlap = 16.0F;
+                            constexpr float kMaxCamFromSeam = 28.0F;
+                            const float overlapZ = std::min(prevZone.MaxZ, zone.MaxZ) -
+                                                   std::max(prevZone.MinZ, zone.MinZ);
+                            const float overlapX = std::min(prevZone.MaxX, zone.MaxX) -
+                                                   std::max(prevZone.MinX, zone.MinX);
+                            const bool adjacentCrossing =
+                                (overlapZ >= kMinPerpOverlap &&
+                                 std::fabs(prevZone.MaxX - zone.MinX) <= kSeamEps &&
+                                 std::fabs(camAt[0] - zone.MinX) <= kMaxCamFromSeam) ||
+                                (overlapZ >= kMinPerpOverlap &&
+                                 std::fabs(zone.MaxX - prevZone.MinX) <= kSeamEps &&
+                                 std::fabs(camAt[0] - zone.MaxX) <= kMaxCamFromSeam) ||
+                                (overlapX >= kMinPerpOverlap &&
+                                 std::fabs(prevZone.MaxZ - zone.MinZ) <= kSeamEps &&
+                                 std::fabs(camAt[2] - zone.MinZ) <= kMaxCamFromSeam) ||
+                                (overlapX >= kMinPerpOverlap &&
+                                 std::fabs(zone.MaxZ - prevZone.MinZ) <= kSeamEps &&
+                                 std::fabs(camAt[2] - zone.MaxZ) <= kMaxCamFromSeam);
+
+                            if (adjacentCrossing) {
+                                mBorderPan.Active = true;
+                                mBorderPan.World = overworldWorld;
+                                mBorderPan.PrevArea = mActiveOverworldArea;
+                                mBorderPan.CurArea = resolvedArea;
+                                mBorderPan.UsingNativeTimer =
+                                    nativePanTimerRunning && nativePanTotal >= 4 &&
+                                    nativeTargetAtOk;
+                                mBorderPan.NativeTotal =
+                                    mBorderPan.UsingNativeTimer ? nativePanTotal : 0;
+                                mBorderPan.MaxU = 0.0F;
+                                mBorderPan.StartFinalX = mLastFinalCamAtX;
+                                mBorderPan.StartFinalZ = mLastFinalCamAtZ;
+                                mBorderPan.StartDistScale = mSmoothDistScale;
+                                mBorderPan.CurFinalX = mLastFinalCamAtX;
+                                mBorderPan.CurFinalZ = mLastFinalCamAtZ;
+                                mBorderPan.FramesElapsed = 0U;
+                                mCrossingDelaySuppressFrames = 20U;
+                            } else {
+                                mBorderPan.Active = false;
+                            }
+                        } else if (mActiveOverworldWorld != overworldWorld || !allowRigidShift) {
+                            mBorderPan.Active = false;
+                        }
+                        mActiveOverworldWorld = overworldWorld;
+                        mActiveOverworldArea = resolvedArea;
+
+                        elevatedZoneActive = zone.HasSecondaryPlane;
+                        const bool useHardBounds = zone.HardBounds || isTitleOverworld;
+                        float boundMinX = zone.MinX;
+                        float boundMaxX = zone.MaxX;
+                        float boundMinZ = zone.MinZ;
+                        float boundMaxZ = zone.MaxZ;
+                        if (!useHardBounds) {
+                            float vMinX = 0.0F;
+                            float vMaxX = 0.0F;
+                            float vMinZ = 0.0F;
+                            float vMaxZ = 0.0F;
+                            cornerExtentsOnPlane(1.0F, 5.0F / 3.0F, camAt[1], vMinX, vMaxX, vMinZ, vMaxZ);
+                            boundMinX = std::min(zone.MinX, vMinX);
+                            boundMaxX = std::max(zone.MaxX, vMaxX);
+                            boundMinZ = std::min(zone.MinZ, vMinZ);
+                            boundMaxZ = std::max(zone.MaxZ, vMaxZ);
+                        }
+                        const bool checkSecondary =
+                            zone.HasSecondaryPlane && camAt[1] > (zone.SecondaryY + 1.0F);
+                        const float curAspect = mWidescreenFrustumEnabled ? (16.0F / 9.0F) : (5.0F / 3.0F);
+
+                        // Read Link's current Y height so interior-seam frustum
+                        // bounds cover the true ground plane below camAt[1]
+                        // (preventing upper-corner perspective blue wedges on
+                        // terraces like Graveyard East or roads like Kakariko
+                        // South / Cucco Ranch North).
+                        float playerY = camAt[1];
+                        bool havePlayerY = false;
+                        if (playerCtxOk) {
+                            uint32_t pyBits = 0U;
+                            if (ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset + 4U, pyBits)) {
+                                const float py = std::bit_cast<float>(pyBits);
+                                if (std::isfinite(py) && std::fabs(py) <= kMaxOverworldSolveCoord) {
+                                    playerY = py;
+                                    havePlayerY = true;
+                                }
+                            }
+                        }
+                        const float rawGroundY =
+                            havePlayerY ? std::min(camAt[1], playerY) : (camAt[1] - 1.0F);
+                        const float targetGroundY =
+                            std::clamp(rawGroundY, camAt[1] - 1.8F, camAt[1]);
+                        if (!mHasSmoothInteriorGroundY || mCameraZoomSnapNextGameplay ||
+                            !mHasLastFinalCamAt) {
+                            mSmoothInteriorGroundY = targetGroundY;
+                            mHasSmoothInteriorGroundY = true;
+                        } else {
+                            mSmoothInteriorGroundY +=
+                                (targetGroundY - mSmoothInteriorGroundY) * 0.20F;
+                        }
+                        const float interiorYLow = mSmoothInteriorGroundY - 0.12F;
+                        const float interiorYHigh = camAt[1] + 0.15F;
+
+                        // Unified per-side footprint (identical for BOTH rigid
+                        // clamping and Stage-2 void fallback so clamping inside a
+                        // fitting region NEVER triggers spurious zoom pumping).
+                        // MainFld.bch ground/road meshes end at the exact 32-unit
+                        // grid seam (zero outward skirt pad!), so stopping the
+                        // frustum right at the grid seam both prevents blue voids
+                        // and triggers region transitions right at the screen edge
+                        // (matching Normal view distance). True elevated drop-offs
+                        // (Death Mountain / isolated stages) keep the Y-2.5m hull
+                        // and 0.75u inset; regular flat/cliff-walled world outer
+                        // perimeters use exact per-area bounds + gentle soft
+                        // clamping (up to 32% of half-frustum) so they hold steady
+                        // view distance without 2x over-zooming or cliff bouncing
+                        // while still keeping Link comfortably framed.
+                        constexpr float kLowerGroundDepth = 2.5F;
+                        constexpr float kInteriorSkirtPad = 0.0F;
+                        constexpr float kOuterPerimeterInset = 0.75F;
+                        constexpr float kOuterSoftClampFracX = 0.34F;
+                        constexpr float kOuterSoftClampFracZ = 0.15F;
+                        const bool isIsolatedStage =
+                            (overworldWorld == 0 &&
+                             (resolvedArea == 33 || resolvedArea == 37 || resolvedArea == 38));
+                        const bool hardOuterDropoff = isIsolatedStage || elevatedZoneActive;
+                        const bool worldOuterW = !hardOuterDropoff && (boundMinX <= -126.0F);
+                        const bool worldOuterE = !hardOuterDropoff && (boundMaxX >= 126.0F);
+                        const bool worldOuterN = !hardOuterDropoff && (boundMinZ <= -122.0F);
+                        const bool worldOuterS = !hardOuterDropoff && (boundMaxZ >= 125.0F);
+                        const bool outerW = hardOuterDropoff || worldOuterW;
+                        const bool outerE = hardOuterDropoff || worldOuterE;
+                        const bool outerN = hardOuterDropoff || worldOuterN;
+                        const bool outerS = hardOuterDropoff || worldOuterS;
+                        const float effMinX =
+                            ((boundMaxX - boundMinX) > 4.0F)
+                                ? (hardOuterDropoff ? (boundMinX + kOuterPerimeterInset)
+                                                    : (boundMinX - kInteriorSkirtPad))
+                                : boundMinX;
+                        const float effMaxX =
+                            ((boundMaxX - boundMinX) > 4.0F)
+                                ? (hardOuterDropoff ? (boundMaxX - kOuterPerimeterInset)
+                                                    : (boundMaxX + kInteriorSkirtPad))
+                                : boundMaxX;
+                        const float effMinZ =
+                            ((boundMaxZ - boundMinZ) > 4.0F)
+                                ? (hardOuterDropoff ? (boundMinZ + kOuterPerimeterInset)
+                                                    : (boundMinZ - kInteriorSkirtPad))
+                                : boundMinZ;
+                        const float effMaxZ =
+                            ((boundMaxZ - boundMinZ) > 4.0F)
+                                ? (hardOuterDropoff ? (boundMaxZ - kOuterPerimeterInset)
+                                                    : (boundMaxZ + kInteriorSkirtPad))
+                                : boundMaxZ;
+                        const float boxSpanX = std::max(0.0F, effMaxX - effMinX);
+                        const float boxSpanZ = std::max(0.0F, effMaxZ - effMinZ);
+
+                        // Translation-invariant frustum offsets relative to camAt,
+                        // taking the full ground-to-head vertical envelope
+                        // [interiorYLow, interiorYHigh] (plus -2.5u hull on true
+                        // elevated drop-offs) so perspective slant never exposes
+                        // blue voids.
+                        const auto frustumOffsets = [&](float z,
+                                                        float& offL, float& offR,
+                                                        float& offN, float& offS) noexcept {
+                            float lx0 = 0.0F, hx0 = 0.0F, lz0 = 0.0F, hz0 = 0.0F;
+                            float lxLow = 0.0F, hxLow = 0.0F, lzLow = 0.0F, hzLow = 0.0F;
+                            float lxHigh = 0.0F, hxHigh = 0.0F, lzHigh = 0.0F, hzHigh = 0.0F;
+                            cornerExtentsOnPlane(z, curAspect, camAt[1], lx0, hx0, lz0, hz0);
+                            cornerExtentsOnPlane(z, curAspect, interiorYLow, lxLow, hxLow, lzLow, hzLow);
+                            cornerExtentsOnPlane(z, curAspect, interiorYHigh, lxHigh, hxHigh, lzHigh, hzHigh);
+                            float minX = std::min({lx0, lxLow, lxHigh});
+                            float maxX = std::max({hx0, hxLow, hxHigh});
+                            float minZ = std::min({lz0, lzLow, lzHigh});
+                            float maxZ = std::max({hz0, hzLow, hzHigh});
+                            if (hardOuterDropoff) {
+                                float lxOut = 0.0F, hxOut = 0.0F, lzOut = 0.0F, hzOut = 0.0F;
+                                cornerExtentsOnPlane(z, curAspect, camAt[1] - kLowerGroundDepth,
+                                                     lxOut, hxOut, lzOut, hzOut);
+                                minX = std::min(minX, lxOut);
+                                maxX = std::max(maxX, hxOut);
+                                minZ = std::min(minZ, lzOut);
+                                maxZ = std::max(maxZ, hzOut);
+                            }
+                            offL = camAt[0] - minX;
+                            offR = maxX - camAt[0];
+                            offN = camAt[2] - minZ;
+                            offS = maxZ - camAt[2];
+                        };
+
+                        // Compute exact clamped camera center for any point (ptX, ptZ) at zoom `z`.
+                        // - Interior region borders (!outer*): full rigid clamp so interior
+                        //   seams hold constant view distance right up to the screen edge.
+                        // - Regular world outer perimeters (worldOuter*): soft clamp up to
+                        //   kOuterSoftClampFrac of the half-frustum (keeping Link >= 34% from
+                        //   screen edge so outer cliffs stay fully visible without 2x over-zoom
+                        //   or stepped-cliff bounce).
+                        // - Hard drop-offs (Death Mountain / isolated stages): unclamped so
+                        //   Stage-2 zoom keeps Link centred and drop-off voids off-screen.
+                        const auto clampAxis = [&](float pt, float offLo, float offHi,
+                                                   float effMin, float effMax, float boxSpan,
+                                                   bool isOuterLo, bool isOuterHi,
+                                                   bool isWorldOuterLo, bool isWorldOuterHi,
+                                                   float softClampFrac) noexcept -> float {
+                            if (!isOuterLo && !isOuterHi) {
+                                if ((offLo + offHi) <= boxSpan) {
+                                    return std::clamp(pt, effMin + offLo, effMax - offHi);
+                                }
+                                return 0.5F * ((effMin + effMax) + (offLo - offHi));
+                            }
+                            float loBound = pt;
+                            if (!isOuterLo) {
+                                loBound = effMin + offLo;
+                            } else if (isWorldOuterLo) {
+                                loBound = std::min(effMin + offLo, pt + softClampFrac * offLo);
+                            }
+                            float hiBound = pt;
+                            if (!isOuterHi) {
+                                hiBound = effMax - offHi;
+                            } else if (isWorldOuterHi) {
+                                hiBound = std::max(effMax - offHi, pt - softClampFrac * offHi);
+                            }
+                            if (loBound <= hiBound) {
+                                return std::clamp(pt, loBound, hiBound);
+                            }
+                            if (!isOuterLo) {
+                                return loBound;
+                            }
+                            if (!isOuterHi) {
+                                return hiBound;
+                            }
+                            return 0.5F * (loBound + hiBound);
+                        };
+                        const auto clampPointToZone = [&](float ptX, float ptZ, float z,
+                                                          float& outClampedX, float& outClampedZ) noexcept {
+                            float offL = 0.0F;
+                            float offR = 0.0F;
+                            float offN = 0.0F;
+                            float offS = 0.0F;
+                            frustumOffsets(z, offL, offR, offN, offS);
+                            float clampedX = clampAxis(ptX, offL, offR, effMinX, effMaxX, boxSpanX,
+                                                       outerW, outerE, worldOuterW, worldOuterE,
+                                                       kOuterSoftClampFracX);
+                            float clampedZ = clampAxis(ptZ, offN, offS, effMinZ, effMaxZ, boxSpanZ,
+                                                       outerN, outerS, worldOuterN, worldOuterS,
+                                                       kOuterSoftClampFracZ);
+                            if (zone.HasExcludeRect) {
+                                const float elx = clampedX - offL;
+                                const float ehx = clampedX + offR;
+                                const float elz = clampedZ - offN;
+                                const float ehz = clampedZ + offS;
+                                if (ehx > zone.ExclMinX && elx < zone.ExclMaxX &&
+                                    ehz > zone.ExclMinZ && elz < zone.ExclMaxZ) {
+                                    const float dzOut = zone.ExclMaxZ - elz;
+                                    float dxOut = 0.0F;
+                                    if (ptX < zone.ExclMinX) {
+                                        dxOut = zone.ExclMinX - ehx;
+                                    } else if (ptX >= zone.ExclMaxX) {
+                                        dxOut = zone.ExclMaxX - elx;
+                                    }
+                                    if (dxOut != 0.0F && std::fabs(dxOut) < std::fabs(dzOut) &&
+                                        (elx + dxOut >= effMinX) && (ehx + dxOut <= effMaxX)) {
+                                        clampedX += dxOut;
+                                    } else {
+                                        clampedZ += dzOut;
+                                    }
+                                }
+                            }
+                            outClampedX = clampedX;
+                            outClampedZ = clampedZ;
+                        };
+
+                        // Compute exact clamped rigid shift (sx, sz) for zoom `z`.
+                        const auto computeClampedShift = [&](float z, float& outSx, float& outSz) noexcept {
+                            if (!allowRigidShift) {
+                                outSx = 0.0F;
+                                outSz = 0.0F;
+                                return;
+                            }
+                            float cx = camAt[0];
+                            float cz = camAt[2];
+                            clampPointToZone(camAt[0], camAt[2], z, cx, cz);
+                            outSx = cx - camAt[0];
+                            outSz = cz - camAt[2];
+                        };
+
+                        // Stage 2 check: returns true ONLY when rigid clamping at
+                        // zoom `z` STILL exposes unloaded void (narrow 32-wide
+                        // tiles at Far/Very Far, outer perimeter drop-offs, or
+                        // Death Mountain VR secondary plane).
+                        const auto exceedsAtClamped = [&](float z) noexcept -> bool {
+                            float offL = 0.0F;
+                            float offR = 0.0F;
+                            float offN = 0.0F;
+                            float offS = 0.0F;
+                            frustumOffsets(z, offL, offR, offN, offS);
+                            float sx = 0.0F;
+                            float sz = 0.0F;
+                            computeClampedShift(z, sx, sz);
+                            const float lx = camAt[0] - offL + sx;
+                            const float hx = camAt[0] + offR + sx;
+                            const float lz = camAt[2] - offN + sz;
+                            const float hz = camAt[2] + offS + sz;
+                            constexpr float kFitTol = 0.02F;
+                            if (lx < effMinX - kFitTol || hx > effMaxX + kFitTol ||
+                                lz < effMinZ - kFitTol || hz > effMaxZ + kFitTol) {
+                                return true;
+                            }
+                            if (zone.HasExcludeRect &&
+                                hx > zone.ExclMinX && lx < zone.ExclMaxX &&
+                                hz > zone.ExclMinZ && lz < zone.ExclMaxZ) {
+                                return true;
+                            }
+                            if (checkSecondary) {
+                                float slx = 0.0F;
+                                float shx = 0.0F;
+                                float slz = 0.0F;
+                                float shz = 0.0F;
+                                cornerExtentsOnPlane(z, curAspect, zone.SecondaryY, slx, shx, slz, shz);
+                                slx += sx;
+                                shx += sx;
+                                slz += sz;
+                                shz += sz;
+                                if (slx < zone.SecMinX || shx > zone.SecMaxX ||
+                                    slz < zone.SecMinZ || shz > zone.SecMaxZ) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+
+                        // Only solve zoom when rigid clamping physically cannot
+                        // contain the frustum inside solid geometry. During
+                        // wall-merge or sideways cameras, rigid shift stays 0
+                        // and analytical tightening caps at native 3DS 5:3
+                        // framing (edgeMinZoom) so outer cliff corners never
+                        // leak void without over-zooming or pushing the wall
+                        // off-screen.
+                        const float edgeMaxZoom =
+                            (allowRigidShift && hardOuterDropoff) ? std::max(edgeMinZoom, kEdgeMaxSolveZoom)
+                                                                  : edgeMinZoom;
+                        if (safeZoom < edgeMaxZoom && exceedsAtClamped(safeZoom)) {
+                            float lo = safeZoom;
+                            float hi = edgeMaxZoom;
+                            for (int iter = 0; iter < 12; ++iter) {
+                                const float mid = 0.5F * (lo + hi);
+                                if (exceedsAtClamped(mid)) {
+                                    lo = mid;
+                                } else {
+                                    hi = mid;
+                                }
+                            }
+                            safeZoom = hi;
+                        }
+
+                        if (nonStandardOverworldCam) {
+                            mWasWallMergeActive = true;
+                            mWallMergeResumeFrames = 0U;
+                            mBorderPan.Active = false;
+                        } else if (mWasWallMergeActive) {
+                            mWasWallMergeActive = false;
+                            mWallMergeResumeFrames = 14U;
+                        }
+
+                        // Compute the rendered zoom for this frame (smooth when
+                        // transitioning between a 64x64 and 32x32 tile; 100%
+                        // constant inside any fitting region) so our rigid clamp
+                        // matches the exact rendered FOV on every single frame.
+                        const float targetDistScalePreview = 1.0F / safeZoom;
+                        float frameZoom = safeZoom;
+                        if (!mCameraZoomSnapNextGameplay && mSmoothDistScale > 0.1F) {
+                            const float diff = targetDistScalePreview - mSmoothDistScale;
+                            float nextScale = mSmoothDistScale;
+                            if (!(elevatedZoneActive && std::fabs(diff) < 0.012F)) {
+                                const float alpha =
+                                    elevatedZoneActive
+                                        ? ((diff < 0.0F) ? 0.24F : kCameraZoomSmoothOutAlpha)
+                                        : ((diff < 0.0F) ? kCameraZoomSmoothInAlpha : kCameraZoomSmoothOutAlpha);
+                                nextScale += diff * alpha;
+                                if (std::fabs(targetDistScalePreview - nextScale) < kCameraZoomSnapEpsilon) {
+                                    nextScale = targetDistScalePreview;
+                                }
+                            }
+                            frameZoom = 1.0F / nextScale;
+                        }
+
+                        float clampedSx = 0.0F;
+                        float clampedSz = 0.0F;
+                        computeClampedShift(frameZoom, clampedSx, clampedSz);
+                        const float curClampedX = camAt[0] + clampedSx;
+                        const float curClampedZ = camAt[2] + clampedSz;
+
+                        if (allowRigidShift && mBorderPan.Active &&
+                            mBorderPan.World == overworldWorld &&
+                            mBorderPan.CurArea == resolvedArea) {
+                            if (!mBorderPan.UsingNativeTimer && nativePanTimerRunning &&
+                                nativePanTotal >= 4 && nativeTargetAtOk) {
+                                mBorderPan.UsingNativeTimer = true;
+                                mBorderPan.NativeTotal = nativePanTotal;
+                                mBorderPan.MaxU = 0.0F;
+                                mBorderPan.StartFinalX = mBorderPan.CurFinalX;
+                                mBorderPan.StartFinalZ = mBorderPan.CurFinalZ;
+                                mBorderPan.StartDistScale = mSmoothDistScale;
+                            }
+                            ++mBorderPan.FramesElapsed;
+                            if (mBorderPan.UsingNativeTimer) {
+                                const bool sameNativePan =
+                                    (mBorderPan.NativeTotal > 0 &&
+                                     nativePanTotal == mBorderPan.NativeTotal);
+                                const bool settleHalfStep =
+                                    (!sameNativePan && nativePanTotal == 1 &&
+                                     nativePanRemAfter == 0);
+                                float u = 1.0F;
+                                if (sameNativePan &&
+                                    (nativePanTimerRunning || nativePanTimerFinishing)) {
+                                    const int32_t remBefore = nativePanRemAfter + 1;
+                                    u = std::clamp(
+                                        1.0F - static_cast<float>(remBefore) /
+                                                   static_cast<float>(nativePanTotal),
+                                        0.0F, 1.0F);
+                                } else if (settleHalfStep) {
+                                    // ALBW finishes its 34-frame overworld border pan with a
+                                    // 1-frame settle timer (rem=0/1) that halves the final
+                                    // step into targetAt. Advance monotonically instead of
+                                    // letting remBefore/1 reset u back to 0.0.
+                                    u = 0.5F * (mBorderPan.MaxU + 1.0F);
+                                }
+                                u = std::max(u, mBorderPan.MaxU);
+                                mBorderPan.MaxU = u;
+                                const float endDistScale = 1.0F / safeZoom;
+                                const float panDistScale =
+                                    mBorderPan.StartDistScale +
+                                    (endDistScale - mBorderPan.StartDistScale) * u;
+                                directDistScaleApply = true;
+                                appliedDistScale = panDistScale;
+                                float endX = curClampedX;
+                                float endZ = curClampedZ;
+                                if (nativeTargetAtOk) {
+                                    clampPointToZone(nativeTargetAt[0], nativeTargetAt[2],
+                                                     safeZoom, endX, endZ);
+                                }
+                                appliedFinalAtX =
+                                    mBorderPan.StartFinalX + (endX - mBorderPan.StartFinalX) * u;
+                                appliedFinalAtZ =
+                                    mBorderPan.StartFinalZ + (endZ - mBorderPan.StartFinalZ) * u;
+                                mBorderPan.CurFinalX = appliedFinalAtX;
+                                mBorderPan.CurFinalZ = appliedFinalAtZ;
+                                if (u >= 0.999F ||
+                                    (!sameNativePan && !settleHalfStep) ||
+                                    (!nativePanTimerRunning && !nativePanTimerFinishing) ||
+                                    nativePanRemAfter < 0 ||
+                                    mBorderPan.FramesElapsed >= 180U) {
+                                    mBorderPan.Active = false;
+                                }
+                            } else {
+                                // Smooth Normal-style border pan with C0/C1 ease-in ramp:
+                                // hold exact StartFinal on Frame 1 (0.000u jump), ramp in
+                                // smoothly over 5 frames, then glide at alpha=0.14 (~0.45s
+                                // total, matching ALBW's native Normal border transition)
+                                // while tracking Link live across the seam.
+                                constexpr float kNativeExpPanAlpha = 0.14F;
+                                if (mBorderPan.FramesElapsed > 1U) {
+                                    const float ramp = std::min(
+                                        1.0F,
+                                        static_cast<float>(mBorderPan.FramesElapsed - 1U) / 5.0F);
+                                    const float stepAlpha = kNativeExpPanAlpha * ramp;
+                                    mBorderPan.CurFinalX +=
+                                        (curClampedX - mBorderPan.CurFinalX) * stepAlpha;
+                                    mBorderPan.CurFinalZ +=
+                                        (curClampedZ - mBorderPan.CurFinalZ) * stepAlpha;
+                                    if (std::hypot(curClampedX - mBorderPan.CurFinalX,
+                                                   curClampedZ - mBorderPan.CurFinalZ) < 0.02F ||
+                                        mBorderPan.FramesElapsed >= kBorderPanMaxFrames) {
+                                        mBorderPan.CurFinalX = curClampedX;
+                                        mBorderPan.CurFinalZ = curClampedZ;
+                                        mBorderPan.Active = false;
+                                    }
+                                }
+                                appliedFinalAtX = mBorderPan.CurFinalX;
+                                appliedFinalAtZ = mBorderPan.CurFinalZ;
+                            }
+                            targetShiftX = appliedFinalAtX - camAt[0];
+                            targetShiftZ = appliedFinalAtZ - camAt[2];
+                            haveAppliedFinalAt = true;
+                            directShiftApply = true;
+                            regionGlideActive = true;
+                        } else {
+                            mBorderPan.Active = false;
+                            targetShiftX = clampedSx;
+                            targetShiftZ = clampedSz;
+                            appliedFinalAtX = curClampedX;
+                            appliedFinalAtZ = curClampedZ;
+                            haveAppliedFinalAt = allowRigidShift;
+                            if (allowRigidShift && mWallMergeResumeFrames == 0U) {
+                                directShiftApply = true;
+                            }
+                        }
+                        if (mWallMergeResumeFrames > 0U) {
+                            --mWallMergeResumeFrames;
+                        }
+                        // Bypass pre-step input-frame-delay sleep when approaching or
+                        // crossing an interior overworld seam so region-load swaps get
+                        // the full VSync refresh budget (+7..8 ms) on stock Switch clocks.
+                        constexpr float kSeamDelaySuppressDist = 8.0F;
+                        const bool nearInteriorSeam =
+                            (!outerW && (camAt[0] - effMinX) <= kSeamDelaySuppressDist) ||
+                            (!outerE && (effMaxX - camAt[0]) <= kSeamDelaySuppressDist) ||
+                            (!outerN && (camAt[2] - effMinZ) <= kSeamDelaySuppressDist) ||
+                            (!outerS && (effMaxZ - camAt[2]) <= kSeamDelaySuppressDist);
+                        const bool preloadRecent =
+                            mLastPreloadTriggerTick != 0U &&
+                            mPreloadTick >= mLastPreloadTriggerTick &&
+                            (mPreloadTick - mLastPreloadTriggerTick) <= 10U;
+                        const bool suppressDelayNow =
+                            mBorderPan.Active || mCrossingDelaySuppressFrames > 0U ||
+                            preloadRecent || nearInteriorSeam;
+                        if (mCrossingDelaySuppressFrames > 0U) {
+                            --mCrossingDelaySuppressFrames;
+                        }
+                        mSuppressInputFrameDelay.store(suppressDelayNow,
+                                                       std::memory_order_relaxed);
+                        solvedAnalytically = true;
                     }
                 }
-                if (finiteOut) {
-                    for (uint32_t i = 0U; i < 3U; ++i) {
-                        (void)WriteU32(memory, lookAt + kLookAtPosOffset + i * 4U,
-                                       std::bit_cast<uint32_t>(newPos[i]));
+            }
+            if (!solvedAnalytically) {
+                if (isTitleOverworld) {
+                    // Shallow-angle intro/title flyover or non-standard camera:
+                    // fall back cleanly to native widescreen title framing.
+                    autoResetToNormal = true;
+                } else if (!nonStandardOverworldCam && safeZoom < edgeMinZoom && playerCtxOk) {
+                    uint32_t posXBits = 0U;
+                    uint32_t posZBits = 0U;
+                    if (ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset, posXBits) &&
+                        ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset + 8U, posZBits)) {
+                        const float posX = std::bit_cast<float>(posXBits);
+                        const float posZ = std::bit_cast<float>(posZBits);
+                        if (std::isfinite(posX) && std::isfinite(posZ) &&
+                            std::fabs(posX) <= kMaxOverworldSolveCoord &&
+                            std::fabs(posZ) <= kMaxOverworldSolveCoord) {
+                            const OverworldSafeBounds zone = ComputeOverworldSafeCameraBounds(
+                                overworldWorld, overworldArea, posX, posZ);
+                            const float edgeDist = std::min({posX - zone.MinX, zone.MaxX - posX,
+                                                             posZ - zone.MinZ, zone.MaxZ - posZ});
+                            constexpr float kFallbackTaperStart = 18.0F;
+                            constexpr float kFallbackTaperSpan = 10.0F;
+                            if (edgeDist < kFallbackTaperStart) {
+                                const float t = std::clamp((kFallbackTaperStart - edgeDist) / kFallbackTaperSpan,
+                                                           0.0F, 1.0F);
+                                const float w = t * t * (3.0F - 2.0F * t);
+                                safeZoom += (edgeMinZoom - safeZoom) * w;
+                            }
+                        }
                     }
-                    ++mStats.CameraZoomAppliedCalls;
                 }
             }
         }
+        if (!isOverworldStage || autoResetToNormal) {
+            mRegionGlideFrames = 0U;
+            mBorderPan.Active = false;
+            mHasLastFinalCamAt = false;
+            mHasSmoothInteriorGroundY = false;
+            mCrossingDelaySuppressFrames = 0U;
+            mSuppressInputFrameDelay.store(false, std::memory_order_relaxed);
+            mActiveOverworldWorld = -1;
+            mActiveOverworldArea = -1;
+            if (!isTitleOverworld) {
+                mWasTitleOverworld = false;
+            }
+        }
+        if (autoResetToNormal) {
+            ++mStats.CameraZoomAutoResetCalls;
+        }
+        const float resetDistScale =
+            (inTitleOrMenu && mWidescreenFrustumEnabled) ? (1.0F / kTitleIntroWidescreenZoom) : 1.0F;
+        const float targetDistScale = autoResetToNormal ? resetDistScale : (1.0F / safeZoom);
+
+        if (inTitleOrMenu) {
+            // Stay armed throughout Title / File Select so the very first
+            // gameplay camera update snaps directly to the player's preset.
+            mCameraZoomSnapNextGameplay = true;
+        } else if (autoResetToNormal) {
+            mCameraZoomSnapNextGameplay = false;
+        }
+        const bool snapNow =
+            (!inTitleOrMenu && !autoResetToNormal && mCameraZoomSnapNextGameplay) ||
+            (inTitleOrMenu && autoResetToNormal) ||
+            (isTitleOverworld && !autoResetToNormal && titleRegionCutSnap);
+        if (snapNow) {
+            // Loading directly into gameplay from Title / File Select, or
+            // entering Title / File Select / Intro: frame cleanly on frame 1
+            // with zero zoom-out or edge-void flash.
+            mSmoothDistScale = targetDistScale;
+            mSmoothEdgeShiftX = allowRigidShift ? targetShiftX : 0.0F;
+            mSmoothEdgeShiftZ = allowRigidShift ? targetShiftZ : 0.0F;
+            if (!inTitleOrMenu) {
+                mCameraZoomSnapNextGameplay = false;
+            }
+        } else {
+            if (directDistScaleApply) {
+                mSmoothDistScale = appliedDistScale;
+            } else {
+                const float diff = targetDistScale - mSmoothDistScale;
+                if (elevatedZoneActive && std::fabs(diff) < 0.012F) {
+                    // Deadband on elevated VR stages prevents micro-pumping over
+                    // Death Mountain stairs and ledges.
+                } else {
+                    const float smoothAlpha =
+                        elevatedZoneActive
+                            ? ((diff < 0.0F) ? 0.24F : kCameraZoomSmoothOutAlpha)
+                            : ((diff < 0.0F) ? kCameraZoomSmoothInAlpha : kCameraZoomSmoothOutAlpha);
+                    mSmoothDistScale += diff * smoothAlpha;
+                    if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
+                        mSmoothDistScale = targetDistScale;
+                    }
+                }
+            }
+            const float goalX = allowRigidShift ? targetShiftX : 0.0F;
+            const float goalZ = allowRigidShift ? targetShiftZ : 0.0F;
+            if (directShiftApply) {
+                mSmoothEdgeShiftX = goalX;
+                mSmoothEdgeShiftZ = goalZ;
+            } else {
+                const float shiftAlpha = !allowRigidShift
+                                             ? kEdgeShiftDecayAlpha
+                                             : (regionGlideActive ? kEdgeShiftGlideAlpha
+                                                                  : kEdgeShiftSmoothAlpha);
+                mSmoothEdgeShiftX += (goalX - mSmoothEdgeShiftX) * shiftAlpha;
+                mSmoothEdgeShiftZ += (goalZ - mSmoothEdgeShiftZ) * shiftAlpha;
+                if (std::fabs(goalX - mSmoothEdgeShiftX) < kEdgeShiftSnapEpsilon) {
+                    mSmoothEdgeShiftX = goalX;
+                }
+                if (std::fabs(goalZ - mSmoothEdgeShiftZ) < kEdgeShiftSnapEpsilon) {
+                    mSmoothEdgeShiftZ = goalZ;
+                }
+            }
+        }
+
+        if (haveLookAtCoords && !autoResetToNormal) {
+            mLastFinalCamAtX = haveAppliedFinalAt ? appliedFinalAtX : (origCamAt[0] + mSmoothEdgeShiftX);
+            mLastFinalCamAtZ = haveAppliedFinalAt ? appliedFinalAtZ : (origCamAt[2] + mSmoothEdgeShiftZ);
+            mHasLastFinalCamAt = true;
+        }
+
+        // Apply the exact same rigid (mSmoothEdgeShiftX, 0, mSmoothEdgeShiftZ)
+        // shift to BOTH camPos and camAt so view angle, pitch, distance, and
+        // safeZoom stay 100% preserved. Save original bits so Update() restores
+        // them before guest logic next frame (zero feedback accumulation).
+        if (!IsEdgeShiftSettledAtZero() && haveLookAtCoords && !autoResetToNormal) {
+            const float shiftedPosX = origCamPos[0] + mSmoothEdgeShiftX;
+            const float shiftedPosZ = origCamPos[2] + mSmoothEdgeShiftZ;
+            const float shiftedAtX = origCamAt[0] + mSmoothEdgeShiftX;
+            const float shiftedAtZ = origCamAt[2] + mSmoothEdgeShiftZ;
+            if (std::isfinite(shiftedPosX) && std::isfinite(shiftedPosZ) &&
+                std::isfinite(shiftedAtX) && std::isfinite(shiftedAtZ)) {
+                const uint32_t origPosXBits = std::bit_cast<uint32_t>(origCamPos[0]);
+                const uint32_t origPosZBits = std::bit_cast<uint32_t>(origCamPos[2]);
+                const uint32_t origAtXBits = std::bit_cast<uint32_t>(origCamAt[0]);
+                const uint32_t origAtZBits = std::bit_cast<uint32_t>(origCamAt[2]);
+                const uint32_t newPosXBits = std::bit_cast<uint32_t>(shiftedPosX);
+                const uint32_t newPosZBits = std::bit_cast<uint32_t>(shiftedPosZ);
+                const uint32_t newAtXBits = std::bit_cast<uint32_t>(shiftedAtX);
+                const uint32_t newAtZBits = std::bit_cast<uint32_t>(shiftedAtZ);
+                (void)WriteU32(memory, lookAt + kLookAtPosOffset + 0U, newPosXBits);
+                (void)WriteU32(memory, lookAt + kLookAtPosOffset + 8U, newPosZBits);
+                (void)WriteU32(memory, lookAt + kLookAtAtOffset + 0U, newAtXBits);
+                (void)WriteU32(memory, lookAt + kLookAtAtOffset + 8U, newAtZBits);
+                mLookAtShiftSaved.Active = true;
+                mLookAtShiftSaved.LookAt = lookAt;
+                mLookAtShiftSaved.OrigPosXBits = origPosXBits;
+                mLookAtShiftSaved.OrigPosZBits = origPosZBits;
+                mLookAtShiftSaved.OrigAtXBits = origAtXBits;
+                mLookAtShiftSaved.OrigAtZBits = origAtZBits;
+                mLookAtShiftSaved.ShiftedPosXBits = newPosXBits;
+                mLookAtShiftSaved.ShiftedPosZBits = newPosZBits;
+                mLookAtShiftSaved.ShiftedAtXBits = newAtXBits;
+                mLookAtShiftSaved.ShiftedAtZBits = newAtZBits;
+            }
+        }
+
+        if (std::fabs(mSmoothDistScale - 1.0F) >= kCameraZoomSnapEpsilon) {
+            if (ApplyCameraFovZoom(memory, camera, mSmoothDistScale)) {
+                mCameraFovModified = true;
+            } else {
+                // Fallback for synthetic/unit-test cameras that do not embed a
+                // live GameCamera PerspectiveProjection.
+                float pos[3]{};
+                float at[3]{};
+                bool ok = true;
+                for (uint32_t i = 0U; i < 3U; ++i) {
+                    uint32_t posRaw = 0U;
+                    uint32_t atRaw = 0U;
+                    if (!ReadU32(memory, lookAt + kLookAtPosOffset + i * 4U, posRaw) ||
+                        !ReadU32(memory, lookAt + kLookAtAtOffset + i * 4U, atRaw)) {
+                        ok = false;
+                        break;
+                    }
+                    pos[i] = std::bit_cast<float>(posRaw);
+                    at[i] = std::bit_cast<float>(atRaw);
+                    if (!std::isfinite(pos[i]) || !std::isfinite(at[i]) ||
+                        std::fabs(pos[i]) >= kCameraZoomMaxCoordMagnitude ||
+                        std::fabs(at[i]) >= kCameraZoomMaxCoordMagnitude) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    float newPos[3]{};
+                    bool finiteOut = true;
+                    for (uint32_t i = 0U; i < 3U; ++i) {
+                        newPos[i] = at[i] + (pos[i] - at[i]) * mSmoothDistScale;
+                        if (!std::isfinite(newPos[i])) {
+                            finiteOut = false;
+                            break;
+                        }
+                    }
+                    if (finiteOut) {
+                        for (uint32_t i = 0U; i < 3U; ++i) {
+                            (void)WriteU32(memory, lookAt + kLookAtPosOffset + i * 4U,
+                                           std::bit_cast<uint32_t>(newPos[i]));
+                        }
+                        ++mStats.CameraZoomAppliedCalls;
+                    }
+                }
+            }
+        } else if (mCameraFovModified) {
+            // Immediately restore native projection FOV on the frame we return
+            // to 1.0x (e.g. entering 2D wall-merge, Title, or selecting Normal).
+            if (ApplyCameraFovZoom(memory, camera, 1.0F)) {
+                mCameraFovModified = false;
+            }
+        }
         return branchOrig();
+    }
+
+    template <typename Memory>
+    void RestoreLookAtShiftSaved(Memory& memory) noexcept {
+        if (!mLookAtShiftSaved.Active) {
+            return;
+        }
+        const uint32_t lookAt = mLookAtShiftSaved.LookAt;
+        if (IsValidHeapPtr(lookAt)) {
+            uint32_t curPosX = 0U;
+            uint32_t curPosZ = 0U;
+            uint32_t curAtX = 0U;
+            uint32_t curAtZ = 0U;
+            if (ReadU32(memory, lookAt + kLookAtPosOffset + 0U, curPosX) &&
+                ReadU32(memory, lookAt + kLookAtPosOffset + 8U, curPosZ) &&
+                ReadU32(memory, lookAt + kLookAtAtOffset + 0U, curAtX) &&
+                ReadU32(memory, lookAt + kLookAtAtOffset + 8U, curAtZ) &&
+                curPosX == mLookAtShiftSaved.ShiftedPosXBits &&
+                curPosZ == mLookAtShiftSaved.ShiftedPosZBits &&
+                curAtX == mLookAtShiftSaved.ShiftedAtXBits &&
+                curAtZ == mLookAtShiftSaved.ShiftedAtZBits) {
+                (void)WriteU32(memory, lookAt + kLookAtPosOffset + 0U, mLookAtShiftSaved.OrigPosXBits);
+                (void)WriteU32(memory, lookAt + kLookAtPosOffset + 8U, mLookAtShiftSaved.OrigPosZBits);
+                (void)WriteU32(memory, lookAt + kLookAtAtOffset + 0U, mLookAtShiftSaved.OrigAtXBits);
+                (void)WriteU32(memory, lookAt + kLookAtAtOffset + 8U, mLookAtShiftSaved.OrigAtZBits);
+            }
+        }
+        mLookAtShiftSaved = {};
+    }
+
+    template <typename Memory>
+    void RestoreGameCameraProjection(Memory& memory) noexcept {
+        if (!mGameCameraProjSaved.Active) {
+            return;
+        }
+        const uint32_t camera = mGameCameraProjSaved.Camera;
+        uint32_t camVt = 0U;
+        if (mBuild != nullptr && IsValidHeapPtr(camera) &&
+            ReadU32(memory, camera, camVt) && camVt == mBuild->GameCameraVtable) {
+            (void)WriteU32(memory, camera + kGameCameraProjAngleOffset, mGameCameraProjSaved.AngleBits);
+            (void)WriteU32(memory, camera + kGameCameraProjSinOffset, mGameCameraProjSaved.SinBits);
+            (void)WriteU32(memory, camera + kGameCameraProjCosOffset, mGameCameraProjSaved.CosBits);
+            (void)WriteU32(memory, camera + kGameCameraProjTanOffset, mGameCameraProjSaved.TanBits);
+            (void)WriteHostU8(memory, camera + kGameCameraProjDirtyOffset, 1U);
+            (void)WriteHostU8(memory, camera + kGameCameraProjDeviceDirtyOffset, 1U);
+        }
+        mGameCameraProjSaved = {};
+    }
+
+    template <typename Memory>
+    bool ApplyCameraFovZoom(Memory& memory, uint32_t camera, float distScale) noexcept {
+        uint32_t camVt = 0U;
+        if (!ReadU32(memory, camera, camVt) || camVt != mBuild->GameCameraVtable) {
+            return false;
+        }
+        uint32_t fovyDegRaw = 0U;
+        if (!ReadU32(memory, camera + kGameCameraFovyDegOffset, fovyDegRaw)) {
+            return false;
+        }
+        const float fovyDeg = std::bit_cast<float>(fovyDegRaw);
+        if (!std::isfinite(fovyDeg) || fovyDeg < 5.0F || fovyDeg > 120.0F) {
+            return false;
+        }
+        constexpr float kDegToRad = 3.14159265358979323846F / 180.0F;
+        const float baseHalfRad = fovyDeg * 0.5F * kDegToRad;
+        const float nativeAngle = baseHalfRad * 2.0F;
+        const float nativeSin = std::sin(baseHalfRad);
+        const float nativeCos = std::cos(baseHalfRad);
+        const float nativeTan = std::tan(baseHalfRad);
+        const float scaledTan = nativeTan * distScale;
+        const float newHalfRad = std::clamp(std::atan(scaledTan), 0.04F, 1.15F);
+        const float newAngle = newHalfRad * 2.0F;
+        const float newSin = std::sin(newHalfRad);
+        const float newCos = std::cos(newHalfRad);
+        const float newTan = std::tan(newHalfRad);
+        if (!std::isfinite(newAngle) || !std::isfinite(newSin) ||
+            !std::isfinite(newCos) || !std::isfinite(newTan)) {
+            return false;
+        }
+        if (std::fabs(distScale - 1.0F) >= kCameraZoomSnapEpsilon) {
+            mGameCameraProjSaved.Active = true;
+            mGameCameraProjSaved.Camera = camera;
+            mGameCameraProjSaved.AngleBits = std::bit_cast<uint32_t>(nativeAngle);
+            mGameCameraProjSaved.SinBits = std::bit_cast<uint32_t>(nativeSin);
+            mGameCameraProjSaved.CosBits = std::bit_cast<uint32_t>(nativeCos);
+            mGameCameraProjSaved.TanBits = std::bit_cast<uint32_t>(nativeTan);
+        } else {
+            mGameCameraProjSaved = {};
+        }
+        (void)WriteU32(memory, camera + kGameCameraProjAngleOffset, std::bit_cast<uint32_t>(newAngle));
+        (void)WriteU32(memory, camera + kGameCameraProjSinOffset, std::bit_cast<uint32_t>(newSin));
+        (void)WriteU32(memory, camera + kGameCameraProjCosOffset, std::bit_cast<uint32_t>(newCos));
+        (void)WriteU32(memory, camera + kGameCameraProjTanOffset, std::bit_cast<uint32_t>(newTan));
+        (void)WriteHostU8(memory, camera + kGameCameraProjDirtyOffset, 1U);
+        (void)WriteHostU8(memory, camera + kGameCameraProjDeviceDirtyOffset, 1U);
+        ++mStats.CameraZoomAppliedCalls;
+        return true;
     }
 
     template <typename Memory>
@@ -2322,9 +4606,7 @@ class AlbwRuntimeHooks {
                 } else if (actionId == kActionShock || actionId == kActionBurn ||
                            actionId == kActionFreeze) {
                     EmitRumble(StarboardCtr::HdRumblePreset::BreakShatter, 0.82F, 0.82F);
-                } else if ((actionId == kActionWallMergeA || actionId == kActionWallMergeB) &&
-                           mPrevActionId != kActionWallMergeA &&
-                           mPrevActionId != kActionWallMergeB) {
+                } else if (IsWallMergeActionId(actionId) && !IsWallMergeActionId(mPrevActionId)) {
                     EmitRumble(StarboardCtr::HdRumblePreset::WarpShimmer, 0.70F, 0.70F);
                 }
             }
@@ -2395,6 +4677,58 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    void ClearStaleWholeModelCullOnCameraCut(Memory& memory) noexcept {
+        if (mBuild == nullptr || mBuild->CullMgrStaticPtr == 0U) {
+            return;
+        }
+        uint32_t cullMgr = 0U;
+        if (!ReadU32(memory, mBuild->CullMgrStaticPtr, cullMgr) || !IsValidHeapPtr(cullMgr)) {
+            return;
+        }
+        if (mBuild->CullMgrVtable != 0U) {
+            uint32_t vtable = 0U;
+            if (!ReadU32(memory, cullMgr, vtable) || vtable != mBuild->CullMgrVtable) {
+                return;
+            }
+        }
+        uint8_t curIdx = 0U;
+        if (!ReadU8(memory, cullMgr + kCullMgrCurIdxOffset, curIdx) || curIdx > 1U) {
+            return;
+        }
+        const uint32_t wholeBuf =
+            cullMgr + kCullMgrWholeBufOffset + static_cast<uint32_t>(curIdx) * kCullMgrBufStride;
+        int32_t rawCount = 0;
+        uint32_t entriesPtr = 0U;
+        if (!ReadS32(memory, wholeBuf + kCullWholeBufCountOffset, rawCount) || rawCount <= 0 ||
+            !ReadU32(memory, wholeBuf + kCullWholeBufEntriesPtrOffset, entriesPtr) ||
+            !IsValidHeapPtr(entriesPtr)) {
+            return;
+        }
+        const uint32_t count =
+            std::min<uint32_t>(static_cast<uint32_t>(rawCount), kCullWholeBufMaxEntries);
+        bool clearedAny = false;
+        for (uint32_t i = 0U; i < count; ++i) {
+            const uint32_t culledAddr =
+                entriesPtr + i * kCullWholeEntryStride + kCullWholeEntryCulledOffset;
+            uint8_t culled = 0U;
+            if (ReadU8(memory, culledAddr, culled) && culled != 0U) {
+                if (WriteU8(memory, culledAddr, 0U)) {
+                    clearedAny = true;
+                }
+            }
+        }
+        if (clearedAny) {
+            ++mStats.CullCutClears;
+        }
+    }
+
+    template <typename Memory>
+    static bool WriteU8(Memory& memory, uint32_t addr, uint8_t value) noexcept {
+        if (!memory.IsMapped(addr, 1U)) return false;
+        return memory.Write8(addr, value);
+    }
+
+    template <typename Memory>
     static bool WriteU32(Memory& memory, uint32_t addr, uint32_t value) noexcept {
         if (!memory.IsMapped(addr, 4U)) return false;
         return memory.Write32(addr, value);
@@ -2428,23 +4762,81 @@ class AlbwRuntimeHooks {
     const BuildInfo* mBuild = nullptr;
     Stats mStats{};
 
+    struct LookAtShiftSavedState {
+        bool Active = false;
+        uint32_t LookAt = 0U;
+        uint32_t OrigPosXBits = 0U;
+        uint32_t OrigPosZBits = 0U;
+        uint32_t OrigAtXBits = 0U;
+        uint32_t OrigAtZBits = 0U;
+        uint32_t ShiftedPosXBits = 0U;
+        uint32_t ShiftedPosZBits = 0U;
+        uint32_t ShiftedAtXBits = 0U;
+        uint32_t ShiftedAtZBits = 0U;
+    };
+
     bool mWidescreenFrustumEnabled = true;
     float mActiveTargetZoom = 1.0F;
     float mSmoothDistScale = 1.0F;
+    float mSmoothEdgeShiftX = 0.0F;
+    float mSmoothEdgeShiftZ = 0.0F;
+    bool mCameraZoomSnapNextGameplay = true;
+    bool mCameraFovModified = false;
     FrustumSavedState mFrustumSaved{};
+    GameCameraProjSavedState mGameCameraProjSaved{};
+    LookAtShiftSavedState mLookAtShiftSaved{};
     MenuActionStep mMenuActionStep = MenuActionStep::Idle;
     MenuActionSavedState mMenuActionSaved{};
     bool mDirectQuitToCaution = false;
     bool mDirectQuitEnteredCaution = false;
     bool mDirectQuitSawCaution = false;
     bool mDirectQuitPendingReopen = false;
+    bool mNativeWorldPaused = false;
+    bool mReconcilePauseAfterRestore = false;
+    uint8_t mOpenWarpDeferFrames = 0U;
+    uint8_t mOpenWarpRetryCount = 0U;
     uint32_t mLastDungeonResetObj = 0U;
     int8_t mLastDungeonResetSelected = 0;
     int8_t mLastDungeonResetPlayer = 0;
     uint64_t mPreloadTick = 0U;
+    uint64_t mLastPreloadTriggerTick = 0U;
     std::array<PreloadSeenEntry, 4> mPreloadRecent{};
     int8_t mPreloadLastWorld = -1;
     int32_t mPreloadLastArea = -1;
+    bool mHasSmoothInteriorGroundY = false;
+    float mSmoothInteriorGroundY = 0.0F;
+    uint32_t mCrossingDelaySuppressFrames = 0U;
+    std::atomic<bool> mSuppressInputFrameDelay{false};
+    struct OverworldBorderPanState {
+        bool Active = false;
+        int8_t World = -1;
+        int32_t PrevArea = -1;
+        int32_t CurArea = -1;
+        bool UsingNativeTimer = false;
+        int32_t NativeTotal = 0;
+        float MaxU = 0.0F;
+        float StartFinalX = 0.0F;
+        float StartFinalZ = 0.0F;
+        float StartDistScale = 1.0F;
+        float CurFinalX = 0.0F;
+        float CurFinalZ = 0.0F;
+        uint32_t FramesElapsed = 0U;
+    };
+
+    int8_t mActiveOverworldWorld = -1;
+    int32_t mActiveOverworldArea = -1;
+    int8_t mPrevOverworldWorld = -1;
+    int32_t mPrevOverworldArea = -1;
+    uint32_t mRegionGlideFrames = 0U;
+    OverworldBorderPanState mBorderPan{};
+    bool mHasLastFinalCamAt = false;
+    float mLastFinalCamAtX = 0.0F;
+    float mLastFinalCamAtZ = 0.0F;
+    uint32_t mWallMergeResumeFrames = 0U;
+    bool mWasWallMergeActive = false;
+    bool mWasTitleOverworld = false;
+    int8_t mTitleLastWorld = -1;
+    int32_t mTitleLastArea = -1;
     bool mInvincibleWasApplied = false;
 
     std::array<QuakeSlotState, kCameraQuakeSlotCount> mQuakeSlots{};
@@ -2453,14 +4845,85 @@ class AlbwRuntimeHooks {
     uint8_t mPrevHp = 0U;
     uint8_t mPrevMaxHp = 0U;
     int16_t mPrevActionId = 0;
+public:
+    [[nodiscard]] const char* CurrentStageName() const noexcept {
+        const uint32_t idx = mPublishedStageNameSlot.load(std::memory_order_acquire);
+        return mStageNameSlots[idx].data();
+    }
+
+    [[nodiscard]] const char* CurrentModeMarker() const noexcept {
+        switch (mPublishedMode.load(std::memory_order_relaxed)) {
+            case 1U: return "title_or_files";
+            case 2U: return "gameplay";
+            case 3U: return "warp";
+            case 4U: return "pause_menu";
+            case 5U: return "full_map";
+            case 6U: return "pin_menu";
+            default: return "";
+        }
+    }
+
+    [[nodiscard]] bool SuppressInputFrameDelay() const noexcept {
+        return mSuppressInputFrameDelay.load(std::memory_order_relaxed);
+    }
+
+private:
+    static constexpr uint32_t kStageNameRingSlots = 8U;
+
+    void PublishDiagnosticMarkers(const AlbwGuestSnapshot& snapshot,
+                                  const AlbwMenuShared& shared) const noexcept {
+        std::array<char, 48> name{};
+        if (!snapshot.PlayerValid) {
+            std::snprintf(name.data(), name.size(), "TitleOrFileSelect");
+        } else if (snapshot.World == 0) {
+            std::snprintf(name.data(), name.size(), "FieldLight_A%d", snapshot.Area);
+        } else if (snapshot.World == 1) {
+            std::snprintf(name.data(), name.size(), "FieldDark_A%d", snapshot.Area);
+        } else if (AlbwIsDungeon(snapshot.World)) {
+            std::snprintf(name.data(), name.size(), "DungeonW%d_A%d",
+                          static_cast<int>(snapshot.World), snapshot.Area);
+        } else if (snapshot.World >= 0) {
+            std::snprintf(name.data(), name.size(), "IndoorW%d_A%d",
+                          static_cast<int>(snapshot.World), snapshot.Area);
+        } else {
+            std::snprintf(name.data(), name.size(), "Gameplay");
+        }
+        const uint32_t cur = mPublishedStageNameSlot.load(std::memory_order_relaxed);
+        if (std::strncmp(mStageNameSlots[cur].data(), name.data(), mStageNameSlots[cur].size()) != 0) {
+            const uint32_t next = (cur + 1U) % kStageNameRingSlots;
+            mStageNameSlots[next] = name;
+            mStageNameSlots[next].back() = '\0';
+            mPublishedStageNameSlot.store(next, std::memory_order_release);
+        }
+        uint8_t mode = 2U;
+        if (!snapshot.PlayerValid || snapshot.World == 8 || snapshot.World == 38) {
+            mode = 1U;
+        } else if (snapshot.WarpActive || snapshot.WarpTopUiActive) {
+            mode = 3U;
+        } else if (snapshot.PinMenuOpen) {
+            mode = 6U;
+        } else if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map) {
+            mode = 5U;
+        } else if (shared.Menu.Open || snapshot.PauseMenuActive) {
+            mode = 4U;
+        }
+        mPublishedMode.store(mode, std::memory_order_relaxed);
+    }
+
     uint32_t mDamageCooldownTicks = 0U;
+    uint32_t mFieldMapCalcOrigPc = 0U;
+    uint32_t mFieldMapBaseCalcPc = 0U;
     bool mHeartbeatActive = false;
     uint32_t mHeartbeatTick = 0U;
+    mutable std::array<std::array<char, 48>, kStageNameRingSlots> mStageNameSlots{};
+    mutable std::atomic<uint32_t> mPublishedStageNameSlot{0U};
+    mutable std::atomic<uint8_t> mPublishedMode{0U};
 };
 
-inline constexpr std::array<StarboardCtr::TitleCheatOption, 4> kAlbwCameraDistanceOptions{{
-    {"Normal", std::nullopt},
+inline constexpr std::array<StarboardCtr::TitleCheatOption, 5> kAlbwCameraDistanceOptions{{
+    {"Very close", std::string_view("very_close")},
     {"Close", std::string_view("close")},
+    {"Normal", std::nullopt},
     {"Far", std::string_view("far")},
     {"Very far", std::string_view("very_far")},
 }};
@@ -2493,7 +4956,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kAlbwCheatRows{{
         return true;
     }
     if (key == "camera_distance") {
-        config.CameraDistanceIndex = std::clamp(valueIndex, 0, 3);
+        config.CameraDistanceIndex = std::clamp(valueIndex, 0, 4);
         return true;
     }
     if (key == "low_hp_rumble") {
@@ -2575,6 +5038,12 @@ inline void OnAlbwRuntimeSettingChanged(std::string_view key, int valueIndex) no
         return detail::RuntimeState().Engine.ExecuteHook(pc, state, mem, nextPc);
     };
     provider.IsCourseTimerHidden = nullptr;
+    provider.CurrentStageName = []() noexcept -> const char* {
+        return detail::RuntimeState().Engine.CurrentStageName();
+    };
+    provider.CurrentModeMarker = []() noexcept -> const char* {
+        return detail::RuntimeState().Engine.CurrentModeMarker();
+    };
     return provider;
 }
 
