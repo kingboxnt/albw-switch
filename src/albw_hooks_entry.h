@@ -21,5 +21,6 @@ void OnAlbwSettingChanged(std::string_view key, int valueIndex) noexcept;
 [[nodiscard]] StarboardCtr::TextureColorTransformHooks MakeAlbwTextureColorTransformHooksOutOfLine() noexcept;
 [[nodiscard]] std::span<const StarboardCtr::TextureHashAlias> AlbwTextureHashAliasesOutOfLine() noexcept;
 bool AlbwPatchMessageTextOutOfLine(std::span<uint8_t> data) noexcept;
+[[nodiscard]] bool AlbwSuppressInputFrameDelayOutOfLine() noexcept;
 
 } // namespace StarboardTitle

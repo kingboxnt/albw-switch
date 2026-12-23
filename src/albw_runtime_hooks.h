@@ -157,7 +157,14 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kGameCameraProjSinOffset = 0xB0U;
     static constexpr uint32_t kGameCameraProjCosOffset = 0xB4U;
     static constexpr uint32_t kGameCameraProjTanOffset = 0xB8U;
+    // GameCamera::update native region-transition interpolator fields
+    // (0x001219a0..0x00121aa0): linear lerp from mStartAt to mTargetAt over
+    // mInterpTotalFrames using s0 = 1.0f - remBefore / total.
+    static constexpr uint32_t kGameCameraTargetAtOffset = 0xD4U;
     static constexpr uint32_t kGameCameraFovyDegOffset = 0xE8U;
+    static constexpr uint32_t kGameCameraStartAtOffset = 0xF8U;
+    static constexpr uint32_t kGameCameraInterpRemainingOffset = 0x10CU;
+    static constexpr uint32_t kGameCameraInterpTotalOffset = 0x110U;
     static constexpr uint32_t kGameCameraStateMgrOffset = 0x1C8U;
     static constexpr uint32_t kCameraStateMgrNormalOffset = 0xE24U;
     static constexpr uint32_t kCameraStateMgrCurrentOffset = 0xE34U;
@@ -519,12 +526,17 @@ class AlbwRuntimeHooks {
         mLastDungeonResetSelected = 0;
         mLastDungeonResetPlayer = 0;
         mPreloadTick = 0U;
+        mLastPreloadTriggerTick = 0U;
         mPreloadRecent = {};
         mPreloadLastWorld = -1;
         mPreloadLastArea = -1;
         mSmoothDistScale = 1.0F;
         mSmoothEdgeShiftX = 0.0F;
         mSmoothEdgeShiftZ = 0.0F;
+        mHasSmoothInteriorGroundY = false;
+        mSmoothInteriorGroundY = 0.0F;
+        mCrossingDelaySuppressFrames = 0U;
+        mSuppressInputFrameDelay.store(false, std::memory_order_relaxed);
         mActiveOverworldWorld = -1;
         mActiveOverworldArea = -1;
         mPrevOverworldWorld = -1;
@@ -1892,6 +1904,7 @@ class AlbwRuntimeHooks {
         }
 
         // Record this trigger's requested (world, area) in our tiny recent window.
+        mLastPreloadTriggerTick = mPreloadTick;
         bool recorded = false;
         size_t oldestIdx = 0U;
         for (size_t i = 0U; i < mPreloadRecent.size(); ++i) {
@@ -3232,6 +3245,8 @@ class AlbwRuntimeHooks {
         float origCamAt[3]{};
         bool haveLookAtCoords = false;
         bool directShiftApply = false;
+        bool directDistScaleApply = false;
+        float appliedDistScale = 1.0F;
         float appliedFinalAtX = 0.0F;
         float appliedFinalAtZ = 0.0F;
         bool haveAppliedFinalAt = false;
@@ -3356,8 +3371,57 @@ class AlbwRuntimeHooks {
                         const OverworldSafeBounds zone = ComputeOverworldAreaBoundsById(
                             overworldWorld, resolvedArea, camAt[0], camAt[2]);
 
-                        // Detect adjacent walking border crossings and start an
-                        // ALBW-pan-driven C0-continuous cross-border glide.
+                        // Read ALBW's native GameCamera transition interpolator
+                        // (+0x10C remaining frames, +0x110 total frames, +0xD4
+                        // destination targetAt) so cross-border glides match
+                        // Normal view distance's exact timing and velocity curve
+                        // with zero stalls or snaps.
+                        // Note: an idle GameCamera leaves rem == -1 alongside a
+                        // stale non-zero total (e.g. 30). Only enter
+                        // UsingNativeTimer when rem >= 0 (actively counting down);
+                        // rem == -1 is only accepted as the final completion tick
+                        // of an already-running native timer.
+                        int32_t nativePanRemAfter = -1;
+                        int32_t nativePanTotal = 0;
+                        bool nativePanTimerRunning = false;
+                        bool nativePanTimerFinishing = false;
+                        float nativeTargetAt[3]{};
+                        bool nativeTargetAtOk = false;
+                        {
+                            uint32_t remRaw = 0U;
+                            uint32_t totRaw = 0U;
+                            if (ReadU32(memory, camera + kGameCameraInterpRemainingOffset, remRaw) &&
+                                ReadU32(memory, camera + kGameCameraInterpTotalOffset, totRaw)) {
+                                nativePanRemAfter = static_cast<int32_t>(remRaw);
+                                nativePanTotal = static_cast<int32_t>(totRaw);
+                                nativePanTimerRunning =
+                                    (nativePanTotal > 0 && nativePanTotal <= 180 &&
+                                     nativePanRemAfter >= 0 && nativePanRemAfter < nativePanTotal);
+                                nativePanTimerFinishing =
+                                    (nativePanTotal > 0 && nativePanTotal <= 180 &&
+                                     nativePanRemAfter == -1);
+                            }
+                            uint32_t tx = 0U;
+                            uint32_t ty = 0U;
+                            uint32_t tz = 0U;
+                            if (ReadU32(memory, camera + kGameCameraTargetAtOffset + 0U, tx) &&
+                                ReadU32(memory, camera + kGameCameraTargetAtOffset + 4U, ty) &&
+                                ReadU32(memory, camera + kGameCameraTargetAtOffset + 8U, tz)) {
+                                nativeTargetAt[0] = std::bit_cast<float>(tx);
+                                nativeTargetAt[1] = std::bit_cast<float>(ty);
+                                nativeTargetAt[2] = std::bit_cast<float>(tz);
+                                nativeTargetAtOk =
+                                    std::isfinite(nativeTargetAt[0]) &&
+                                    std::isfinite(nativeTargetAt[1]) &&
+                                    std::isfinite(nativeTargetAt[2]) &&
+                                    std::fabs(nativeTargetAt[0]) <= kMaxOverworldSolveCoord &&
+                                    std::fabs(nativeTargetAt[2]) <= kMaxOverworldSolveCoord;
+                            }
+                        }
+
+                        // Detect adjacent walking border crossings and start a
+                        // C0/C1-continuous cross-border glide driven directly by
+                        // ALBW's native GameCamera pan state.
                         mWasTitleOverworld = false;
                         if (allowRigidShift && mHasLastFinalCamAt &&
                             mActiveOverworldWorld == overworldWorld &&
@@ -3366,81 +3430,45 @@ class AlbwRuntimeHooks {
                             !mCameraZoomSnapNextGameplay) {
                             const OverworldSafeBounds prevZone = ComputeOverworldAreaBoundsById(
                                 overworldWorld, mActiveOverworldArea, camAt[0], camAt[2]);
-                            float vMinX = 0.0F;
-                            float vMaxX = 0.0F;
-                            float vMinZ = 0.0F;
-                            float vMaxZ = 0.0F;
-                            cornerExtentsOnPlane(1.0F, 5.0F / 3.0F, camAt[1], vMinX, vMaxX, vMinZ, vMaxZ);
-                            const float nativeHalfL = std::max(6.0F, camAt[0] - vMinX);
-                            const float nativeHalfR = std::max(6.0F, vMaxX - camAt[0]);
-                            const float nativeHalfN = std::max(6.0F, camAt[2] - vMinZ);
-                            const float nativeHalfS = std::max(6.0F, vMaxZ - camAt[2]);
-
                             constexpr float kSeamEps = 1.5F;
                             constexpr float kMinPerpOverlap = 16.0F;
                             constexpr float kMaxCamFromSeam = 28.0F;
-                            bool startedPan = false;
-                            bool axisIsX = false;
-                            float seamCoord = 0.0F;
-                            float origStart = 0.0F;
-                            float origEnd = 0.0F;
                             const float overlapZ = std::min(prevZone.MaxZ, zone.MaxZ) -
                                                    std::max(prevZone.MinZ, zone.MinZ);
                             const float overlapX = std::min(prevZone.MaxX, zone.MaxX) -
                                                    std::max(prevZone.MinX, zone.MinX);
-                            if (overlapZ >= kMinPerpOverlap &&
-                                std::fabs(prevZone.MaxX - zone.MinX) <= kSeamEps &&
-                                std::fabs(camAt[0] - zone.MinX) <= kMaxCamFromSeam) {
-                                // Crossed East
-                                startedPan = true;
-                                axisIsX = true;
-                                seamCoord = zone.MinX;
-                                origStart = camAt[0];
-                                origEnd = std::max(seamCoord + nativeHalfL, origStart + 8.0F);
-                            } else if (overlapZ >= kMinPerpOverlap &&
-                                       std::fabs(zone.MaxX - prevZone.MinX) <= kSeamEps &&
-                                       std::fabs(camAt[0] - zone.MaxX) <= kMaxCamFromSeam) {
-                                // Crossed West
-                                startedPan = true;
-                                axisIsX = true;
-                                seamCoord = zone.MaxX;
-                                origStart = camAt[0];
-                                origEnd = std::min(seamCoord - nativeHalfR, origStart - 8.0F);
-                            } else if (overlapX >= kMinPerpOverlap &&
-                                       std::fabs(prevZone.MaxZ - zone.MinZ) <= kSeamEps &&
-                                       std::fabs(camAt[2] - zone.MinZ) <= kMaxCamFromSeam) {
-                                // Crossed South
-                                startedPan = true;
-                                axisIsX = false;
-                                seamCoord = zone.MinZ;
-                                origStart = camAt[2];
-                                origEnd = std::max(seamCoord + nativeHalfN, origStart + 6.0F);
-                            } else if (overlapX >= kMinPerpOverlap &&
-                                       std::fabs(zone.MaxZ - prevZone.MinZ) <= kSeamEps &&
-                                       std::fabs(camAt[2] - zone.MaxZ) <= kMaxCamFromSeam) {
-                                // Crossed North
-                                startedPan = true;
-                                axisIsX = false;
-                                seamCoord = zone.MaxZ;
-                                origStart = camAt[2];
-                                origEnd = std::min(seamCoord - nativeHalfS, origStart - 6.0F);
-                            }
+                            const bool adjacentCrossing =
+                                (overlapZ >= kMinPerpOverlap &&
+                                 std::fabs(prevZone.MaxX - zone.MinX) <= kSeamEps &&
+                                 std::fabs(camAt[0] - zone.MinX) <= kMaxCamFromSeam) ||
+                                (overlapZ >= kMinPerpOverlap &&
+                                 std::fabs(zone.MaxX - prevZone.MinX) <= kSeamEps &&
+                                 std::fabs(camAt[0] - zone.MaxX) <= kMaxCamFromSeam) ||
+                                (overlapX >= kMinPerpOverlap &&
+                                 std::fabs(prevZone.MaxZ - zone.MinZ) <= kSeamEps &&
+                                 std::fabs(camAt[2] - zone.MinZ) <= kMaxCamFromSeam) ||
+                                (overlapX >= kMinPerpOverlap &&
+                                 std::fabs(zone.MaxZ - prevZone.MinZ) <= kSeamEps &&
+                                 std::fabs(camAt[2] - zone.MaxZ) <= kMaxCamFromSeam);
 
-                            if (startedPan) {
+                            if (adjacentCrossing) {
                                 mBorderPan.Active = true;
                                 mBorderPan.World = overworldWorld;
                                 mBorderPan.PrevArea = mActiveOverworldArea;
                                 mBorderPan.CurArea = resolvedArea;
-                                mBorderPan.AxisIsX = axisIsX;
-                                mBorderPan.SeamCoord = seamCoord;
-                                mBorderPan.OrigStartAxis = origStart;
-                                mBorderPan.OrigEndAxis = origEnd;
+                                mBorderPan.UsingNativeTimer =
+                                    nativePanTimerRunning && nativePanTotal >= 4 &&
+                                    nativeTargetAtOk;
+                                mBorderPan.NativeTotal =
+                                    mBorderPan.UsingNativeTimer ? nativePanTotal : 0;
+                                mBorderPan.MaxU = 0.0F;
                                 mBorderPan.StartFinalX = mLastFinalCamAtX;
                                 mBorderPan.StartFinalZ = mLastFinalCamAtZ;
-                                mBorderPan.ProgressU = 0.0F;
+                                mBorderPan.StartDistScale = mSmoothDistScale;
+                                mBorderPan.CurFinalX = mLastFinalCamAtX;
+                                mBorderPan.CurFinalZ = mLastFinalCamAtZ;
                                 mBorderPan.FramesElapsed = 0U;
-                                mBorderPan.StallFrames = 0U;
-                                mBorderPan.LastOrigAxis = origStart;
+                                mCrossingDelaySuppressFrames = 20U;
                             } else {
                                 mBorderPan.Active = false;
                             }
@@ -3471,19 +3499,49 @@ class AlbwRuntimeHooks {
                             zone.HasSecondaryPlane && camAt[1] > (zone.SecondaryY + 1.0F);
                         const float curAspect = mWidescreenFrustumEnabled ? (16.0F / 9.0F) : (5.0F / 3.0F);
 
+                        // Read Link's current Y height so interior-seam frustum
+                        // bounds cover the true ground plane below camAt[1]
+                        // (preventing upper-corner perspective blue wedges on
+                        // terraces like Graveyard East or roads like Kakariko
+                        // South / Cucco Ranch North).
+                        float playerY = camAt[1];
+                        bool havePlayerY = false;
+                        if (playerCtxOk) {
+                            uint32_t pyBits = 0U;
+                            if (ReadU32(memory, playerCtx.PlayerData + kPlayerDataPositionOffset + 4U, pyBits)) {
+                                const float py = std::bit_cast<float>(pyBits);
+                                if (std::isfinite(py) && std::fabs(py) <= kMaxOverworldSolveCoord) {
+                                    playerY = py;
+                                    havePlayerY = true;
+                                }
+                            }
+                        }
+                        const float rawGroundY =
+                            havePlayerY ? std::min(camAt[1], playerY) : (camAt[1] - 1.0F);
+                        const float targetGroundY =
+                            std::clamp(rawGroundY, camAt[1] - 1.8F, camAt[1]);
+                        if (!mHasSmoothInteriorGroundY || mCameraZoomSnapNextGameplay ||
+                            !mHasLastFinalCamAt) {
+                            mSmoothInteriorGroundY = targetGroundY;
+                            mHasSmoothInteriorGroundY = true;
+                        } else {
+                            mSmoothInteriorGroundY +=
+                                (targetGroundY - mSmoothInteriorGroundY) * 0.20F;
+                        }
+                        const float interiorYLow = mSmoothInteriorGroundY - 0.12F;
+                        const float interiorYHigh = camAt[1] + 0.15F;
+
                         // Unified per-side footprint (identical for BOTH rigid
                         // clamping and Stage-2 void fallback so clamping inside a
                         // fitting region NEVER triggers spurious zoom pumping).
-                        // Outer-perimeter edges (Hyrule/Lorule border, Death
-                        // Mountain VR drop-offs, isolated islands) stay strictly
-                        // inset with the Y-2.5m lower-ground hull so outer voids
-                        // never appear. Interior seams adjoining another region
-                        // evaluate on Link's ground plane Y with the MainFld.bch
-                        // border skirt (+0.75u) so Link reaches the exact screen
-                        // edge without walking off-screen and 32x32 interior
-                        // areas stay at constant Far/Very Far zoom.
+                        // MainFld.bch ground/road meshes end at the exact 32-unit
+                        // grid seam (zero outward skirt pad!), so stopping the
+                        // frustum right at the grid seam both prevents blue voids
+                        // and triggers region transitions right at the screen edge
+                        // (matching Normal view distance). Outer-perimeter edges
+                        // keep the Y-2.5m lower-ground hull and 0.75u inset.
                         constexpr float kLowerGroundDepth = 2.5F;
-                        constexpr float kInteriorSkirtPad = 0.75F;
+                        constexpr float kInteriorSkirtPad = 0.0F;
                         constexpr float kOuterPerimeterInset = 0.75F;
                         const bool isIsolatedStage =
                             (overworldWorld == 0 &&
@@ -3515,36 +3573,46 @@ class AlbwRuntimeHooks {
                         const float boxSpanX = std::max(0.0F, effMaxX - effMinX);
                         const float boxSpanZ = std::max(0.0F, effMaxZ - effMinZ);
 
-                        // Translation-invariant frustum offsets relative to camAt.
+                        // Translation-invariant frustum offsets relative to camAt,
+                        // taking the full ground-to-head vertical envelope
+                        // [interiorYLow, interiorYHigh] (and outer -2.5u hull)
+                        // so perspective slant never exposes blue voids.
                         const auto frustumOffsets = [&](float z,
                                                         float& offL, float& offR,
                                                         float& offN, float& offS) noexcept {
-                            float lx0 = 0.0F;
-                            float hx0 = 0.0F;
-                            float lz0 = 0.0F;
-                            float hz0 = 0.0F;
+                            float lx0 = 0.0F, hx0 = 0.0F, lz0 = 0.0F, hz0 = 0.0F;
+                            float lxLow = 0.0F, hxLow = 0.0F, lzLow = 0.0F, hzLow = 0.0F;
+                            float lxHigh = 0.0F, hxHigh = 0.0F, lzHigh = 0.0F, hzHigh = 0.0F;
                             cornerExtentsOnPlane(z, curAspect, camAt[1], lx0, hx0, lz0, hz0);
-                            float lx1 = lx0;
-                            float hx1 = hx0;
-                            float lz1 = lz0;
-                            float hz1 = hz0;
+                            cornerExtentsOnPlane(z, curAspect, interiorYLow, lxLow, hxLow, lzLow, hzLow);
+                            cornerExtentsOnPlane(z, curAspect, interiorYHigh, lxHigh, hxHigh, lzHigh, hzHigh);
+                            float minX = std::min({lx0, lxLow, lxHigh});
+                            float maxX = std::max({hx0, hxLow, hxHigh});
+                            float minZ = std::min({lz0, lzLow, lzHigh});
+                            float maxZ = std::max({hz0, hzLow, hzHigh});
                             if (outerW || outerE || outerN || outerS) {
+                                float lxOut = 0.0F, hxOut = 0.0F, lzOut = 0.0F, hzOut = 0.0F;
                                 cornerExtentsOnPlane(z, curAspect, camAt[1] - kLowerGroundDepth,
-                                                     lx1, hx1, lz1, hz1);
+                                                     lxOut, hxOut, lzOut, hzOut);
+                                if (outerW) minX = std::min(minX, lxOut);
+                                if (outerE) maxX = std::max(maxX, hxOut);
+                                if (outerN) minZ = std::min(minZ, lzOut);
+                                if (outerS) maxZ = std::max(maxZ, hzOut);
                             }
-                            offL = outerW ? (camAt[0] - std::min(lx0, lx1)) : (camAt[0] - lx0);
-                            offR = outerE ? (std::max(hx0, hx1) - camAt[0]) : (hx0 - camAt[0]);
-                            offN = outerN ? (camAt[2] - std::min(lz0, lz1)) : (camAt[2] - lz0);
-                            offS = outerS ? (std::max(hz0, hz1) - camAt[2]) : (hz0 - camAt[2]);
+                            offL = camAt[0] - minX;
+                            offR = maxX - camAt[0];
+                            offN = camAt[2] - minZ;
+                            offS = maxZ - camAt[2];
                         };
 
-                        // Compute exact clamped rigid shift (sx, sz) for zoom `z`.
-                        const auto computeClampedShift = [&](float z, float& outSx, float& outSz) noexcept {
-                            if (!allowRigidShift) {
-                                outSx = 0.0F;
-                                outSz = 0.0F;
-                                return;
-                            }
+                        // Compute exact clamped camera center for any point (ptX, ptZ) at zoom `z`.
+                        // Rigidly clamp ONLY against interior region borders (!outerW/E/N/S) so
+                        // interior seams hold constant Far/Very Far zoom up to the screen edge
+                        // (matching Normal view distance), while outer world perimeters remain
+                        // unclamped here so Stage-2 zoom-in smoothly pulls toward Normal framing
+                        // and shows the entire outer cliff/edge with Link centred and zero void.
+                        const auto clampPointToZone = [&](float ptX, float ptZ, float z,
+                                                          float& outClampedX, float& outClampedZ) noexcept {
                             float offL = 0.0F;
                             float offR = 0.0F;
                             float offN = 0.0F;
@@ -3552,20 +3620,30 @@ class AlbwRuntimeHooks {
                             frustumOffsets(z, offL, offR, offN, offS);
                             const float spanX = offL + offR;
                             const float spanZ = offN + offS;
-                            float clampedX = camAt[0];
-                            if (spanX <= boxSpanX) {
-                                clampedX = std::clamp(camAt[0], effMinX + offL, effMaxX - offR);
-                            } else {
-                                clampedX = 0.5F * ((effMinX + effMaxX) + (offL - offR));
+                            float clampedX = ptX;
+                            if (!outerW && !outerE) {
+                                if (spanX <= boxSpanX) {
+                                    clampedX = std::clamp(ptX, effMinX + offL, effMaxX - offR);
+                                } else {
+                                    clampedX = 0.5F * ((effMinX + effMaxX) + (offL - offR));
+                                }
+                            } else if (!outerW) {
+                                clampedX = std::max(ptX, effMinX + offL);
+                            } else if (!outerE) {
+                                clampedX = std::min(ptX, effMaxX - offR);
                             }
-                            float clampedZ = camAt[2];
-                            if (spanZ <= boxSpanZ) {
-                                clampedZ = std::clamp(camAt[2], effMinZ + offN, effMaxZ - offS);
-                            } else {
-                                clampedZ = 0.5F * ((effMinZ + effMaxZ) + (offN - offS));
+                            float clampedZ = ptZ;
+                            if (!outerN && !outerS) {
+                                if (spanZ <= boxSpanZ) {
+                                    clampedZ = std::clamp(ptZ, effMinZ + offN, effMaxZ - offS);
+                                } else {
+                                    clampedZ = 0.5F * ((effMinZ + effMaxZ) + (offN - offS));
+                                }
+                            } else if (!outerN) {
+                                clampedZ = std::max(ptZ, effMinZ + offN);
+                            } else if (!outerS) {
+                                clampedZ = std::min(ptZ, effMaxZ - offS);
                             }
-                            outSx = clampedX - camAt[0];
-                            outSz = clampedZ - camAt[2];
                             if (zone.HasExcludeRect) {
                                 const float elx = clampedX - offL;
                                 const float ehx = clampedX + offR;
@@ -3575,19 +3653,35 @@ class AlbwRuntimeHooks {
                                     ehz > zone.ExclMinZ && elz < zone.ExclMaxZ) {
                                     const float dzOut = zone.ExclMaxZ - elz;
                                     float dxOut = 0.0F;
-                                    if (camAt[0] < zone.ExclMinX) {
+                                    if (ptX < zone.ExclMinX) {
                                         dxOut = zone.ExclMinX - ehx;
-                                    } else if (camAt[0] >= zone.ExclMaxX) {
+                                    } else if (ptX >= zone.ExclMaxX) {
                                         dxOut = zone.ExclMaxX - elx;
                                     }
                                     if (dxOut != 0.0F && std::fabs(dxOut) < std::fabs(dzOut) &&
                                         (elx + dxOut >= effMinX) && (ehx + dxOut <= effMaxX)) {
-                                        outSx += dxOut;
+                                        clampedX += dxOut;
                                     } else {
-                                        outSz += dzOut;
+                                        clampedZ += dzOut;
                                     }
                                 }
                             }
+                            outClampedX = clampedX;
+                            outClampedZ = clampedZ;
+                        };
+
+                        // Compute exact clamped rigid shift (sx, sz) for zoom `z`.
+                        const auto computeClampedShift = [&](float z, float& outSx, float& outSz) noexcept {
+                            if (!allowRigidShift) {
+                                outSx = 0.0F;
+                                outSz = 0.0F;
+                                return;
+                            }
+                            float cx = camAt[0];
+                            float cz = camAt[2];
+                            clampPointToZone(camAt[0], camAt[2], z, cx, cz);
+                            outSx = cx - camAt[0];
+                            outSz = cz - camAt[2];
                         };
 
                         // Stage 2 check: returns true ONLY when rigid clamping at
@@ -3698,38 +3792,97 @@ class AlbwRuntimeHooks {
                         if (allowRigidShift && mBorderPan.Active &&
                             mBorderPan.World == overworldWorld &&
                             mBorderPan.CurArea == resolvedArea) {
-                            const float origAxis = mBorderPan.AxisIsX ? camAt[0] : camAt[2];
-                            const float denom = mBorderPan.OrigEndAxis - mBorderPan.OrigStartAxis;
-                            const float rawU =
-                                (std::fabs(denom) > 0.25F)
-                                    ? std::clamp((origAxis - mBorderPan.OrigStartAxis) / denom, 0.0F, 1.0F)
-                                    : 1.0F;
+                            if (!mBorderPan.UsingNativeTimer && nativePanTimerRunning &&
+                                nativePanTotal >= 4 && nativeTargetAtOk) {
+                                mBorderPan.UsingNativeTimer = true;
+                                mBorderPan.NativeTotal = nativePanTotal;
+                                mBorderPan.MaxU = 0.0F;
+                                mBorderPan.StartFinalX = mBorderPan.CurFinalX;
+                                mBorderPan.StartFinalZ = mBorderPan.CurFinalZ;
+                                mBorderPan.StartDistScale = mSmoothDistScale;
+                            }
                             ++mBorderPan.FramesElapsed;
-                            if (rawU > mBorderPan.ProgressU) {
-                                mBorderPan.ProgressU = rawU;
-                                mBorderPan.StallFrames = 0U;
-                            } else if (std::fabs(origAxis - mBorderPan.LastOrigAxis) < 0.015F) {
-                                ++mBorderPan.StallFrames;
+                            if (mBorderPan.UsingNativeTimer) {
+                                const bool sameNativePan =
+                                    (mBorderPan.NativeTotal > 0 &&
+                                     nativePanTotal == mBorderPan.NativeTotal);
+                                const bool settleHalfStep =
+                                    (!sameNativePan && nativePanTotal == 1 &&
+                                     nativePanRemAfter == 0);
+                                float u = 1.0F;
+                                if (sameNativePan &&
+                                    (nativePanTimerRunning || nativePanTimerFinishing)) {
+                                    const int32_t remBefore = nativePanRemAfter + 1;
+                                    u = std::clamp(
+                                        1.0F - static_cast<float>(remBefore) /
+                                                   static_cast<float>(nativePanTotal),
+                                        0.0F, 1.0F);
+                                } else if (settleHalfStep) {
+                                    // ALBW finishes its 34-frame overworld border pan with a
+                                    // 1-frame settle timer (rem=0/1) that halves the final
+                                    // step into targetAt. Advance monotonically instead of
+                                    // letting remBefore/1 reset u back to 0.0.
+                                    u = 0.5F * (mBorderPan.MaxU + 1.0F);
+                                }
+                                u = std::max(u, mBorderPan.MaxU);
+                                mBorderPan.MaxU = u;
+                                const float endDistScale = 1.0F / safeZoom;
+                                const float panDistScale =
+                                    mBorderPan.StartDistScale +
+                                    (endDistScale - mBorderPan.StartDistScale) * u;
+                                directDistScaleApply = true;
+                                appliedDistScale = panDistScale;
+                                float endX = curClampedX;
+                                float endZ = curClampedZ;
+                                if (nativeTargetAtOk) {
+                                    clampPointToZone(nativeTargetAt[0], nativeTargetAt[2],
+                                                     safeZoom, endX, endZ);
+                                }
+                                appliedFinalAtX =
+                                    mBorderPan.StartFinalX + (endX - mBorderPan.StartFinalX) * u;
+                                appliedFinalAtZ =
+                                    mBorderPan.StartFinalZ + (endZ - mBorderPan.StartFinalZ) * u;
+                                mBorderPan.CurFinalX = appliedFinalAtX;
+                                mBorderPan.CurFinalZ = appliedFinalAtZ;
+                                if (u >= 0.999F ||
+                                    (!sameNativePan && !settleHalfStep) ||
+                                    (!nativePanTimerRunning && !nativePanTimerFinishing) ||
+                                    nativePanRemAfter < 0 ||
+                                    mBorderPan.FramesElapsed >= 180U) {
+                                    mBorderPan.Active = false;
+                                }
+                            } else {
+                                // Smooth Normal-style border pan with C0/C1 ease-in ramp:
+                                // hold exact StartFinal on Frame 1 (0.000u jump), ramp in
+                                // smoothly over 5 frames, then glide at alpha=0.14 (~0.45s
+                                // total, matching ALBW's native Normal border transition)
+                                // while tracking Link live across the seam.
+                                constexpr float kNativeExpPanAlpha = 0.14F;
+                                if (mBorderPan.FramesElapsed > 1U) {
+                                    const float ramp = std::min(
+                                        1.0F,
+                                        static_cast<float>(mBorderPan.FramesElapsed - 1U) / 5.0F);
+                                    const float stepAlpha = kNativeExpPanAlpha * ramp;
+                                    mBorderPan.CurFinalX +=
+                                        (curClampedX - mBorderPan.CurFinalX) * stepAlpha;
+                                    mBorderPan.CurFinalZ +=
+                                        (curClampedZ - mBorderPan.CurFinalZ) * stepAlpha;
+                                    if (std::hypot(curClampedX - mBorderPan.CurFinalX,
+                                                   curClampedZ - mBorderPan.CurFinalZ) < 0.02F ||
+                                        mBorderPan.FramesElapsed >= kBorderPanMaxFrames) {
+                                        mBorderPan.CurFinalX = curClampedX;
+                                        mBorderPan.CurFinalZ = curClampedZ;
+                                        mBorderPan.Active = false;
+                                    }
+                                }
+                                appliedFinalAtX = mBorderPan.CurFinalX;
+                                appliedFinalAtZ = mBorderPan.CurFinalZ;
                             }
-                            mBorderPan.LastOrigAxis = origAxis;
-                            if ((mBorderPan.FramesElapsed >= kBorderPanMinStallCheckFrames &&
-                                 mBorderPan.StallFrames >= 3U) ||
-                                mBorderPan.FramesElapsed >= kBorderPanMaxFrames) {
-                                mBorderPan.ProgressU = std::min(1.0F, mBorderPan.ProgressU + 0.14F);
-                            }
-                            const float u = mBorderPan.ProgressU;
-                            appliedFinalAtX =
-                                mBorderPan.StartFinalX + (curClampedX - mBorderPan.StartFinalX) * u;
-                            appliedFinalAtZ =
-                                mBorderPan.StartFinalZ + (curClampedZ - mBorderPan.StartFinalZ) * u;
                             targetShiftX = appliedFinalAtX - camAt[0];
                             targetShiftZ = appliedFinalAtZ - camAt[2];
                             haveAppliedFinalAt = true;
                             directShiftApply = true;
                             regionGlideActive = true;
-                            if (u >= 0.999F) {
-                                mBorderPan.Active = false;
-                            }
                         } else {
                             mBorderPan.Active = false;
                             targetShiftX = clampedSx;
@@ -3744,6 +3897,27 @@ class AlbwRuntimeHooks {
                         if (mWallMergeResumeFrames > 0U) {
                             --mWallMergeResumeFrames;
                         }
+                        // Bypass pre-step input-frame-delay sleep when approaching or
+                        // crossing an interior overworld seam so region-load swaps get
+                        // the full VSync refresh budget (+7..8 ms) on stock Switch clocks.
+                        constexpr float kSeamDelaySuppressDist = 8.0F;
+                        const bool nearInteriorSeam =
+                            (!outerW && (camAt[0] - effMinX) <= kSeamDelaySuppressDist) ||
+                            (!outerE && (effMaxX - camAt[0]) <= kSeamDelaySuppressDist) ||
+                            (!outerN && (camAt[2] - effMinZ) <= kSeamDelaySuppressDist) ||
+                            (!outerS && (effMaxZ - camAt[2]) <= kSeamDelaySuppressDist);
+                        const bool preloadRecent =
+                            mLastPreloadTriggerTick != 0U &&
+                            mPreloadTick >= mLastPreloadTriggerTick &&
+                            (mPreloadTick - mLastPreloadTriggerTick) <= 10U;
+                        const bool suppressDelayNow =
+                            mBorderPan.Active || mCrossingDelaySuppressFrames > 0U ||
+                            preloadRecent || nearInteriorSeam;
+                        if (mCrossingDelaySuppressFrames > 0U) {
+                            --mCrossingDelaySuppressFrames;
+                        }
+                        mSuppressInputFrameDelay.store(suppressDelayNow,
+                                                       std::memory_order_relaxed);
                         solvedAnalytically = true;
                     }
                 }
@@ -3784,6 +3958,9 @@ class AlbwRuntimeHooks {
             mRegionGlideFrames = 0U;
             mBorderPan.Active = false;
             mHasLastFinalCamAt = false;
+            mHasSmoothInteriorGroundY = false;
+            mCrossingDelaySuppressFrames = 0U;
+            mSuppressInputFrameDelay.store(false, std::memory_order_relaxed);
             mActiveOverworldWorld = -1;
             mActiveOverworldArea = -1;
             if (!isTitleOverworld) {
@@ -3819,18 +3996,22 @@ class AlbwRuntimeHooks {
                 mCameraZoomSnapNextGameplay = false;
             }
         } else {
-            const float diff = targetDistScale - mSmoothDistScale;
-            if (elevatedZoneActive && std::fabs(diff) < 0.012F) {
-                // Deadband on elevated VR stages prevents micro-pumping over
-                // Death Mountain stairs and ledges.
+            if (directDistScaleApply) {
+                mSmoothDistScale = appliedDistScale;
             } else {
-                const float smoothAlpha =
-                    elevatedZoneActive
-                        ? ((diff < 0.0F) ? 0.24F : kCameraZoomSmoothOutAlpha)
-                        : ((diff < 0.0F) ? kCameraZoomSmoothInAlpha : kCameraZoomSmoothOutAlpha);
-                mSmoothDistScale += diff * smoothAlpha;
-                if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
-                    mSmoothDistScale = targetDistScale;
+                const float diff = targetDistScale - mSmoothDistScale;
+                if (elevatedZoneActive && std::fabs(diff) < 0.012F) {
+                    // Deadband on elevated VR stages prevents micro-pumping over
+                    // Death Mountain stairs and ledges.
+                } else {
+                    const float smoothAlpha =
+                        elevatedZoneActive
+                            ? ((diff < 0.0F) ? 0.24F : kCameraZoomSmoothOutAlpha)
+                            : ((diff < 0.0F) ? kCameraZoomSmoothInAlpha : kCameraZoomSmoothOutAlpha);
+                    mSmoothDistScale += diff * smoothAlpha;
+                    if (std::fabs(targetDistScale - mSmoothDistScale) < kCameraZoomSnapEpsilon) {
+                        mSmoothDistScale = targetDistScale;
+                    }
                 }
             }
             const float goalX = allowRigidShift ? targetShiftX : 0.0F;
@@ -4460,24 +4641,28 @@ class AlbwRuntimeHooks {
     int8_t mLastDungeonResetSelected = 0;
     int8_t mLastDungeonResetPlayer = 0;
     uint64_t mPreloadTick = 0U;
+    uint64_t mLastPreloadTriggerTick = 0U;
     std::array<PreloadSeenEntry, 4> mPreloadRecent{};
     int8_t mPreloadLastWorld = -1;
     int32_t mPreloadLastArea = -1;
+    bool mHasSmoothInteriorGroundY = false;
+    float mSmoothInteriorGroundY = 0.0F;
+    uint32_t mCrossingDelaySuppressFrames = 0U;
+    std::atomic<bool> mSuppressInputFrameDelay{false};
     struct OverworldBorderPanState {
         bool Active = false;
         int8_t World = -1;
         int32_t PrevArea = -1;
         int32_t CurArea = -1;
-        bool AxisIsX = false;
-        float SeamCoord = 0.0F;
-        float OrigStartAxis = 0.0F;
-        float OrigEndAxis = 0.0F;
+        bool UsingNativeTimer = false;
+        int32_t NativeTotal = 0;
+        float MaxU = 0.0F;
         float StartFinalX = 0.0F;
         float StartFinalZ = 0.0F;
-        float ProgressU = 0.0F;
+        float StartDistScale = 1.0F;
+        float CurFinalX = 0.0F;
+        float CurFinalZ = 0.0F;
         uint32_t FramesElapsed = 0U;
-        uint32_t StallFrames = 0U;
-        float LastOrigAxis = 0.0F;
     };
 
     int8_t mActiveOverworldWorld = -1;
@@ -4518,6 +4703,10 @@ public:
             case 6U: return "pin_menu";
             default: return "";
         }
+    }
+
+    [[nodiscard]] bool SuppressInputFrameDelay() const noexcept {
+        return mSuppressInputFrameDelay.load(std::memory_order_relaxed);
     }
 
 private:

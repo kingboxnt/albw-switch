@@ -510,4 +510,8 @@ bool AlbwPatchMessageTextOutOfLine(std::span<uint8_t> data) noexcept {
     return AlbwPatchMessageText(data);
 }
 
+bool AlbwSuppressInputFrameDelayOutOfLine() noexcept {
+    return detail::RuntimeState().Engine.SuppressInputFrameDelay();
+}
+
 } // namespace StarboardTitle

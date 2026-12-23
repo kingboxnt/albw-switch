@@ -891,6 +891,156 @@ void TestCameraZoomAndAutoReset() {
         Require(!detail::MenuShared().Snapshot.EventActive &&
                     detail::MenuShared().Snapshot.InGameplay(),
                 "normal camera state must restore native gameplay overlay/minimap");
+
+        // 5. Overworld interior seam zero-void bounds + native GameCamera timer border pan.
+        //    Verify A15 (Kakariko 64x64, Z=[-32, 32]) -> A23 (Cucco Ranch 32x32, Z=[32, 64]):
+        //    - In A15 South (Link at Z=31.0, Y=0.0), frustum stays strictly inside Z <= 32.00
+        //      at constant Very far zoom (no 0.75u outward skirt pad!).
+        //    - Crossing South into A23 with native GameCamera timer (+0x10C/+0x110/+0xD4)
+        //      glides linearly across all 30 frames with zero stall, zero snap, and
+        //      coupled smooth zoom transition that lands identically on frame 31.
+        {
+            AlbwRuntimeHooks panHooks;
+            AlbwRuntimeConfig panCfg{};
+            panCfg.CameraDistanceIndex = 4; // Very far (0.70x)
+            panCfg.WidescreenFrustumEnabled = true;
+            sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+            sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraFovyDegOffset, 24.0F);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraProjNearOffset, 1.0F);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraProjFarOffset, 500.0F);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraProjAngleOffset, 0.4188790F);
+            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+            sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -72.5F);
+            sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+            sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 31.0F);
+            panHooks.Update(sim.Mem, panCfg);
+
+            auto stepCam = [&](float ax, float ay, float az) -> float {
+                // Real ALBW overworld top-down offset: pos = at + (0, +22.0, +11.5)
+                sim.SetCameraVectors(ax, ay + 22.0F, az + 11.5F, ax, ay, az);
+                FakeState st{};
+                st.r[0] = SyntheticAlbw::kLookAtCamera;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                uint32_t next = 0U;
+                Require(panHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                        "overworld pan camera hook executes");
+                const float finalAtZ =
+                    sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 8U);
+                // Simulate next-frame restore via Update()
+                panHooks.Update(sim.Mem, panCfg);
+                return finalAtZ;
+            };
+
+            // Frame 1 in A15 South (snaps immediately to Very far = 1/0.70, clamped inside Z <= 32.00).
+            const float a15AtZ = stepCam(-72.5F, 0.7F, 26.0F);
+            Require(ApproxEqual(panHooks.SmoothDistScale(), 1.0F / 0.70F, 1e-3F),
+                    "A15 64x64 Kakariko South keeps constant Very far zoom");
+            // Check South frustum edge at Y=0.0..0.95 stays <= 32.00 (offS ~ 7.39u -> At.Z ~ 24.61).
+            Require(a15AtZ > 24.0F && a15AtZ < 24.8F,
+                    "A15 South clamps camera At.Z so bottom frustum stops at Z <= 32.00");
+
+            // Now cross South into A23 (Cucco Ranch, 32x32, X=[-96,-64], Z=[32,64]) with native 30-frame pan.
+            sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 23);
+            sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 33.0F);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -78.0F);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 0.7F);
+            sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 42.0F);
+            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 30);
+
+            std::vector<float> panZs;
+            std::vector<float> panScales;
+            for (int f = 0; f <= 30; ++f) {
+                const int32_t remAfter = 30 - f - 1; // 29 down to -1
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset,
+                               remAfter);
+                const float t = static_cast<float>(f) / 30.0F;
+                const float nativeZ = 26.0F + (42.0F - 26.0F) * t;
+                const float nativeX = -72.5F + (-78.0F - (-72.5F)) * t;
+                panZs.push_back(stepCam(nativeX, 0.7F, nativeZ));
+                panScales.push_back(panHooks.SmoothDistScale());
+            }
+            // Frame 0 (u=0) must start continuously at a15AtZ (zero 1-frame snap!).
+            Require(ApproxEqual(panZs.front(), a15AtZ, 1e-3F),
+                    "native border pan frame 0 starts C0-continuously at previous clamped Z");
+            // Every step must be identical (constant linear velocity, zero stall, zero end snap!).
+            const float expectedStep = (panZs.back() - panZs.front()) / 30.0F;
+            Require(expectedStep > 0.3F, "A15 -> A23 border pan moves monotonically South");
+            for (size_t f = 1U; f < panZs.size(); ++f) {
+                const float dz = panZs[f] - panZs[f - 1U];
+                Require(ApproxEqual(dz, expectedStep, 2e-3F),
+                        "native border pan must have uniform per-frame Z velocity with zero stalls or snaps");
+            }
+            // Post-pan frame (remAfter = -1, pan finished) must match final pan frame seamlessly!
+            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+            const float postPanZ = stepCam(-78.0F, 0.7F, 42.0F);
+            Require(ApproxEqual(postPanZ, panZs.back(), 1e-3F) &&
+                        ApproxEqual(panHooks.SmoothDistScale(), panScales.back(), 1e-3F),
+                    "post-pan frame matches final pan frame continuously in both position and zoom");
+
+            // Regression: real ALBW border pan (e.g. A34 -> A27) ends its 34-frame
+            // countdown (rem=33/34..0/34) with a 1-frame settle timer (rem=0/1) before
+            // rem=-1/1. The rem=0/1 timer reset must advance monotonically halfway to
+            // the destination instead of resetting u to 0.0 and snapping back into the
+            // unloading previous area.
+            {
+                AlbwRuntimeHooks settleHooks;
+                sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 34);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 15);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, 53.2F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 1.5F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 66.0F);
+                settleHooks.Update(sim.Mem, panCfg);
+
+                auto stepSettle = [&](float ax, float ay, float az) -> float {
+                    sim.SetCameraVectors(ax, ay + 22.0F, az + 11.5F, ax, ay, az);
+                    FakeState st{};
+                    st.r[0] = SyntheticAlbw::kLookAtCamera;
+                    st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                    uint32_t next = 0U;
+                    Require(settleHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                            "settle-pan hook executes");
+                    const float zOut =
+                        sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 8U);
+                    settleHooks.Update(sim.Mem, panCfg);
+                    return zOut;
+                };
+
+                const float startZ = stepSettle(53.23F, 1.50F, 69.09F);
+                // Cross North into A27 (rem=-1/15 for 1 frame, then 33/34..0/34, then 0/1, then -1/1).
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 27);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 63.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, 53.23F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 1.50F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 59.59F);
+
+                float prevZ = stepSettle(53.23F, 1.50F, 69.09F);
+                Require(ApproxEqual(prevZ, startZ, 1e-3F),
+                        "crossing frame 0 with idle rem=-1/15 holds exact startZ");
+
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 34);
+                for (int32_t rem = 33; rem >= 0; --rem) {
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, rem);
+                    const float zNow = stepSettle(53.23F, 1.50F, 69.09F - static_cast<float>(33 - rem) * 0.28F);
+                    Require(zNow <= prevZ + 1e-4F,
+                            "34-frame north pan advances monotonically with zero backward snap");
+                    prevZ = zNow;
+                }
+                // Critical frame: ALBW switches to 1-frame settle (rem=0/1) before rem=-1/1!
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 0);
+                const float settleZ = stepSettle(53.23F, 1.50F, 59.73F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                const float doneZ = stepSettle(53.23F, 1.50F, 59.59F);
+                Require(settleZ < prevZ && settleZ > doneZ &&
+                            ApproxEqual(settleZ, 0.5F * (prevZ + doneZ), 2e-2F),
+                        "rem=0/1 post-pan settle frame advances halfway to doneZ instead of snapping back to startZ");
+            }
+        }
     }
 }
 
@@ -4534,6 +4684,19 @@ void TestMsbtParserAndWave1Extras() {
                             ApproxEqual(animPane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(animPane.ScaleX, 0.55F, 0.01F),
                         "AlbwResolveRenderedMapPane uses continuous guest MapPane during zoom transition");
+                // 1-frame Kakariko entry desync: guest MapZoomState switched to 2
+                // while rendered lower texture is still the 256px zoomed-out quad.
+                AlbwMapView staleOutView{};
+                staleOutView.Seen = true;
+                staleOutView.Left = 17.0F;
+                staleOutView.Top = -24.0F;
+                staleOutView.Size = 256.0F;
+                aheadSnap.MapZoomState = 2U;
+                const auto desyncPane = AlbwResolveRenderedMapPane(staleOutView, aheadSnap);
+                Require(ApproxEqual(desyncPane.OriginX, 145.0F, 0.01F) &&
+                            ApproxEqual(desyncPane.OriginY, 104.0F, 0.01F) &&
+                            ApproxEqual(desyncPane.ScaleX, kAlbwMapZoomOutScale, 0.001F),
+                        "AlbwResolveRenderedMapPane stays on zoomed-out 256px texture during 1-frame Kakariko zoom desync");
             }
 
             // Dungeon Keys HUD: trimmed HD KeySmall_00 + authentic MessageFont.bffnt (GameText)
@@ -6137,11 +6300,95 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(hooks.SmoothEdgeShiftX() > 2.0F &&
-                    sim.Mem.GetF32(lookAt + 0x34U) > -120.0F &&
-                    sim.Mem.GetF32(lookAt + 0x40U) > -120.0F &&
-                    std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
-                "Kakariko West border (X=-121.5) clamps camera rigidly inward at constant Very far (0.70x) zoom");
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
+                "Kakariko outer West perimeter (X=-121.5) smoothly zooms in with zero sideways shift");
+        // Verify SuppressInputFrameDelay is false in Kakariko center, true near an interior seam.
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -96.0F);
+        sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -96.0F);
+        for (int i = 0; i < 30; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(!hooks.SuppressInputFrameDelay(),
+                "SuppressInputFrameDelay stays off in interior center of Kakariko");
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -68.0F);
+        sim.Mem.PutF32(lookAt + 0x34U, -68.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -68.0F);
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        Require(hooks.SuppressInputFrameDelay(),
+                "SuppressInputFrameDelay arms within 8u of Kakariko East interior seam");
+        // Verify idle native pan timer (rem == -1, leftover total == 30) does NOT snap
+        // on Frame 1 of an adjacent overworld crossing and glides smoothly instead!
+        sim.Mem.PutU32(gameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 0xFFFFFFFFU);
+        sim.Mem.PutU32(gameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 30U);
+        sim.Mem.PutF32(gameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset, -56.0F);
+        sim.Mem.PutF32(gameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 0.0F);
+        sim.Mem.PutF32(gameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 0.0F);
+        const float preCrossAtX = sim.Mem.GetF32(lookAt + 0x40U);
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 16); // East of Kakariko
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -63.0F);
+        sim.Mem.PutF32(lookAt + 0x34U, -63.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -63.0F);
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        const float crossFrame1AtX = sim.Mem.GetF32(lookAt + 0x40U);
+        Require(std::fabs(crossFrame1AtX - preCrossAtX) < 0.05F && hooks.SuppressInputFrameDelay(),
+                "Idle native timer (rem==-1, total==30) holds C0 continuity on crossing Frame 1 instead of snapping");
+        for (int i = 0; i < 6; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -63.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, -63.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        const float crossFrame7AtX = sim.Mem.GetF32(lookAt + 0x40U);
+        Require(crossFrame7AtX > preCrossAtX + 1.5F && crossFrame7AtX < -48.0F,
+                "Smooth border pan glides progressively across the interior seam after Frame 1");
+        // Verify platform jump-down across playerY = 3.6 -> 3.4 has zero 1-frame lurch!
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -96.0F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 3.6F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -28.0F);
+        for (int i = 0; i < 40; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
+            sim.Mem.PutF32(lookAt + 0x38U, 29.0F);
+            sim.Mem.PutF32(lookAt + 0x3CU, -25.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, -96.0F);
+            sim.Mem.PutF32(lookAt + 0x44U, 4.0F);
+            sim.Mem.PutF32(lookAt + 0x48U, -28.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        const float beforeDropAtZ = sim.Mem.GetF32(lookAt + 0x48U);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 3.4F);
+        sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
+        sim.Mem.PutF32(lookAt + 0x38U, 29.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, -25.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -96.0F);
+        sim.Mem.PutF32(lookAt + 0x44U, 4.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, -28.0F);
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        const float afterDropAtZ = sim.Mem.GetF32(lookAt + 0x48U);
+        Require(std::fabs(afterDropAtZ - beforeDropAtZ) < 0.25F,
+                "Stepping playerY across 3.5u ledge height causes zero vertical camera lurch");
+        // Restore test defaults before subsequent wall-merge check.
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -121.5F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x38U, 25.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, 3.0F);
+        sim.Mem.PutF32(lookAt + 0x44U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, 0.0F);
+        sim.Mem.PutU32(gameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0U);
 
         // Wall-merge disables rigid shift (keeps shift at 0) and relies on analytical edge zoom.
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 104);
@@ -6315,8 +6562,9 @@ int main() {
                 st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
                 (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
             }
-            Require(hooks.SmoothEdgeShiftX() < -5.0F,
-                    "Eastern Palace standing at outer East cliff clamps rigidly west");
+            Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                        sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan24 - 0.015F,
+                    "Eastern Palace standing at outer East cliff zooms in cleanly without rigid sideways shift");
             // Active wall-merge (actionId=145, camera rotated 90 deg CCW facing +X):
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 145);
             for (int i = 0; i < 60; ++i) {
@@ -6438,9 +6686,9 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(hooks.SmoothEdgeShiftX() < -10.0F &&
-                    std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.003F,
-                "Death Mountain West extreme edge (X=32.2 at X=32) clamps rigidly inside X=32 at constant Very far (0.70x) zoom");
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
+                "Death Mountain West extreme edge (X=32.2 at X=32) zooms in cleanly at elevated cliff perimeter");
         sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17);
         (void)edgeTan;
 

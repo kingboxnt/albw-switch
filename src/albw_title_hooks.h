@@ -850,6 +850,7 @@ inline void RegisterTitleHooks() noexcept {
     h.BootPrewarmTextures = kAlbwBootPrewarmTextures;
     h.TextureColorTransform = MakeAlbwTextureColorTransformHooksOutOfLine();
     h.PatchDecompressedData = &AlbwPatchMessageTextOutOfLine;
+    h.SuppressInputFrameDelay = &AlbwSuppressInputFrameDelayOutOfLine;
     // Build 9+: run pure vanilla-weight FieldLight/FieldDark SZS archives on
     // normal boot (instant boot, zero 64 ms Relocate stall, zero LOD seam or
     // missing-water artefacts, 100% native v0.1.0 savestate RomFS size) while
