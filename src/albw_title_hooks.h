@@ -120,10 +120,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenCenteredOverlay = true;
     p.BottomScreenAutoHideAfterBoot = true;
     p.BottomScreenOverlayMinBootDraws = 10U;
-    // The file menu builds up over its first frames (a bare panel, a 3-frame
-    // blank backdrop flicker at frames 15-17, then its settled contents):
-    // waiting twenty frames avoids any split-second entry flicker.
-    p.BottomScreenOverlayBootEnterFrames = 20U;
+    // The file menu builds up over its first few frames: waiting eight frames
+    // opens right as the title logo finishes fading out with zero entry flicker
+    // (monotonic lower-screen snapshot selection prevents stale-buffer flashes).
+    p.BottomScreenOverlayBootEnterFrames = 8U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
     // Keep base and boot modal layouts identical (top-aligned 61% height) with
@@ -671,7 +671,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.BackdropHeightFrac = 0.0F;
         sub.SubtitleSpec.Backdrop2dOnly = false;
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
-        sub.EnterStreak = 28U;
+        sub.EnterStreak = 18U;
         sub.ExitStreak = 24U;
         // Between two captions of the story the lower screen can fit the
         // modal rule below for a few frames: it stays out.
@@ -693,7 +693,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         // ExitStreak=24 glides through 15-frame File Select sub-menu fades on B
         // while fast-exiting in 1 frame the moment gameplay HUD returns.
         modal.ModalLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.0F, true, 0.05F, 0.0F};
-        modal.EnterStreak = 26U;
+        modal.EnterStreak = 12U;
         modal.ExitStreak = 24U;
         p.AddLowerAutoModeRule(modal);
     }
