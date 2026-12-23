@@ -4793,23 +4793,15 @@ void TestMsbtParserAndWave1Extras() {
                             ApproxEqual(pane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(pane.ScaleX, 1.0F, 0.01F),
                         "AlbwResolveRenderedMapPane uses phase-matched guest MapPane when steady zoomed in");
-                // 1-frame pan jump at zoom-in completion: guest MapPanePos jumped
-                // ahead of the rendered P_SampleMap quad -> lock onto rendered quad.
-                AlbwMapView laggingQuad = renderedView;
-                laggingQuad.Left = -140.0F;
-                laggingQuad.Top = -170.0F;
-                const auto syncedPane = AlbwResolveRenderedMapPane(laggingQuad, aheadSnap);
-                Require(ApproxEqual(syncedPane.OriginX, laggingQuad.CentreX(), 0.01F) &&
-                            ApproxEqual(syncedPane.OriginY, laggingQuad.CentreY(), 0.01F),
-                        "AlbwResolveRenderedMapPane locks onto rendered quad when guest MapPanePos jumps ahead");
                 aheadSnap.MapPaneValid = false;
                 const auto fallbackPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
                 Require(ApproxEqual(fallbackPane.OriginX, renderedView.CentreX(), 0.01F) &&
                             ApproxEqual(fallbackPane.OriginY, renderedView.CentreY(), 0.01F) &&
                             ApproxEqual(fallbackPane.ScaleX, 1.0F, 0.01F),
                         "AlbwResolveRenderedMapPane falls back to LowerMarks quad when MapPaneValid is false");
-                // During zoom-in/out transitions, prefer live rendered P_SampleMap
-                // quad over mapPane->scale (which stays 1.0 on N_Map_00).
+                // During zoom-in (1) and zoom-out (3), always trust FieldMap->mapPane's
+                // exact continuous pan and scale even when LowerMarks sees an intermediate
+                // quad (view.Zoom() overshoots 256->512 scale and drifts Link off-centre).
                 AlbwMapView midZoomView{};
                 midZoomView.Seen = true;
                 midZoomView.Left = -20.0F;
@@ -4817,23 +4809,21 @@ void TestMsbtParserAndWave1Extras() {
                 midZoomView.Size = 384.0F;
                 aheadSnap.MapPaneValid = true;
                 aheadSnap.MapZoomState = 1U;
-                aheadSnap.MapPaneScaleX = 1.0F;
-                aheadSnap.MapPaneScaleY = 1.0F;
-                const auto animPane = AlbwResolveRenderedMapPane(midZoomView, aheadSnap);
-                const float expectedMidScale = kAlbwMapZoomOutScale * midZoomView.Zoom();
-                Require(ApproxEqual(animPane.OriginX, midZoomView.CentreX(), 0.01F) &&
-                            ApproxEqual(animPane.OriginY, midZoomView.CentreY(), 0.01F) &&
-                            ApproxEqual(animPane.ScaleX, expectedMidScale, 0.001F),
-                        "AlbwResolveRenderedMapPane tracks rendered P_SampleMap quad during zoom transition");
-                // Fallback to guest MapPane when view is unseen.
-                AlbwMapView unseenView{};
                 aheadSnap.MapPaneScaleX = 0.55F;
                 aheadSnap.MapPaneScaleY = 0.55F;
-                const auto unseenPane = AlbwResolveRenderedMapPane(unseenView, aheadSnap);
-                Require(ApproxEqual(unseenPane.OriginX, 95.0F, 0.01F) &&
-                            ApproxEqual(unseenPane.OriginY, 74.0F, 0.01F) &&
-                            ApproxEqual(unseenPane.ScaleX, 0.55F, 0.01F),
-                        "AlbwResolveRenderedMapPane falls back to guest MapPane during zoom when view is unseen");
+                const auto zoomInPane = AlbwResolveRenderedMapPane(midZoomView, aheadSnap);
+                Require(ApproxEqual(zoomInPane.OriginX, 95.0F, 0.01F) &&
+                            ApproxEqual(zoomInPane.OriginY, 74.0F, 0.01F) &&
+                            ApproxEqual(zoomInPane.ScaleX, 0.55F, 0.001F),
+                        "AlbwResolveRenderedMapPane uses exact guest MapPane during zoom-in even when view is mid-zoom");
+                aheadSnap.MapZoomState = 3U;
+                aheadSnap.MapPaneScaleX = 0.62F;
+                aheadSnap.MapPaneScaleY = 0.62F;
+                const auto zoomOutPane = AlbwResolveRenderedMapPane(midZoomView, aheadSnap);
+                Require(ApproxEqual(zoomOutPane.OriginX, 95.0F, 0.01F) &&
+                            ApproxEqual(zoomOutPane.OriginY, 74.0F, 0.01F) &&
+                            ApproxEqual(zoomOutPane.ScaleX, 0.62F, 0.001F),
+                        "AlbwResolveRenderedMapPane uses exact guest MapPane during zoom-out even when view is mid-zoom");
                 // 1-frame Kakariko entry desync: guest MapZoomState switched to 2
                 // while rendered lower texture is still the 256px zoomed-out quad.
                 AlbwMapView staleOutView{};
