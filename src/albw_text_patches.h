@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string_view>
 
@@ -206,20 +207,21 @@ static_assert(AlbwReplacementTableKeepsLength(kAlbwClassicShoulderReplacements),
 
 inline constexpr size_t kAlbwTextReplacementMaxUnits = 64U;
 
-// Fast O(1) header check so large 3D/model/layout archives (2+ MiB) skip the
+// Fast O(1) header check returning the scan start offset (or data.size() when
+// not a message archive) so large 3D/model/layout archives (2+ MiB) skip the
 // UTF-16 message scan without touching their payload bytes. Every language
 // message archive is either a raw MsgStdBn/MsgFlwBn file or a SARC archive
 // whose first file begins with "MsgStdBn" or "MsgFlwBn".
-[[nodiscard]] inline bool AlbwIsMessageArchive(std::span<const uint8_t> data) noexcept {
+[[nodiscard]] inline size_t AlbwMessageScanStartOffset(std::span<const uint8_t> data) noexcept {
     const auto isMsgMagic = [](std::span<const uint8_t> s) noexcept -> bool {
         return s.size() >= 8U && s[0] == 'M' && s[1] == 's' && s[2] == 'g' && s[6] == 'B' && s[7] == 'n' &&
                ((s[3] == 'S' && s[4] == 't' && s[5] == 'd') || (s[3] == 'F' && s[4] == 'l' && s[5] == 'w'));
     };
     if (isMsgMagic(data)) {
-        return true;
+        return 8U;
     }
     if (data.size() < 20U || data[0] != 'S' || data[1] != 'A' || data[2] != 'R' || data[3] != 'C') {
-        return false;
+        return data.size();
     }
     const uint16_t bom = static_cast<uint16_t>(data[6]) | (static_cast<uint16_t>(data[7]) << 8U);
     uint32_t dataOffset = 0U;
@@ -230,67 +232,151 @@ inline constexpr size_t kAlbwTextReplacementMaxUnits = 64U;
         dataOffset = (static_cast<uint32_t>(data[12]) << 24U) | (static_cast<uint32_t>(data[13]) << 16U) |
                      (static_cast<uint32_t>(data[14]) << 8U) | static_cast<uint32_t>(data[15]);
     } else {
-        return false;
+        return data.size();
     }
     if (dataOffset >= data.size() || data.size() - dataOffset < 8U) {
-        return false;
+        return data.size();
     }
-    return isMsgMagic(data.subspan(dataOffset));
+    return isMsgMagic(data.subspan(dataOffset)) ? static_cast<size_t>(dataOffset) : data.size();
 }
 
-inline bool AlbwApplyReplacementTable(std::span<uint8_t> data,
-                                      std::span<const AlbwTextReplacement> table) noexcept {
-    bool changed = false;
-    for (const AlbwTextReplacement& entry : table) {
-        const size_t bytes = entry.Find.size() * 2U;
-        if (entry.Find.size() > kAlbwTextReplacementMaxUnits || data.size() < bytes) {
-            continue;
-        }
-        std::array<uint8_t, kAlbwTextReplacementMaxUnits * 2U> needle{};
-        for (size_t i = 0U; i < entry.Find.size(); ++i) {
-            const uint16_t unit = static_cast<uint16_t>(entry.Find[i]);
-            needle[i * 2U] = static_cast<uint8_t>(unit & 0xFFU);
-            needle[i * 2U + 1U] = static_cast<uint8_t>(unit >> 8U);
-        }
-        const size_t probe = bytes - 2U;
-        std::array<size_t, 256U> skip{};
-        skip.fill(probe + 1U);
-        for (size_t i = 0U; i < probe; ++i) {
-            skip[needle[i]] = probe - i;
-        }
-        const size_t end = data.size() - bytes;
-        for (size_t at = 0U; at <= end;) {
-            const uint8_t seen = data[at + probe];
-            if (seen != needle[probe] ||
-                !std::equal(needle.begin(), needle.begin() + static_cast<std::ptrdiff_t>(bytes),
-                            data.begin() + static_cast<std::ptrdiff_t>(at))) {
-                at += skip[seen];
+[[nodiscard]] inline bool AlbwIsMessageArchive(std::span<const uint8_t> data) noexcept {
+    return AlbwMessageScanStartOffset(data) < data.size();
+}
+
+namespace detail {
+
+inline constexpr size_t kAlbwTextMaxEntries = 128U;
+inline constexpr size_t kAlbwTextBloomWords = 64U; // 4096-bit L1-resident bloom filter
+inline constexpr size_t kAlbwTextBuckets = 512U;
+
+struct AlbwCompiledTextRule {
+    uint32_t FirstFour = 0U;
+    uint16_t ByteLen = 0U;
+    int16_t Next = -1;
+    std::array<uint8_t, kAlbwTextReplacementMaxUnits * 2U> FindBytes{};
+    std::array<uint8_t, kAlbwTextReplacementMaxUnits * 2U> ReplaceBytes{};
+};
+
+struct AlbwCompiledTextIndex {
+    std::array<uint64_t, kAlbwTextBloomWords> Bloom{};
+    std::array<int16_t, kAlbwTextBuckets> Head{};
+    std::array<AlbwCompiledTextRule, kAlbwTextMaxEntries> Rules{};
+    size_t Count = 0U;
+
+    [[nodiscard]] static constexpr uint32_t HashPrefix(uint32_t firstFour) noexcept {
+        return (firstFour * 2654435761U) >> 20U; // 12-bit hash in [0, 4095]
+    }
+
+    void Reset() noexcept {
+        Bloom.fill(0U);
+        Head.fill(-1);
+        Count = 0U;
+    }
+
+    void AddTable(std::span<const AlbwTextReplacement> table) noexcept {
+        for (const AlbwTextReplacement& entry : table) {
+            if (Count >= kAlbwTextMaxEntries || entry.Find.size() < 2U ||
+                entry.Find.size() > kAlbwTextReplacementMaxUnits ||
+                entry.Find.size() != entry.Replace.size()) {
                 continue;
             }
-            for (size_t i = 0U; i < entry.Replace.size(); ++i) {
-                const uint16_t unit = static_cast<uint16_t>(entry.Replace[i]);
-                data[at + i * 2U] = static_cast<uint8_t>(unit & 0xFFU);
-                data[at + i * 2U + 1U] = static_cast<uint8_t>(unit >> 8U);
+            const int16_t idx = static_cast<int16_t>(Count++);
+            AlbwCompiledTextRule& rule = Rules[static_cast<size_t>(idx)];
+            rule.ByteLen = static_cast<uint16_t>(entry.Find.size() * 2U);
+            for (size_t i = 0U; i < entry.Find.size(); ++i) {
+                const uint16_t fu = static_cast<uint16_t>(entry.Find[i]);
+                const uint16_t ru = static_cast<uint16_t>(entry.Replace[i]);
+                rule.FindBytes[i * 2U] = static_cast<uint8_t>(fu & 0xFFU);
+                rule.FindBytes[i * 2U + 1U] = static_cast<uint8_t>(fu >> 8U);
+                rule.ReplaceBytes[i * 2U] = static_cast<uint8_t>(ru & 0xFFU);
+                rule.ReplaceBytes[i * 2U + 1U] = static_cast<uint8_t>(ru >> 8U);
             }
-            changed = true;
-            at += bytes;
+            std::memcpy(&rule.FirstFour, rule.FindBytes.data(), sizeof(rule.FirstFour));
+            const uint32_t h = HashPrefix(rule.FirstFour);
+            Bloom[h >> 6U] |= (uint64_t{1U} << (h & 63U));
+            const size_t bucket = h & (kAlbwTextBuckets - 1U);
+            // Append at tail to preserve table priority order.
+            rule.Next = -1;
+            if (Head[bucket] < 0) {
+                Head[bucket] = idx;
+            } else {
+                int16_t cur = Head[bucket];
+                while (Rules[static_cast<size_t>(cur)].Next >= 0) {
+                    cur = Rules[static_cast<size_t>(cur)].Next;
+                }
+                Rules[static_cast<size_t>(cur)].Next = idx;
+            }
         }
     }
-    return changed;
+
+    [[nodiscard]] bool Apply(std::span<uint8_t> data, size_t startOffset) const noexcept {
+        if (data.size() < startOffset + 4U) {
+            return false;
+        }
+        bool changed = false;
+        uint8_t* const ptr = data.data();
+        const size_t size = data.size();
+        const size_t limit = size - 4U;
+        for (size_t at = startOffset; at <= limit;) {
+            uint32_t firstFour = 0U;
+            std::memcpy(&firstFour, ptr + at, sizeof(firstFour));
+            const uint32_t h = HashPrefix(firstFour);
+            if ((Bloom[h >> 6U] & (uint64_t{1U} << (h & 63U))) == 0U) {
+                at += 2U;
+                continue;
+            }
+            bool matched = false;
+            for (int16_t idx = Head[h & (kAlbwTextBuckets - 1U)]; idx >= 0;) {
+                const AlbwCompiledTextRule& rule = Rules[static_cast<size_t>(idx)];
+                idx = rule.Next;
+                if (rule.FirstFour != firstFour || rule.ByteLen > size - at) {
+                    continue;
+                }
+                if (std::memcmp(ptr + at, rule.FindBytes.data(), rule.ByteLen) == 0) {
+                    std::memcpy(ptr + at, rule.ReplaceBytes.data(), rule.ByteLen);
+                    changed = true;
+                    at += rule.ByteLen;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                at += 2U;
+            }
+        }
+        return changed;
+    }
+};
+
+[[nodiscard]] inline const AlbwCompiledTextIndex& AlbwTextIndexForLayout(bool triggersAsShoulders) noexcept {
+    static const AlbwCompiledTextIndex kTriggerIndex = []() noexcept {
+        AlbwCompiledTextIndex idx{};
+        idx.Reset();
+        idx.AddTable(kAlbwCommonTextReplacements);
+        idx.AddTable(kAlbwTriggerShoulderReplacements);
+        return idx;
+    }();
+    static const AlbwCompiledTextIndex kClassicIndex = []() noexcept {
+        AlbwCompiledTextIndex idx{};
+        idx.Reset();
+        idx.AddTable(kAlbwCommonTextReplacements);
+        idx.AddTable(kAlbwClassicShoulderReplacements);
+        return idx;
+    }();
+    return triggersAsShoulders ? kTriggerIndex : kClassicIndex;
 }
 
-// Rewords the messages in one unpacked archive. Returns whether any changed.
+} // namespace detail
+
+// Rewords the messages in one unpacked archive in a single pass. Returns whether any changed.
 inline bool AlbwPatchMessageText(std::span<uint8_t> data) noexcept {
-    if (!AlbwIsMessageArchive(data)) {
+    const size_t startOffset = AlbwMessageScanStartOffset(data);
+    if (startOffset >= data.size()) {
         return false;
     }
-    bool changed = AlbwApplyReplacementTable(data, kAlbwCommonTextReplacements);
-    if (AlbwTriggersAsShouldersTextFlag().load(std::memory_order_relaxed)) {
-        changed |= AlbwApplyReplacementTable(data, kAlbwTriggerShoulderReplacements);
-    } else {
-        changed |= AlbwApplyReplacementTable(data, kAlbwClassicShoulderReplacements);
-    }
-    return changed;
+    const bool triggersAsShoulders = AlbwTriggersAsShouldersTextFlag().load(std::memory_order_relaxed);
+    return detail::AlbwTextIndexForLayout(triggersAsShoulders).Apply(data, startOffset);
 }
 
 } // namespace StarboardTitle

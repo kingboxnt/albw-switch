@@ -540,20 +540,24 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
     DrawRupees(canvas, palette, snapshot.Rupees, column.X + colPad, column.Y + 30.0F * s, s);
     const float slot = std::round(std::min(108.0F * s, (column.W - colPad * 2.0F - 18.0F * s) * 0.5F));
     const float slotY = column.Y + 56.0F * s;
+    float cardY = slotY;
     if (snapshot.XUnlocked()) {
         const float slotsTotal = slot * 2.0F + 18.0F * s;
         const float slotX = column.X + (column.W - slotsTotal) * 0.5F;
         DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, slotX, slotY, slot, true);
         DrawSlotBox(canvas, palette, B::X, menu.ShownX, snapshot, slotX + slot + 18.0F * s, slotY, slot, true);
-    } else {
+        cardY = slotY + slot + 18.0F * s;
+    } else if (snapshot.YUnlocked()) {
         // Hide the X slot completely until the Pouch is unlocked, matching the
         // original 3DS bottom screen instead of spoiling it greyed out.
         const float singleSlotX = column.X + (column.W - slot) * 0.5F;
         DrawSlotBox(canvas, palette, B::Y, menu.ShownY, snapshot, singleSlotX, slotY, slot, true);
+        cardY = slotY + slot + 18.0F * s;
     }
+    // On a fresh save before any Y-assignable item is obtained, hide both Y
+    // and X slot boxes completely and let the Description Card fill cleanly.
 
     // Framed MSBT Description Card (inspired by Gm_MainSystemItemTutorialT).
-    const float cardY = slotY + slot + 18.0F * s;
     const StarboardCtr::TitleOverlayRect card{column.X + colPad, cardY, column.W - colPad * 2.0F,
                                               column.Y + column.H - colPad - cardY};
     canvas.FillRect(card, palette.CardBg, 12.0F * s);
@@ -1058,7 +1062,7 @@ inline void DrawMapPointer(StarboardCtr::TitleOverlayCanvas& canvas, const MenuP
     canvas.StrokeCircle(cx, cy, radius, palette.Accent, 3.0F * s);
     canvas.FillCircle(cx, cy, 4.0F * s, palette.AccentEdge);
     canvas.FillCircle(cx, cy, 2.5F * s, palette.Accent);
-    if (!menu.MapTouching) {
+    if (!menu.MapTouching && !menu.WarpConfirmedLatched) {
         canvas.ButtonGlyph(B::A, cx + 22.0F * s, cy + 22.0F * s, 22.0F * s);
     }
 }
@@ -1074,28 +1078,36 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
     const float s = height / 720.0F;
     EnsureIconAtlas(shared.Snapshot.Region, false);
 
-    const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (shared.Snapshot.WarpActive || menu.WarpPending);
-    if (warpMode && menu.WarpConfirmedLatched && !shared.Snapshot.WarpTopUiActive) {
+    const bool warpTopStillVisible = shared.Snapshot.WarpTopUiActive || menu.WarpTopUiTailFrames > 0U;
+    if (menu.Tab == AlbwMenuTab::Map && menu.WarpConfirmedLatched && !warpTopStillVisible) {
         return;
     }
+    const bool warpMode = (menu.Tab == AlbwMenuTab::Map) &&
+                          (shared.Snapshot.WarpActive || menu.WarpPending ||
+                           (menu.WarpConfirmedLatched && warpTopStillVisible));
     const bool warpCancelling =
-        menu.WarpSawInteractive && shared.Snapshot.WarpActive &&
+        menu.WarpSawInteractive && shared.Snapshot.WarpActive && !menu.WarpConfirmedLatched &&
         ((shared.Snapshot.WarpMapState == 3U && !shared.Snapshot.WarpConfirmActive) ||
          shared.Snapshot.WarpMapState == 4U);
     const bool showWarpChrome = warpMode && !warpCancelling;
-    const bool warpCropActive = shared.Snapshot.WarpActive && shared.Snapshot.WarpMapState <= 2U;
+    const bool warpSlideLock =
+        (shared.Snapshot.WarpActive &&
+         (shared.Snapshot.WarpMapState == 1U || shared.Snapshot.WarpMapState == 2U || menu.WarpConfirmedLatched)) ||
+        (menu.WarpConfirmedLatched && warpTopStillVisible);
+    const bool warpSlideOpening = shared.Snapshot.WarpActive && shared.Snapshot.WarpMapState == 0U;
+    const bool warpCropActive =
+        (menu.Tab == AlbwMenuTab::Map) && !AlbwIsDungeon(shared.Snapshot.World) &&
+        (warpSlideLock || warpSlideOpening || menu.WarpSlideX > 0.0F);
     AlbwMenuLayout layout = AlbwComputeMenuLayout(width, height, shared.Snapshot.World, menu.Tab,
                                                   warpCropActive, shared.Snapshot.KinstaMapActive);
     if (flightCrop != nullptr) {
         layout.MapCrop = *flightCrop;
     } else if (warpCropActive) {
-        // Read live scroll offset from the current frame's LowerMarks so the
-        // 10-frame Fast Travel slide-in tracks the GPU texture with zero lag.
-        float slideX = menu.WarpSlideX;
-        if (menu.MapView.Seen && !menu.MapView.Zoomed()) {
-            slideX = std::clamp(menu.MapView.CentreX() - kAlbwMapPictureCentreX, 0.0F,
-                                static_cast<float>(kAlbwWarpMapScrollLeft));
-        }
+        // Use menu.WarpSlideX directly: HandleInput already leads LowerMarks
+        // by one guest-frame velocity step (recomputing from stale MapView here
+        // would undo the lead on cancel and add a 1-frame slide bump).
+        const float slideX =
+            warpSlideLock ? static_cast<float>(kAlbwWarpMapScrollLeft) : menu.WarpSlideX;
         layout.MapCrop.Left = static_cast<float>(kAlbwMapScrollLeft) + slideX;
         layout.MapCrop.Right = static_cast<float>(kAlbwMapScrollRight) + slideX;
     }
@@ -1143,7 +1155,8 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         warpCancelStr = std::string(strings.WarpCancelText(tr.Cancel));
     }
     const std::string_view warpCancelLabel = !warpCancelStr.empty() ? std::string_view(warpCancelStr) : tr.Cancel;
-    const bool warpVaneSelected = showWarpChrome && shared.Snapshot.WarpMapState == 2U;
+    const bool warpVaneSelected =
+        showWarpChrome && (shared.Snapshot.WarpMapState == 2U || menu.WarpConfirmedLatched);
     DrawHeaderPill(canvas, palette, layout.ClosePill, B::B, showWarpChrome ? warpCancelLabel : tr.Close, s);
     if (menu.Tab == AlbwMenuTab::Map) {
         if (showWarpChrome) {
@@ -1174,7 +1187,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
             }
             if (!menu.KinstaTutorialOpened && !shared.Snapshot.KinstaMapActive &&
                 AlbwIsOverworld(shared.Snapshot.World) && shared.Snapshot.Owns(AlbwInv::kBell) &&
-                shared.Snapshot.CanFastTravel) {
+                (shared.Snapshot.CanFastTravel || menu.WarpSlideX > 0.0F)) {
                 DrawHeaderPill(canvas, palette, layout.BellPill, B::Y, tr.FastTravel, s, "II_Warp32_01");
             }
         }
@@ -1395,10 +1408,12 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         const float cy = foot.Y + foot.H * 0.5F;
         float lx = foot.X + 22.0F * s;
         if (menu.Tab == AlbwMenuTab::Items) {
-            canvas.ButtonGlyph(B::Y, lx, cy, 22.0F * s);
-            canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.EquipY);
-            const float yLblW = canvas.MeasureText(TitleOverlayFont::Text, 16.0F * s, tr.EquipY).W;
-            lx += std::max(132.0F * s, 16.0F * s + yLblW + 34.0F * s);
+            if (shared.Snapshot.YUnlocked()) {
+                canvas.ButtonGlyph(B::Y, lx, cy, 22.0F * s);
+                canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s, palette.Text, tr.EquipY);
+                const float yLblW = canvas.MeasureText(TitleOverlayFont::Text, 16.0F * s, tr.EquipY).W;
+                lx += std::max(132.0F * s, 16.0F * s + yLblW + 34.0F * s);
+            }
             if (shared.Snapshot.XUnlocked()) {
                 canvas.ButtonGlyph(B::X, lx, cy, 22.0F * s, 1.0F);
                 canvas.Text(TitleOverlayFont::Text, 16.0F * s, lx + 16.0F * s, cy - 9.5F * s,
@@ -1475,7 +1490,7 @@ inline void DrawMinimapEdgePins(StarboardCtr::TitleOverlayCanvas& canvas, const 
 
 inline void FillMinimapOutOfBoundsMask(StarboardCtr::TitleOverlayCanvas& canvas, float cx, float cy,
                                        float radius, float innerL, float innerT, float innerR, float innerB,
-                                       bool lorule, float s) {
+                                       bool lorule, bool dungeon, float s) {
     const float cTop = cy - radius;
     const float cBot = cy + radius;
     const float cLeft = cx - radius;
@@ -1484,10 +1499,13 @@ inline void FillMinimapOutOfBoundsMask(StarboardCtr::TitleOverlayCanvas& canvas,
         return;
     }
     // Clean Zelda parchment/chart backdrop for uncharted margins beyond the
-    // overworld map border so Link stays dead-centred in all four corners.
-    const uint32_t fillCol = lorule ? Rgba(64, 54, 84, 255) : Rgba(188, 165, 122, 255);
-    const uint32_t gridCol = lorule ? Rgba(90, 78, 114, 110) : Rgba(158, 134, 92, 110);
-    const uint32_t edgeCol = lorule ? Rgba(148, 126, 178, 220) : Rgba(128, 98, 56, 225);
+    // overworld or dungeon map border so Link stays dead-centred everywhere.
+    const uint32_t fillCol = dungeon ? Rgba(26, 30, 38, 255)
+                                     : (lorule ? Rgba(64, 54, 84, 255) : Rgba(188, 165, 122, 255));
+    const uint32_t gridCol = dungeon ? Rgba(46, 54, 68, 115)
+                                     : (lorule ? Rgba(90, 78, 114, 110) : Rgba(158, 134, 92, 110));
+    const uint32_t edgeCol = dungeon ? Rgba(136, 116, 78, 225)
+                                     : (lorule ? Rgba(148, 126, 178, 220) : Rgba(128, 98, 56, 225));
 
     auto chordHalf = [&](float y) noexcept -> float {
         const float dy = y - cy;
@@ -1619,7 +1637,7 @@ inline void StrokeRingExceptMany(StarboardCtr::TitleOverlayCanvas& canvas, float
     }
 }
 
-inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuShared& shared, bool withLens,
+inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuShared& shared, bool /*withLens*/,
                              double seconds = 0.0) {
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const float width = canvas.Width();
@@ -1635,6 +1653,10 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     const bool useExactPane =
         snapshot.MapPaneValid && AlbwIsOverworld(snapshot.World) && snapshot.PlayerValid &&
         std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ);
+    const bool useExactDungeon =
+        AlbwIsDungeon(snapshot.World) && snapshot.DungeonPlayerValid && snapshot.PlayerValid &&
+        std::isfinite(snapshot.DungeonPlayerX) && std::isfinite(snapshot.DungeonPlayerY);
+    const bool useExactLock = useExactPane || useExactDungeon;
     AlbwMinimapSource source = AlbwMinimapSourceForSnapshot(shared.Menu, snapshot, 42.0F);
     AlbwRenderedMapPane renderedPane = AlbwResolveRenderedMapPane(view, snapshot);
     // Guard against 1-frame overworld area-border discontinuities (e.g. crossing
@@ -1678,7 +1700,7 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     // When exact FieldMap->mapPane coordinates are available, lock centreAlpha=1.0
     // so Link stays dead-centred on every single frame zoomed out, mid-zoom, and
     // zoomed in (zero drift or lag); only damp fallback probe-based crops.
-    if (!useExactPane && shared.Menu.SmoothSourceValid && shared.Menu.SmoothSourceJumpHold == 0U) {
+    if (!useExactLock && shared.Menu.SmoothSourceValid && shared.Menu.SmoothSourceJumpHold == 0U) {
         const float prevSpan = shared.Menu.SmoothSource.Right - shared.Menu.SmoothSource.Left;
         const float nextSpan = source.Right - source.Left;
         const float prevCx = 0.5F * (shared.Menu.SmoothSource.Left + shared.Menu.SmoothSource.Right);
@@ -1733,7 +1755,7 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
     const float cx = x + radius;
     const float cy = y + radius;
     const float span = source.Right - source.Left;
-    if ((useExactPane || player.Known) && span > 0.0F) {
+    if ((useExactLock || player.Known) && span > 0.0F) {
         float validLeft = static_cast<float>(placement.Left);
         float validTop = static_cast<float>(placement.Top);
         float validRight = static_cast<float>(placement.Right);
@@ -1749,7 +1771,7 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
                                                   (static_cast<float>(placement.Right) - 145.0F) * relScaleX);
             validBottom = std::min(validBottom, renderedPane.OriginY +
                                                     (static_cast<float>(placement.Bottom) - 104.0F) * relScaleY);
-        } else if (view.Seen) {
+        } else if (view.Seen && !AlbwIsDungeon(snapshot.World)) {
             validLeft = std::max(validLeft, view.X(static_cast<float>(placement.Left)));
             validTop = std::max(validTop, view.Y(static_cast<float>(placement.Top)));
             validRight = std::min(validRight, view.X(static_cast<float>(placement.Right)));
@@ -1760,7 +1782,7 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         const float innerR = x + (validRight - source.Left) / span * diameter;
         const float innerB = y + (validBottom - source.Top) / span * diameter;
         FillMinimapOutOfBoundsMask(canvas, cx, cy, radius, innerL, innerT, innerR, innerB,
-                                   snapshot.World == 1, s);
+                                   snapshot.World == 1, AlbwIsDungeon(snapshot.World), s);
     }
 
     // Objective rim markers (supports up to 8 simultaneous objectives, both
@@ -1833,7 +1855,24 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
             const float placed = std::min(distance, 1.0F);
             const float lx = distance > 0.0F ? nx / distance * placed : 0.0F;
             const float ly = distance > 0.0F ? ny / distance * placed : 0.0F;
-            badges[badgeCount++] = {cx + lx * radius, cy + ly * radius};
+            constexpr float kTwoPi = 6.28318530718F;
+            constexpr float kMinusAngle = 0.78539816339F; // atan2(0.72, 0.72) = +45 deg
+            constexpr float kMinusClearanceRad = 0.38F;   // full clearance around (-) badge
+            constexpr float kObjPairMinSepRad = 0.24F;
+            float angle = std::atan2(ly, lx);
+            const float delta = std::remainder(angle - kMinusAngle, kTwoPi);
+            if (std::fabs(delta) < kMinusClearanceRad) {
+                angle = kMinusAngle + (delta >= 0.0F ? kMinusClearanceRad : -kMinusClearanceRad);
+            }
+            for (size_t prev = 0U; prev < badgeCount; ++prev) {
+                const float prevAngle = std::atan2(badges[prev].By - cy, badges[prev].Bx - cx);
+                const float sep = std::remainder(angle - prevAngle, kTwoPi);
+                if (std::fabs(sep) < kObjPairMinSepRad) {
+                    const float awaySign = (std::remainder(angle - kMinusAngle, kTwoPi) >= 0.0F) ? 1.0F : -1.0F;
+                    angle += awaySign * kObjPairMinSepRad;
+                }
+            }
+            badges[badgeCount++] = {cx + std::cos(angle) * radius, cy + std::sin(angle) * radius};
         }
     }
 
@@ -1873,8 +1912,9 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
         drawAuthenticX(badges[i].Bx, badges[i].By, 23.0F * s * xPulseScale, 7.2F * s * xPulseScale);
     }
     // Subtle (-) button badge tucked at the bottom-right rim of the corner
-    // minimap so players immediately see how to open the full map.
-    if (withLens) {
+    // minimap so players immediately see how to open the full map. Always draw
+    // through FlightCanvas as well so it scales and fades smoothly with the rim.
+    {
         const float badgeX = cx + radius * 0.72F;
         const float badgeY = cy + radius * 0.72F;
         canvas.FillCircle(badgeX, badgeY, 13.5F * s, Rgba(18, 42, 29, 238));
@@ -1939,12 +1979,13 @@ void DrawMenuFlight(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShar
     DrawMenu(flight, shared, seconds, &crop, 4.0F);
 
     const float s = height / 720.0F;
-    const float radius = layout.Minimap.W * 0.5F;
-    const float cx = layout.Minimap.X + radius;
-    const float cy = layout.Minimap.Y + radius;
-    const float rim = (1.0F - e) * (1.0F - e);
-    canvas.StrokeCircle(cx, cy, radius + 2.0F * s, Fade(Rgba(4, 10, 7, 155), rim), 6.0F * s);
-    canvas.StrokeCircle(cx, cy, radius, Fade(Rgba(230, 198, 106, 240), rim), 3.0F * s);
+    const float radius = mapTarget.H * 0.5F;
+    const float rimT = std::clamp(1.0F - e / 0.14F, 0.0F, 1.0F);
+    const float rim = rimT * rimT;
+    if (rim > 0.01F) {
+        canvas.StrokeCircle(targetCx, targetCy, radius + 2.0F * s, Fade(Rgba(4, 10, 7, 155), rim), 6.0F * s);
+        canvas.StrokeCircle(targetCx, targetCy, radius, Fade(Rgba(230, 198, 106, 240), rim), 3.0F * s);
+    }
 }
 
 // Authentic game-style Dungeon Keys counter tucked cleanly right underneath

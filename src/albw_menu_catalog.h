@@ -84,6 +84,9 @@ struct AlbwGuestSnapshot {
     uint8_t WarpMapState = 0U;
     uint8_t WarpUnlockedCount = 0U;
     int16_t WarpSelectedVane = -1;
+    bool WarpFocusValid = false;
+    float WarpFocusX = 0.0F;
+    float WarpFocusY = 0.0F;
     std::array<char, 96> WarpDestinationName{};
     uint8_t WarpDestinationNameLen = 0U;
     bool QuitCautionActive = false;
@@ -104,6 +107,9 @@ struct AlbwGuestSnapshot {
     float MapPanePosY = 0.0F;
     float MapPaneScaleX = 0.0F;
     float MapPaneScaleY = 0.0F;
+    bool DungeonPlayerValid = false;
+    float DungeonPlayerX = 0.0F;
+    float DungeonPlayerY = 0.0F;
     bool GuestObjectivesValid = false;
     std::array<AlbwGuestObjective, kAlbwMaxObjectives> GuestObjectives{};
     uint8_t GuestObjectiveCount = 0U;
@@ -142,6 +148,17 @@ struct AlbwGuestSnapshot {
         return item < Inventory.size() && Inventory[item] != 0U;
     }
     [[nodiscard]] constexpr bool XUnlocked() const noexcept { return Owns(AlbwInv::kPouch); }
+    [[nodiscard]] constexpr bool YUnlocked() const noexcept {
+        if (SlotY != AlbwInv::kNone || XUnlocked()) {
+            return true;
+        }
+        for (uint8_t item = 1U; item < Inventory.size(); ++item) {
+            if (AlbwInv::Assignable(item) && Inventory[item] != 0U) {
+                return true;
+            }
+        }
+        return false;
+    }
     [[nodiscard]] constexpr bool HasGreatSpin() const noexcept {
         return Inventory[AlbwInv::kGreatSpin] >= 3U;
     }

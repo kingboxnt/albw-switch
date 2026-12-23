@@ -67,6 +67,16 @@ struct AlbwBuildInfo {
     uint32_t DungeonMapVtable = 0U;
     uint32_t DungeonMapResetToPlayerFloorPc = 0U;
     uint32_t SkipBtnChangeStatePc = 0U;
+    // Native 3DS Item-Menu world freeze + 40% BGM ducking (GameMgr::setPause
+    // + SoundMgr::enterItemMenu / exitItemMenu, verified across all 5 regions).
+    uint32_t GameMgrStaticPtr = 0U;
+    uint32_t SoundMgrStaticPtr = 0U;
+    uint32_t GameMgrSetPausePc = 0U;
+    uint32_t SoundMgrEnterItemMenuPc = 0U;
+    uint32_t SoundMgrExitItemMenuPc = 0U;
+    // CullMgr synchronous camera-cut stale-entry clear (all 5 regions).
+    uint32_t CullMgrStaticPtr = 0U;
+    uint32_t CullMgrVtable = 0U;
 };
 
 inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
@@ -121,6 +131,13 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x006F2618U, // DungeonMap vtable
         0x00466AF0U, // DungeonMap::resetToPlayerFloor
         0x0066F290U, // StateMgr<Cm_SkipB>::changeState
+        0x00712468U, // GameMgr*
+        0x00711F50U, // SoundMgr*
+        0x0014AE1CU, // GameMgr::setPause
+        0x004EC710U, // SoundMgr::enterItemMenu
+        0x004EC604U, // SoundMgr::exitItemMenu
+        0x0070B928U, // g_CullMgr
+        0x006EF67CU, // CullMgr vtable
     },
     // North America v0 (CTR-P-BZLE, 00040000000EC300)
     {
@@ -173,6 +190,13 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x006F2618U, // DungeonMap vtable
         0x00466B18U, // DungeonMap::resetToPlayerFloor
         0x0066F2B8U, // StateMgr<Cm_SkipB>::changeState
+        0x00712468U, // GameMgr*
+        0x00711F50U, // SoundMgr*
+        0x0014AE1CU, // GameMgr::setPause
+        0x004EC738U, // SoundMgr::enterItemMenu
+        0x004EC62CU, // SoundMgr::exitItemMenu
+        0x0070B928U, // g_CullMgr
+        0x006EF67CU, // CullMgr vtable
     },
     // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
     {
@@ -225,6 +249,13 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x006F468CU, // DungeonMap vtable
         0x00468128U, // DungeonMap::resetToPlayerFloor
         0x00670FF0U, // StateMgr<Cm_SkipB>::changeState
+        0x00714470U, // GameMgr*
+        0x00713F58U, // SoundMgr*
+        0x0014B0C8U, // GameMgr::setPause
+        0x004EDF14U, // SoundMgr::enterItemMenu
+        0x004EDE08U, // SoundMgr::exitItemMenu
+        0x0070D928U, // g_CullMgr
+        0x006F16E0U, // CullMgr vtable
     },
     // Korea v0 (CTR-P-BZLK, 0004000000115800)
     {
@@ -277,6 +308,13 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x006F2618U, // DungeonMap vtable
         0x00466DB0U, // DungeonMap::resetToPlayerFloor
         0x0066F714U, // StateMgr<Cm_SkipB>::changeState
+        0x00712468U, // GameMgr*
+        0x00711F50U, // SoundMgr*
+        0x0014AE50U, // GameMgr::setPause
+        0x004ECAD8U, // SoundMgr::enterItemMenu
+        0x004EC9CCU, // SoundMgr::exitItemMenu
+        0x0070B928U, // g_CullMgr
+        0x006EF67CU, // CullMgr vtable
     },
     // Taiwan v0 (CTR-P-BZLZ, 0004000000115700)
     {
@@ -329,6 +367,13 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x006F2618U, // DungeonMap vtable
         0x00466C48U, // DungeonMap::resetToPlayerFloor
         0x0066F53CU, // StateMgr<Cm_SkipB>::changeState
+        0x00712468U, // GameMgr*
+        0x00711F50U, // SoundMgr*
+        0x0014AE50U, // GameMgr::setPause
+        0x004EC900U, // SoundMgr::enterItemMenu
+        0x004EC7F4U, // SoundMgr::exitItemMenu
+        0x0070B928U, // g_CullMgr
+        0x006EF67CU, // CullMgr vtable
     },
 }};
 

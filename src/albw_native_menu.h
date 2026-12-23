@@ -128,8 +128,11 @@ struct AlbwMenuState {
     float WarpSelectedX = 0.0F;
     float WarpSelectedY = 0.0F;
     float WarpSlideX = 0.0F;
+    float WarpSlideMeasured = 0.0F;
     int16_t WarpLastVane = -1;
     bool WarpCancelTouching = false;
+    uint8_t WarpTopUiTailFrames = 0U;
+    uint8_t MapPictureHoldFrames = 0U;
     bool KinstaTutorialOpened = false;
     double ClosedAt = 0.0;
     // Live physical Switch button glyphs synced from Starboard Button Mapping.
@@ -167,6 +170,10 @@ struct AlbwMenuShared {
     AlbwMenuActionRequest Action{};
     bool WarpRejected = false;
     bool ReopenSystemMenu = false;
+    // True while the native Pause Menu (Items | Gear | System) wants ALBW's
+    // authentic in-guest world pause + 40% BGM ducking (GameMgr::setPause(1)
+    // + SoundMgr::enterItemMenu) instead of halting the guest audio thread.
+    bool WantWorldPause = false;
     AlbwMenuState Menu{};
 };
 
@@ -217,7 +224,7 @@ struct AlbwMenuLayout {
     layout.S = s;
     const bool isMap = (tab == AlbwMenuTab::Map);
     layout.Pad = (isMap ? 12.0F : 18.0F) * s;
-    const float panelWidth = std::min(width - (isMap ? 40.0F : 56.0F) * s, (isMap ? 1180.0F : 1148.0F) * s);
+    const float panelWidth = std::min(width - 40.0F * s, (isMap ? 1180.0F : 1200.0F) * s);
     const float panelHeight = (isMap ? 704.0F : 696.0F) * s;
     layout.Panel = {std::round((width - panelWidth) * 0.5F),
                     std::round((height - panelHeight) * 0.5F), panelWidth, panelHeight};
@@ -336,11 +343,16 @@ inline void AlbwInvertLowerPopupTouch(const StarboardCtr::TitleOverlayInput& inp
 
 [[nodiscard]] inline AlbwMapPoint AlbwPlayerOnMap(const AlbwMenuState& menu,
                                                   const AlbwGuestSnapshot& snapshot) noexcept {
+    if (AlbwIsDungeon(snapshot.World)) {
+        return snapshot.DungeonPlayerValid
+                   ? AlbwMapPoint{true, snapshot.DungeonPlayerX, snapshot.DungeonPlayerY}
+                   : AlbwMapPoint{};
+    }
     const AlbwMapPlacement map = AlbwMapPlacementFor(snapshot.World);
     if (map.Scale > 0.0F && std::isfinite(snapshot.PosX) && std::isfinite(snapshot.PosZ)) {
         return {true, map.OriginX + snapshot.PosX * map.Scale, map.OriginY + snapshot.PosZ * map.Scale};
     }
-    return AlbwIsDungeon(snapshot.World) ? AlbwMapPoint{} : menu.Player;
+    return menu.Player;
 }
 
 inline void AlbwPlaceMapCursor(AlbwMenuState& menu, const AlbwGuestSnapshot& snapshot,
@@ -359,8 +371,8 @@ inline void AlbwPlaceMapCursor(AlbwMenuState& menu, const AlbwGuestSnapshot& sna
         } else {
             const AlbwMapPoint player = AlbwPlayerOnMap(menu, snapshot);
             if (player.Known) {
-                x = menu.MapView.X(player.X);
-                y = menu.MapView.Y(player.Y);
+                x = AlbwIsDungeon(snapshot.World) ? player.X : menu.MapView.X(player.X);
+                y = AlbwIsDungeon(snapshot.World) ? player.Y : menu.MapView.Y(player.Y);
             }
         }
     }
@@ -511,6 +523,30 @@ struct AlbwRenderedMapPane {
         const float cy = std::clamp(linkY, static_cast<float>(placement.Top), static_cast<float>(placement.Bottom));
         return {cx - size * 0.5F, cy - size * 0.5F, cx + size * 0.5F, cy + size * 0.5F};
     }
+    if (AlbwIsDungeon(snapshot.World) && snapshot.DungeonPlayerValid &&
+        std::isfinite(snapshot.DungeonPlayerX) && std::isfinite(snapshot.DungeonPlayerY)) {
+        // Keep the dungeon minimap quite zoomed out (~82% of the full dungeon
+        // floor square, vs the cramped overworld minimap crop) while centring
+        // around Link and softly clamping extreme-corner overhang to <= 25% of
+        // the aperture so the circle stays filled with dungeon rooms.
+        constexpr float kDungeonMinimapSpanFraction = 0.82F;
+        constexpr float kDungeonMinimapMaxOverhangFraction = 0.25F;
+        const float mapWidth = static_cast<float>(placement.Right - placement.Left);
+        const float mapHeight = static_cast<float>(placement.Bottom - placement.Top);
+        const float baseSpan = std::min(mapWidth, mapHeight);
+        const float size = std::min(baseSpan * kDungeonMinimapSpanFraction, baseSpan);
+        const float halfSize = size * 0.5F;
+        const float maxOverhang = size * kDungeonMinimapMaxOverhangFraction;
+        const float midX = 0.5F * static_cast<float>(placement.Left + placement.Right);
+        const float midY = 0.5F * static_cast<float>(placement.Top + placement.Bottom);
+        const float minCx = std::min(static_cast<float>(placement.Left) + halfSize - maxOverhang, midX);
+        const float maxCx = std::max(static_cast<float>(placement.Right) - halfSize + maxOverhang, midX);
+        const float minCy = std::min(static_cast<float>(placement.Top) + halfSize - maxOverhang, midY);
+        const float maxCy = std::max(static_cast<float>(placement.Bottom) - halfSize + maxOverhang, midY);
+        const float cx = std::clamp(snapshot.DungeonPlayerX, minCx, maxCx);
+        const float cy = std::clamp(snapshot.DungeonPlayerY, minCy, maxCy);
+        return {cx - halfSize, cy - halfSize, cx + halfSize, cy + halfSize};
+    }
     const AlbwMapPoint player = AlbwPlayerOnMap(menu, snapshot);
     return AlbwMinimapSourceAround(placement, player.Known, player.X, player.Y, half, menu.MapView);
 }
@@ -540,9 +576,10 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     // preceding HandleInput on the first frame of a region crossing never drop
     // the minimap for a single frame.
     const bool eventGrace =
-        menu.EventGrace ||
-        (snapshot.EventActive && !menu.EventDialogLatched && menu.InputSeconds > 0.0 &&
-         (menu.InputSeconds - menu.SteadyAt < kAlbwMinimapGraceSeconds));
+        !menu.MinimapReenterGuard &&
+        (menu.EventGrace ||
+         (snapshot.EventActive && !menu.EventDialogLatched && menu.InputSeconds > 0.0 &&
+          (menu.InputSeconds - menu.SteadyAt < kAlbwMinimapGraceSeconds)));
     return menu.MinimapEnabled && !menu.HideHud && snapshot.PlayerValid && alive &&
            !snapshot.PauseMenuActive && !snapshot.KinstaMapActive && !snapshot.KinstaTutorialActive &&
            (!snapshot.EventActive || eventGrace) && !menu.DialogVisible && !menu.LowerScreenShown &&
@@ -561,7 +598,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
 }
 
 // One host frame of menu input. Pure: everything it reads and writes is in `shared`.
-[[nodiscard]] inline StarboardCtr::TitleOverlayInputResult AlbwMenuHandleInput(
+[[nodiscard]] inline StarboardCtr::TitleOverlayInputResult AlbwMenuHandleInputImpl(
     AlbwMenuShared& shared, const StarboardCtr::TitleOverlayInput& input) noexcept {
     namespace B = StarboardCtr::TitleOverlayButton;
     constexpr uint32_t kAllButtons = B::A | B::B | B::X | B::Y | B::L | B::R | B::ZL | B::ZR | B::Plus |
@@ -606,15 +643,17 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     {
         const AlbwMapPlacement placement = AlbwMapPlacementFor(snapshot.World);
         const bool dead = snapshot.MaxHp > 0U && snapshot.Hp == 0U;
-        if (!snapshot.PlayerValid || dead || AlbwIsDungeon(snapshot.World) || snapshot.World < 0) {
+        if (!snapshot.PlayerValid || dead || snapshot.World < 0) {
             menu.Player = {};
-            if (!snapshot.PlayerValid || dead || snapshot.World < 0) {
-                menu.Objective = {};
-                menu.Objectives = {};
-                menu.ObjectiveCount = 0U;
-            }
+            menu.Objective = {};
+            menu.Objectives = {};
+            menu.ObjectiveCount = 0U;
             menu.SmoothSourceValid = false;
             menu.SmoothPaneValid = false;
+        } else if (AlbwIsDungeon(snapshot.World)) {
+            menu.Player = snapshot.DungeonPlayerValid
+                              ? AlbwMapPoint{true, snapshot.DungeonPlayerX, snapshot.DungeonPlayerY}
+                              : AlbwMapPoint{};
         } else {
             if (AlbwIsOverworld(snapshot.World) && AlbwIsOverworld(menu.LastWorld) &&
                 snapshot.World != menu.LastWorld) {
@@ -634,6 +673,11 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         if (snapshot.World != menu.LastWorld) {
             menu.SmoothSourceValid = false;
             menu.SmoothPaneValid = false;
+            if (menu.LastWorld >= 0 && (snapshot.EventActive || !menu.MinimapWasUp || menu.LowerShaded)) {
+                menu.MinimapReenterGuard = true;
+                menu.MinimapReenterFrames = 0U;
+                menu.EventDialogLatched = true;
+            }
             menu.LastWorld = snapshot.World;
         }
         // Keep legacy single-objective test assignments synced into menu.Objectives.
@@ -793,6 +837,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     result.SuppressLowerPopupTransform = true;
     const bool dead = snapshot.PlayerValid && snapshot.MaxHp > 0U && snapshot.Hp == 0U;
     result.SuppressLowerHud = dead;
+    result.HideHud = menu.Open && menu.Tab != AlbwMenuTab::Map;
     result.SuppressAutoModal = dead;
     result.SuppressSubtitleStrip = snapshot.CutsceneSkipActive;
     if (!dead && !menu.Open && !input.HideHud &&
@@ -842,18 +887,27 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         menu.WarpPending = false;
         menu.WarpWasActive = false;
         menu.WarpSawInteractive = false;
+        if (menu.WarpConfirmedLatched) {
+            menu.Open = false;
+        }
         menu.WarpConfirmedLatched = false;
         menu.WarpSelectedActive = false;
         menu.WarpSlideX = 0.0F;
+        menu.WarpSlideMeasured = 0.0F;
         menu.WarpLastVane = -1;
         menu.WarpOpenedFromMap = false;
         menu.WarpCancelTouching = false;
+        menu.WarpTopUiTailFrames = 0U;
+        menu.MapPictureHoldFrames = 0U;
     }
     if (shared.WarpRejected) {
         shared.WarpRejected = false;
         menu.WarpPending = false;
     }
-    if (menu.WarpPending && (snapshot.WarpActive || (input.Seconds - menu.WarpPendingAt >= 0.65))) {
+    const bool openWarpActionPending =
+        shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenWarp;
+    const double warpPendingLimit = openWarpActionPending ? 1.50 : 0.65;
+    if (menu.WarpPending && (snapshot.WarpActive || (input.Seconds - menu.WarpPendingAt >= warpPendingLimit))) {
         menu.WarpPending = false;
     }
     const bool warpMode = snapshot.WarpActive || menu.WarpPending;
@@ -872,9 +926,32 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     if (warpMode) {
         result.SuppressAutoModal = true;
     }
+    if (snapshot.WarpTopUiActive) {
+        menu.WarpTopUiTailFrames = 2U;
+    } else if (menu.WarpTopUiTailFrames > 0U) {
+        --menu.WarpTopUiTailFrames;
+    }
+    if (menu.Open && menu.Tab == AlbwMenuTab::Map && !AlbwIsDungeon(snapshot.World)) {
+        if (menu.MapView.Seen) {
+            menu.MapPictureHoldFrames = 3U;
+        } else if (menu.MapPictureHoldFrames > 0U) {
+            --menu.MapPictureHoldFrames;
+        }
+    } else {
+        menu.MapPictureHoldFrames = 0U;
+    }
     if (snapshot.WarpActive) {
         menu.WarpWasActive = true;
         if (snapshot.WarpMapState == 1U || snapshot.WarpMapState == 2U) {
+            if (!menu.WarpSawInteractive && snapshot.WarpFocusValid) {
+                const AlbwMapCrop warpCrop = AlbwMapTabCropFor(snapshot.World, true);
+                menu.MapCursorX = std::clamp(snapshot.WarpFocusX,
+                                             static_cast<float>(warpCrop.Left),
+                                             static_cast<float>(warpCrop.Right) - 1.0F);
+                menu.MapCursorY = std::clamp(snapshot.WarpFocusY,
+                                             static_cast<float>(warpCrop.Top),
+                                             static_cast<float>(warpCrop.Bottom) - 1.0F);
+            }
             menu.WarpSawInteractive = true;
         }
         if (menu.WarpSawInteractive && snapshot.WarpConfirmActive) {
@@ -884,10 +961,14 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         menu.WarpSawInteractive = false;
         menu.WarpConfirmedLatched = false;
         menu.WarpSelectedActive = false;
-        menu.WarpSlideX = 0.0F;
+        if (!menu.Open || menu.Tab != AlbwMenuTab::Map) {
+            menu.WarpSlideX = 0.0F;
+            menu.WarpSlideMeasured = 0.0F;
+        }
         menu.WarpLastVane = -1;
     }
-    const bool warpHiddenNow = menu.WarpConfirmedLatched && !snapshot.WarpTopUiActive;
+    const bool warpTopStillVisible = snapshot.WarpTopUiActive || menu.WarpTopUiTailFrames > 0U;
+    const bool warpHiddenNow = menu.WarpConfirmedLatched && !warpTopStillVisible;
 
     if (!menu.Open) {
         menu.KinstaTutorialOpened = false;
@@ -925,6 +1006,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             menu.WarpOpenedFromMap = false;
             menu.WarpCancelTouching = false;
             menu.WarpSlideX = static_cast<float>(kAlbwWarpMapScrollLeft);
+            menu.WarpSlideMeasured = static_cast<float>(kAlbwWarpMapScrollLeft);
             menu.WarpLastVane = snapshot.WarpSelectedVane;
             AlbwLeaveMapTab(menu);
             AlbwPlaceMapCursor(menu, snapshot, true);
@@ -947,7 +1029,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             menu.ClosingToSettings = false;
             menu.ClosingToQuitConfirm = false;
             AlbwLeaveMapTab(menu);
-            result.HoldsGuest = !snapshot.PauseMenuClosing;
+            result.HoldsGuest = false;
             result.SwallowButtons = kAllButtons;
             result.SwallowSticks = true;
             result.SwallowPointer = true;
@@ -1019,7 +1101,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             menu.OpenFromMinimap = (menu.Tab == AlbwMenuTab::Map) && menu.MinimapEnabled && !menu.HideHud;
             menu.CloseToMinimap = false;
             initItemsCursor();
-            result.HoldsGuest = (menu.Tab != AlbwMenuTab::Map);
+            result.HoldsGuest = false;
             result.SwallowButtons = kAllButtons;
             result.SwallowSticks = true;
             result.SwallowPointer = true;
@@ -1051,7 +1133,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     result.SwallowButtons = warpMode ? (kAllButtons & ~(B::B | B::Directions)) : kAllButtons;
     result.SwallowSticks = true;
     result.SwallowPointer = true;
-    result.HoldsGuest = (menu.Tab != AlbwMenuTab::Map) && !menu.ClosingToQuitConfirm && !snapshot.PauseMenuClosing;
+    result.HoldsGuest = false;
     const float dt = static_cast<float>(std::clamp(input.Seconds - menu.LastSeconds, 0.0, 0.05));
     menu.LastSeconds = input.Seconds;
     menu.MapTouching = false;
@@ -1068,7 +1150,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     if (menu.ClosingToSettings) {
         // Hold the native menu visually through the 1-frame handoff until
         // Starboard Settings becomes active (input.Blocked == true).
-        result.HoldsGuest = true;
+        const bool nativeWorldPause = snapshot.PlayerValid && !snapshot.PauseMenuActive;
+        result.HoldsGuest = !nativeWorldPause;
+        result.NativeWorldPauseActive = nativeWorldPause;
         return result;
     }
     if (menu.ClosingToQuitConfirm) {
@@ -1085,16 +1169,18 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         return result;
     }
 
-    if (menu.WarpWasActive && !snapshot.WarpActive) {
+    if (menu.WarpWasActive && !snapshot.WarpActive &&
+        (!menu.WarpConfirmedLatched || !warpTopStillVisible)) {
         menu.WarpWasActive = false;
         menu.WarpSawInteractive = false;
         menu.WarpCancelTouching = false;
         const bool confirmedFlight = menu.WarpConfirmedLatched;
         menu.WarpConfirmedLatched = false;
         menu.WarpSelectedActive = false;
-        menu.WarpSlideX = 0.0F;
         menu.WarpLastVane = -1;
         if (!menu.WarpOpenedFromMap || confirmedFlight || snapshot.EventActive || !snapshot.PlayerValid) {
+            menu.WarpSlideX = 0.0F;
+            menu.WarpSlideMeasured = 0.0F;
             menu.Open = false;
             menu.CloseToMinimap = false;
             menu.WarpOpenedFromMap = false;
@@ -1107,15 +1193,52 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             result.HoldsGuest = false;
             return result;
         }
+        // Returning to Full Map after cancelling Fast Travel: keep WarpSlideX
+        // live so the crop smoothly tracks ALBW's scroll slide from 30 -> 0
+        // with zero +94 px rightward snap.
         menu.WarpOpenedFromMap = false;
         AlbwPlaceMapCursor(menu, snapshot, false);
     }
 
-    const bool warpCropActive = snapshot.WarpActive && snapshot.WarpMapState <= 2U;
-    if (warpCropActive && menu.MapView.Seen && !menu.MapView.Zoomed()) {
-        menu.WarpSlideX = std::clamp(menu.MapView.CentreX() - kAlbwMapPictureCentreX, 0.0F,
-                                     static_cast<float>(kAlbwWarpMapScrollLeft));
+    const bool warpSlideLock =
+        (snapshot.WarpActive &&
+         (snapshot.WarpMapState == 1U || snapshot.WarpMapState == 2U || menu.WarpConfirmedLatched)) ||
+        (menu.WarpConfirmedLatched && warpTopStillVisible);
+    const bool warpSlideOpening = snapshot.WarpActive && snapshot.WarpMapState == 0U;
+    const bool warpSlideClosing =
+        (snapshot.WarpActive && snapshot.WarpMapState >= 3U && !menu.WarpConfirmedLatched) ||
+        (!snapshot.WarpActive && !menu.WarpPending && menu.WarpSlideX > 0.0F);
+    if (menu.Tab == AlbwMenuTab::Map && !AlbwIsDungeon(snapshot.World) &&
+        menu.MapView.Seen && !menu.MapView.Zoomed()) {
+        if (warpSlideLock) {
+            // Once WarpMap enters interactive Wait/Selected states (1/2) or
+            // confirmed flight (state 3+ with WarpConfirmedLatched), its scroll
+            // stays stationary at [30..280]: lock the crop with zero shift.
+            menu.WarpSlideX = static_cast<float>(kAlbwWarpMapScrollLeft);
+            menu.WarpSlideMeasured = static_cast<float>(kAlbwWarpMapScrollLeft);
+        } else if (warpSlideOpening || warpSlideClosing) {
+            const float limit = static_cast<float>(kAlbwWarpMapScrollLeft);
+            const float measured =
+                std::clamp(menu.MapView.CentreX() - kAlbwMapPictureCentreX, 0.0F, limit);
+            // LowerMarks describe the previous lower pass while ScreenRegion draws
+            // the current frame's pass: lead by one guest-frame velocity step.
+            const float lead = measured - menu.WarpSlideMeasured;
+            menu.WarpSlideMeasured = measured;
+            if (warpSlideOpening) {
+                menu.WarpSlideX =
+                    std::max(menu.WarpSlideX, std::clamp(measured + std::max(lead, 0.0F), 0.0F, limit));
+            } else {
+                menu.WarpSlideX =
+                    std::min(menu.WarpSlideX, std::clamp(measured + std::min(lead, 0.0F), 0.0F, limit));
+                if (menu.WarpSlideX < 0.25F) {
+                    menu.WarpSlideX = 0.0F;
+                }
+            }
+        }
     }
+    const bool warpCropActive =
+        (menu.Tab == AlbwMenuTab::Map) && !AlbwIsDungeon(snapshot.World) &&
+        (warpSlideLock || warpSlideOpening || menu.WarpSlideX > 0.0F);
     AlbwMenuLayout layout =
         AlbwComputeMenuLayout(720.0F * menu.CanvasAspect, 720.0F, snapshot.World, menu.Tab,
                               warpCropActive, snapshot.KinstaMapActive);
@@ -1143,6 +1266,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         menu.WarpConfirmedLatched = false;
         menu.WarpSelectedActive = false;
         menu.WarpSlideX = 0.0F;
+        menu.WarpSlideMeasured = 0.0F;
         menu.WarpLastVane = -1;
         menu.WarpOpenedFromMap = false;
         menu.WarpCancelTouching = false;
@@ -1174,6 +1298,15 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         }
         if (snapshot.WarpMapState == 2U) {
             if (!menu.WarpSelectedActive || snapshot.WarpSelectedVane != menu.WarpLastVane) {
+                if (snapshot.WarpFocusValid && !menu.MapTouching && !menu.MapFinger &&
+                    snapshot.WarpSelectedVane != menu.WarpLastVane) {
+                    menu.MapCursorX = std::clamp(snapshot.WarpFocusX,
+                                                 static_cast<float>(layout.MapCrop.Left),
+                                                 static_cast<float>(layout.MapCrop.Right) - 1.0F);
+                    menu.MapCursorY = std::clamp(snapshot.WarpFocusY,
+                                                 static_cast<float>(layout.MapCrop.Top),
+                                                 static_cast<float>(layout.MapCrop.Bottom) - 1.0F);
+                }
                 menu.WarpSelectedActive = true;
                 menu.WarpLastVane = snapshot.WarpSelectedVane;
                 menu.WarpSelectedX = menu.MapCursorX;
@@ -1253,7 +1386,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 menu.OpenFromMinimap = false;
                 AlbwLeaveMapTab(menu);
                 initItemsCursor();
-                result.HoldsGuest = true;
+                result.HoldsGuest = false;
                 result.SoundEffect = StarboardCtr::UiSfxEvent::Tab;
                 return result;
             }
@@ -1318,7 +1451,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
         const bool toX = (input.Pressed & B::X) != 0U;
         const AlbwMenuItemSpec& spec = kAlbwMenuItems[static_cast<size_t>(menu.Cursor)];
         if (toY != toX && AlbwInv::Assignable(spec.Item) && snapshot.Owns(spec.Item) &&
-            (toY || snapshot.XUnlocked())) {
+            ((toY && snapshot.YUnlocked()) || (toX && snapshot.XUnlocked()))) {
             if (AlbwAssignSlot(spec.Item, toX, menu.ShownY, menu.ShownX)) {
                 shared.Request.Pending = true;
                 shared.Request.Y = menu.ShownY;
@@ -1363,8 +1496,12 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             } else if (menu.SystemCursor == 1) {
                 // Starboard Settings: keep the native menu visible until
                 // Settings draws on the next frame (zero 1-frame gameplay flash).
+                // When ALBW is in gameplay, keep authentic in-guest world pause
+                // + 40% ducked BGM running instead of halting host audio.
                 menu.ClosingToSettings = true;
-                result.HoldsGuest = true;
+                const bool nativeWorldPause = snapshot.PlayerValid && !snapshot.PauseMenuActive;
+                result.HoldsGuest = !nativeWorldPause;
+                result.NativeWorldPauseActive = nativeWorldPause;
                 result.OpenSettingsMenu = true;
             } else if (menu.SystemCursor == 2) {
                 // Return to Title directly via ALBW's native save-loss
@@ -1391,6 +1528,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
             menu.WarpSawInteractive = false;
             menu.WarpConfirmedLatched = false;
             menu.WarpSlideX = 0.0F;
+            menu.WarpSlideMeasured = 0.0F;
             menu.WarpLastVane = -1;
             menu.WarpPendingAt = input.Seconds;
             AlbwPlaceMapCursor(menu, snapshot, true);
@@ -1552,11 +1690,31 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     return result;
 }
 
+[[nodiscard]] inline StarboardCtr::TitleOverlayInputResult AlbwMenuHandleInput(
+    AlbwMenuShared& shared, const StarboardCtr::TitleOverlayInput& input) noexcept {
+    auto result = AlbwMenuHandleInputImpl(shared, input);
+    const bool wantPauseMenuWorldPause =
+        shared.Menu.Open && shared.Menu.Tab != AlbwMenuTab::Map &&
+        !shared.Menu.ClosingToQuitConfirm && !shared.Snapshot.PauseMenuActive;
+    const bool wantSettingsWorldPause =
+        (input.SettingsMenuOpen || shared.Menu.ClosingToSettings) &&
+        shared.Snapshot.PlayerValid && !shared.Snapshot.PauseMenuActive &&
+        !shared.Menu.ClosingToQuitConfirm && !shared.Snapshot.QuitCautionActive;
+    shared.WantWorldPause = wantPauseMenuWorldPause || wantSettingsWorldPause;
+    if (wantSettingsWorldPause) {
+        result.NativeWorldPauseActive = true;
+    }
+    return result;
+}
+
 [[nodiscard]] inline StarboardCtr::TitleOverlayLowerPicture AlbwLowerPictureMode(
     const AlbwMenuShared& shared) noexcept {
     using Mode = StarboardCtr::TitleOverlayLowerPicture;
     const AlbwMenuState& menu = shared.Menu;
-    if (menu.PictureHeld) {
+    if (menu.LowerShaded || menu.PictureHeld ||
+        (menu.Open && menu.Tab == AlbwMenuTab::Map && !AlbwIsDungeon(shared.Snapshot.World) &&
+         ((!menu.MapView.Seen && menu.MapPictureHoldFrames > 0U) ||
+          (menu.WarpConfirmedLatched && !shared.Snapshot.WarpActive)))) {
         return Mode::Held;
     }
     return shared.Snapshot.PlayerValid &&
@@ -1577,15 +1735,15 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     // through dungeon events and dialogue, hiding only when Rupees hides (or
     // when a non-Map pause menu / lower screen is open).
     return (!menu.Open || mapOverlayOk) && !menu.HideHud && snapshot.PlayerValid && alive &&
-           !snapshot.PauseMenuActive && !menu.LowerScreenShown &&
+           !snapshot.PauseMenuActive && !menu.LowerScreenShown && !menu.LowerShaded &&
            (menu.LowerHudPresent || menu.LowerHudDebounced) && snapshot.World >= 4 &&
            (snapshot.SmallKeys > 0U || snapshot.HasBossKey);
 }
 
 [[nodiscard]] inline bool AlbwWarpDialogHidden(const AlbwMenuShared& shared) noexcept {
     const AlbwMenuState& menu = shared.Menu;
-    const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (shared.Snapshot.WarpActive || menu.WarpPending);
-    return menu.Open && warpMode && menu.WarpConfirmedLatched && !shared.Snapshot.WarpTopUiActive;
+    const bool warpTopStillVisible = shared.Snapshot.WarpTopUiActive || menu.WarpTopUiTailFrames > 0U;
+    return menu.Open && menu.Tab == AlbwMenuTab::Map && menu.WarpConfirmedLatched && !warpTopStillVisible;
 }
 
 [[nodiscard]] inline bool AlbwOverlayVisible(const AlbwMenuShared& shared) noexcept {
