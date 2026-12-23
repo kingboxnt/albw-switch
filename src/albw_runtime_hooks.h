@@ -2966,6 +2966,11 @@ class AlbwRuntimeHooks {
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanCurYOffset, nextYBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelXOffset, zeroBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
+        uint32_t mapPane = 0U;
+        if (ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) && IsValidHeapPtr(mapPane)) {
+            (void)WriteHostU32(memory, mapPane + kPanePosOffset, nextXBits);
+            (void)WriteHostU32(memory, mapPane + kPanePosOffset + 4U, nextYBits);
+        }
         if (snapshot.MapPaneValid) {
             snapshot.MapPanePosX = targetX;
             snapshot.MapPanePosY = targetY;

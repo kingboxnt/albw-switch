@@ -4793,6 +4793,16 @@ void TestMsbtParserAndWave1Extras() {
                             ApproxEqual(pane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(pane.ScaleX, 1.0F, 0.01F),
                         "AlbwResolveRenderedMapPane uses phase-matched guest MapPane when steady zoomed in");
+                // 1-frame zoom-in completion snap: guest MapPanePos jumped ahead
+                // of the rendered 512px P_SampleMapL quad -> lock onto rendered quad.
+                AlbwMapView laggingQuad = renderedView;
+                laggingQuad.Left = -140.0F;
+                laggingQuad.Top = -170.0F;
+                const auto syncedPane = AlbwResolveRenderedMapPane(laggingQuad, aheadSnap);
+                Require(ApproxEqual(syncedPane.OriginX, laggingQuad.CentreX(), 0.01F) &&
+                            ApproxEqual(syncedPane.OriginY, laggingQuad.CentreY(), 0.01F) &&
+                            ApproxEqual(syncedPane.ScaleX, 1.0F, 0.01F),
+                        "AlbwResolveRenderedMapPane locks onto rendered 512px quad on 1-frame zoom-end pan jump");
                 aheadSnap.MapPaneValid = false;
                 const auto fallbackPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
                 Require(ApproxEqual(fallbackPane.OriginX, renderedView.CentreX(), 0.01F) &&
