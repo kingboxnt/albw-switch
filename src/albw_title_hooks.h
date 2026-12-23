@@ -120,9 +120,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.BottomScreenCenteredOverlay = true;
     p.BottomScreenAutoHideAfterBoot = true;
     p.BottomScreenOverlayMinBootDraws = 10U;
-    // The file menu builds up over its first frames (a bare panel, then its
-    // contents): waiting eight frames avoids a split-second texture swap.
-    p.BottomScreenOverlayBootEnterFrames = 8U;
+    // The file menu builds up over its first frames (a bare panel, a 3-frame
+    // blank backdrop flicker at frames 15-17, then its settled contents):
+    // waiting twenty frames avoids any split-second entry flicker.
+    p.BottomScreenOverlayBootEnterFrames = 20U;
     p.ZlZrAsShoulders = false;
     p.OverlayBaseTabLabel = "Map";
     // Keep base and boot modal layouts identical (top-aligned 61% height) with
@@ -314,7 +315,11 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.MaxDrawWidth = 196.0F; r.MaxDrawHeight = 38.0F;
         r.AnchorX = 38.3F; r.AnchorY = 218.8F; r.TargetX = 37.0F; r.TargetY = 9.0F;
         r.Scale = 0.74F; r.WideSide = -1.0F;
-        r.SuppressBelowTop = 220.2F;
+        // P_HeartS_00 (opaque dark heart base, 16x16) sits +1.0 px lower than
+        // P_Heart_00 (unscaled top = 220.0, small pulse top ~= 220.8-221.2);
+        // 222.5 keeps the dark backing intact across the full pulse cycle while
+        // still dropping downward slide-out frames cleanly.
+        r.SuppressBelowTop = 222.5F;
         r.LowerHudGraceFrames = 4U;
         r.RequireLowerHudPresent = true;
         r.SuppressDuringWideOverlay = true;
@@ -446,18 +451,20 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         r.SuppressDuringWideOverlay = false;
         p.AddUpperHudRegion(r);
     }
-    // 14. Relocate top-left dungeon floor banner (Gm_FloorNumberT: B1/1F/2F at
-    //     [23..87, 5.2..56.4]) cleanly to top-centre so it never overlaps the
-    //     relocated Hearts or Energy Gauge at top-left.
+    // 14. Relocate top-left dungeon floor banner (Gm_FloorNumberT: B1/1F/2F).
+    //     Gm_FloorNumberT_In.bflan scales N_InOut_00 from 0.8 -> 1.0 and widens
+    //     W_FloorNum_00..03 from 73 -> 96 (leaving resting bounds [7..103, -2..62],
+    //     up to 96x64), so bounds must cover the full animated 9-slice window + text.
     {
         CtrTitleProfile::UpperHudRegion r{};
-        r.SrcLeft = 14.0F; r.SrcTop = 0.0F; r.SrcRight = 108.0F; r.SrcBottom = 60.0F;
-        r.MinDrawWidth = 8.0F; r.MaxDrawWidth = 94.0F;
-        r.MinDrawHeight = 8.0F; r.MaxDrawHeight = 58.0F;
+        r.SrcLeft = 0.0F; r.SrcTop = -6.0F; r.SrcRight = 112.0F; r.SrcBottom = 68.0F;
+        r.MinDrawWidth = 2.0F; r.MaxDrawWidth = 104.0F;
+        r.MinDrawHeight = 2.0F; r.MaxDrawHeight = 70.0F;
         r.AnchorX = 55.0F; r.AnchorY = 30.0F;
         r.TargetX = 200.0F; r.TargetY = 22.0F;
         r.Scale = 0.72F; r.WideSide = 0.0F;
         r.OffscreenSlideMargin = 48.0F;
+        r.LowerHudGraceFrames = 6U;
         r.TexturedOnly = true;
         r.DepthlessOnly = true;
         r.RequireLowerHudPresent = true;
@@ -583,9 +590,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         objective.MinHeight = 11.5F; objective.MaxHeight = 22.0F;
         p.AddLowerDrawProbe(objective);
         // kAlbwProbeLowerShade: the shade over the whole lower screen during
-        // a talk or an event (a 320 x 240 quad of an 8 x 8 texture).
+        // a talk, event, or white/black screen fade (matches both 8x8 textured
+        // and untextured 320x240 fullscreen lower fade quads).
         CtrTitleProfile::LowerDrawProbe shade{};
-        shade.TextureWidth = 8U; shade.TextureHeight = 8U;
+        shade.TextureWidth = 0U; shade.TextureHeight = 0U;
         shade.MinWidth = 319.0F; shade.MaxWidth = 321.0F;
         shade.MinHeight = 239.0F; shade.MaxHeight = 241.0F;
         p.AddLowerDrawProbe(shade);
@@ -663,7 +671,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         sub.SubtitleSpec.BackdropHeightFrac = 0.0F;
         sub.SubtitleSpec.Backdrop2dOnly = false;
         sub.SubtitleSpec.BackdropSkipWhenUpperOverlay = true;
-        sub.EnterStreak = 10U;
+        sub.EnterStreak = 22U;
         sub.ExitStreak = 24U;
         // Between two captions of the story the lower screen can fit the
         // modal rule below for a few frames: it stays out.
@@ -685,7 +693,7 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
         // ExitStreak=24 glides through 15-frame File Select sub-menu fades on B
         // while fast-exiting in 1 frame the moment gameplay HUD returns.
         modal.ModalLayout = {UiOverlayAnchor::Center, 0.61F, 0.025F, 0.020F, 0.0F, true, 0.05F, 0.0F};
-        modal.EnterStreak = 8U;
+        modal.EnterStreak = 20U;
         modal.ExitStreak = 24U;
         p.AddLowerAutoModeRule(modal);
     }
@@ -826,6 +834,7 @@ inline void RegisterTitleHooks() noexcept {
     h.ShowMiiSettings = false;
     h.ShowDistanceFogSetting = false;
     h.ShowMotionSettings = false;
+    h.DefaultDepthPrepassOff = true;
     h.DefaultTriggersAsShoulders = true;
     h.ButtonMapActionLabels = {
         "A", "B", "X", "Y",
@@ -841,7 +850,12 @@ inline void RegisterTitleHooks() noexcept {
     h.BootPrewarmTextures = kAlbwBootPrewarmTextures;
     h.TextureColorTransform = MakeAlbwTextureColorTransformHooksOutOfLine();
     h.PatchDecompressedData = &AlbwPatchMessageTextOutOfLine;
-    h.BuildVirtualRomFsFiles = &BuildAlbwOverworldLodVirtualRomFsFiles;
+    // Build 9+: run pure vanilla-weight FieldLight/FieldDark SZS archives on
+    // normal boot (instant boot, zero 64 ms Relocate stall, zero LOD seam or
+    // missing-water artefacts, 100% native v0.1.0 savestate RomFS size) while
+    // keeping legacy multi-region savestate rescue intact for Builds 5/6/7.
+    h.BuildVirtualRomFsFiles = nullptr;
+    h.BuildLegacyVirtualRomFsFiles = &BuildAlbwLegacyOverworldLodVirtualRomFsFiles;
     // Standard CTR Memory Mode 2 (96 MiB) + two targeted heap sizing patches:
     //  1. ResMgr::initialize (0x00103E9C, identical across EU/NA/JP): expand
     //     Res:Root from 0x01A60000 -> 0x03260000 (+24 MiB), growing ping-pong

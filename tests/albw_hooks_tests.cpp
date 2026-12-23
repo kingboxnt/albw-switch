@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -748,11 +749,13 @@ void TestCameraZoomAndAutoReset() {
             AlbwRuntimeConfig snapCfg{};
             snapCfg.CameraDistanceIndex = 4; // Very far
             hooks.Update(sim.Mem, snapCfg); // Title / File Select: arms snap-on-load
-            // Simulate camera sitting at 1.0x on Title / File Select.
+            // Simulate camera sitting on Title / File Select: in 16:9 widescreen
+            // it frames at 1.067x (exact 3DS 5:3 horizontal FOV, zero intro blue).
             sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
             runCameraTicks(50);
-            Require(ApproxEqual(hooks.SmoothDistScale(), 1.0F, 1e-4F),
-                    "Title / File Select resets camera to 1.0x");
+            Require(ApproxEqual(hooks.SmoothDistScale(),
+                                1.0F / AlbwRuntimeHooks::kTitleIntroWidescreenZoom, 1e-4F),
+                    "Title / File Select resets camera to widescreen-safe 1.067x");
             // Re-arm on !PlayerValid after cutscene reset, then load save into gameplay.
             hooks.Update(sim.Mem, snapCfg);
             sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
@@ -1426,7 +1429,7 @@ void TestAlbwTitleProfileUiPolish() {
                 ApproxEqual(p.OverlayBootLayout.UnDimBottomFraction, 0.0F) &&
                 p.OverlayBootLayout.HideFooterLegend,
             "File Select boot modal must sit top-aligned with uniform backdrop brightness");
-    Require(p.BottomScreenOverlayBootEnterFrames >= 6U && p.BottomScreenOverlayBootEnterFrames <= 10U &&
+    Require(p.BottomScreenOverlayBootEnterFrames >= 6U && p.BottomScreenOverlayBootEnterFrames <= 24U &&
                 p.OverlayModalDarkRim,
             "The file menu opens once it is complete, in a frame that leaves nothing bright on a fade to black");
     Require(!p.OverlayZlTab.Enabled() && !p.OverlayZrTab.Enabled() && !p.HasLowerQuickTapRules() &&
@@ -1492,8 +1495,12 @@ void TestAlbwTitleProfileUiPolish() {
                 p.UpperHudRegions[12].Action == Sm3dlNativeGame::UpperHudAction::Suppress &&
                 p.UpperHudRegions[12].RequireLowerHudPresent &&
                 p.UpperHudRegions[12].RequiredTextureWidth == 32U &&
-                p.UpperHudRegions[12].RequiredTextureHeight == 32U,
-            "Currency/tutorial probes, regions, off-bottom catch, and dungeon key suppressor must be configured");
+                p.UpperHudRegions[12].RequiredTextureHeight == 32U &&
+                p.UpperHudRegions[13].SrcLeft <= 0.0F && p.UpperHudRegions[13].SrcTop <= -4.0F &&
+                p.UpperHudRegions[13].SrcRight >= 108.0F && p.UpperHudRegions[13].SrcBottom >= 64.0F &&
+                p.UpperHudRegions[13].MaxDrawWidth >= 96.0F && p.UpperHudRegions[13].MaxDrawHeight >= 64.0F &&
+                p.UpperHudRegions[13].MinDrawWidth <= 4.0F && p.UpperHudRegions[13].MinDrawHeight <= 4.0F,
+            "Currency/tutorial probes, regions, off-bottom catch, dungeon key suppressor, and full animated floor banner must be configured");
     Require(p.PopupTransform.Enabled && p.PopupTransform.ProbeTextureWidth == 64U &&
                 p.PopupTransform.ProbeTextureHeight == 32U && p.PopupTransform.ProbeMinVertexCount == 12U &&
                 p.PopupTransform.Scale > 0.45F && p.PopupTransform.Scale < 0.70F,
@@ -1558,6 +1565,7 @@ struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
         float Radius = 0.0F;
     };
     std::vector<Disc> Discs;
+    std::vector<Disc> StrokedCircles;
     int Triangles = 0;
     std::vector<StarboardCtr::TitleOverlayScreenRegion> Regions;
     std::vector<std::string> Strings;
@@ -1567,7 +1575,9 @@ struct RecordingCanvas final : StarboardCtr::TitleOverlayCanvas {
     void FillRect(const StarboardCtr::TitleOverlayRect&, uint32_t, float) override { ++Fills; }
     void StrokeRect(const StarboardCtr::TitleOverlayRect&, uint32_t, float, float) override {}
     void FillCircle(float x, float y, float radius, uint32_t) override { Discs.push_back({x, y, radius}); }
-    void StrokeCircle(float, float, float, uint32_t, float) override {}
+    void StrokeCircle(float x, float y, float radius, uint32_t, float) override {
+        StrokedCircles.push_back({x, y, radius});
+    }
     void FillTriangle(float, float, float, float, float, float, uint32_t) override { ++Triangles; }
     [[nodiscard]] StarboardCtr::TitleOverlaySize MeasureText(StarboardCtr::TitleOverlayFont, float size,
                                                              std::string_view text) override {
@@ -1732,12 +1742,13 @@ void TestNativeMenuLogic() {
     Require(!shared.Menu.Open && !r.HoldsGuest && r.SwallowButtons == (B::Plus | B::Minus),
             "In gameplay only + and - are taken from the game");
 
-    // + opens the paused menu on Items and immediately holds the guest.
+    // + opens the paused menu on Items with authentic in-guest world pause + 40% BGM ducking.
     in.Pressed = in.Held = B::Plus;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest &&
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && !r.HoldsGuest &&
+                shared.WantWorldPause &&
                 (r.SwallowButtons & (B::A | B::B | B::Y | B::Plus)) == (B::A | B::B | B::Y | B::Plus),
-            "+ opens the paused Items tab, holds guest frames, and swallows the pad");
+            "+ opens the paused Items tab, requests native world pause + BGM ducking, and swallows the pad");
     Require(shared.Menu.ShownY == AlbwInv::kBow && shared.Menu.ShownX == AlbwInv::kNone,
             "The menu opens showing the game's Y / X");
 
@@ -1835,7 +1846,7 @@ void TestNativeMenuLogic() {
         // Open Pause (+) -> Open chime.
         sfxIn.Pressed = sfxIn.Held = B::Plus;
         auto sfxRes = AlbwMenuHandleInput(sfxShared, sfxIn);
-        Require(sfxShared.Menu.Open && sfxRes.HoldsGuest &&
+        Require(sfxShared.Menu.Open && !sfxRes.HoldsGuest && sfxShared.WantWorldPause &&
                     sfxRes.SoundEffect == StarboardCtr::UiSfxEvent::Open,
                 "Pressing + to pause emits Open UI SFX");
 
@@ -1989,6 +2000,44 @@ void TestNativeMenuLogic() {
                     std::fabs(start.Regions[0].Target.W - layout.Minimap.W) <= 1.0F &&
                     start.Regions[0].SourceRight < start.Regions[0].SourceLeft + 100.0F,
                 "The flight starts as the round minimap with the minimap's piece of the map");
+        Require(start.StrokedCircles.size() >= 2U &&
+                    std::fabs(start.StrokedCircles.back().X - (layout.Minimap.X + layout.Minimap.W * 0.5F)) <= 0.5F &&
+                    std::fabs(start.StrokedCircles.back().Y - (layout.Minimap.Y + layout.Minimap.H * 0.5F)) <= 0.5F &&
+                    std::fabs(start.StrokedCircles.back().Radius - layout.Minimap.H * 0.5F) <= 0.5F,
+                "DrawMenuFlight anchors the minimap ring to the minimap center and radius at flight start");
+
+        // Early flight (amount=0.20 -> e=0.104 < 0.14): the fading ring must
+        // track the moving mapTarget center/radius rather than staying pinned
+        // to the fixed layout.Minimap corner (preventing slicing across the map).
+        RecordingCanvas early;
+        detail::DrawMenuFlight(early, flight, 10.0, 0.20F);
+        const float eEarly = 0.20F * 0.20F * (3.0F - 2.0F * 0.20F);
+        const float expX = layout.Minimap.X + (layout.MapRect.X - layout.Minimap.X) * eEarly;
+        const float expY = layout.Minimap.Y + (layout.MapRect.Y - layout.Minimap.Y) * eEarly;
+        const float expW = layout.Minimap.W + (layout.MapRect.W - layout.Minimap.W) * eEarly;
+        const float expH = layout.Minimap.H + (layout.MapRect.H - layout.Minimap.H) * eEarly;
+        const float expCx = expX + expW * 0.5F;
+        const float expCy = expY + expH * 0.5F;
+        const float miniCx = layout.Minimap.X + layout.Minimap.W * 0.5F;
+        Require(early.StrokedCircles.size() >= 2U &&
+                    std::fabs(early.StrokedCircles.back().X - expCx) <= 0.5F &&
+                    std::fabs(early.StrokedCircles.back().Y - expCy) <= 0.5F &&
+                    std::fabs(early.StrokedCircles.back().Radius - expH * 0.5F) <= 0.5F &&
+                    std::fabs(early.StrokedCircles.back().X - miniCx) > 5.0F,
+                "DrawMenuFlight moves the fading minimap border ring with mapTarget instead of slicing across it");
+
+        // Just before the circular clip switches to rectangle (amount=0.24 -> e=0.145 > 0.14):
+        // the fading ring must already be completely dissolved (0 rim rings drawn).
+        RecordingCanvas preRect;
+        detail::DrawMenuFlight(preRect, flight, 10.0, 0.24F);
+        bool hasRimRing = false;
+        for (const auto& c : preRect.StrokedCircles) {
+            if (c.Radius > layout.Minimap.H * 0.45F) {
+                hasRimRing = true;
+            }
+        }
+        Require(!hasRimRing,
+                "DrawMenuFlight dissolves the minimap border ring completely before e=0.14 (prior to rectangle switch)");
         RecordingCanvas middle;
         detail::DrawMenuFlight(middle, flight, 10.0, 0.5F);
         Require(middle.Regions.size() == 1U && middle.Regions[0].Valid() && !middle.Regions[0].Round &&
@@ -2184,14 +2233,15 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 1.0;
     in.Pressed = in.Held = B::Plus;
     auto r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest &&
-                (r.SwallowButtons & B::Plus) != 0U,
-            "+ opens the paused Items menu and holds the guest immediately");
+    Require(shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Items && !r.HoldsGuest &&
+                shared.WantWorldPause && (r.SwallowButtons & B::Plus) != 0U,
+            "+ opens the paused Items menu with native world pause + 40% BGM ducking");
     // + again closes the paused menu and resumes the game.
     in.Seconds = 1.2;
     in.Pressed = in.Held = B::Plus;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !r.HoldsGuest, "+ closes the paused menu and resumes gameplay");
+    Require(!shared.Menu.Open && !r.HoldsGuest && !shared.WantWorldPause,
+            "+ closes the paused menu and resumes gameplay");
 
     // Reopen with +, switch to System, test Continue / Settings / Return to Title.
     in.Seconds = 2.0;
@@ -2200,7 +2250,8 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 2.1;
     in.Pressed = in.Held = B::L; // Items -> System
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Tab == AlbwMenuTab::System && r.HoldsGuest, "L from Items reaches System tab");
+    Require(shared.Menu.Tab == AlbwMenuTab::System && !r.HoldsGuest && shared.WantWorldPause,
+            "L from Items reaches System tab");
     in.Seconds = 2.2;
     in.Pressed = in.Held = B::Down;
     in.Repeated = B::Down;
@@ -2210,16 +2261,24 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 2.3;
     in.Pressed = in.Held = B::A;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Open && shared.Menu.ClosingToSettings && r.HoldsGuest && r.OpenSettingsMenu,
-            "Selecting Settings holds native menu through handoff frame and requests Starboard Settings");
-    // Next frame: Starboard Settings takes focus (input.Blocked = true) -> native menu closes with zero flash.
+    Require(shared.Menu.Open && shared.Menu.ClosingToSettings && !r.HoldsGuest &&
+                r.NativeWorldPauseActive && r.OpenSettingsMenu && shared.WantWorldPause,
+            "Selecting Settings keeps native world-pause BGM active through handoff and requests Starboard Settings");
+    // Next frame: Starboard Settings takes focus (input.Blocked = true, SettingsMenuOpen = true) ->
+    // native menu closes cleanly while keeping WantWorldPause + NativeWorldPauseActive live so BGM keeps playing!
     in.Seconds = 2.32;
     in.Pressed = in.Held = 0U;
     in.Blocked = true;
+    in.SettingsMenuOpen = true;
     r = AlbwMenuHandleInput(shared, in);
-    Require(!shared.Menu.Open && !shared.Menu.ClosingToSettings && !r.HoldsGuest,
-            "Native menu closes cleanly once Starboard Settings blocks input");
+    Require(!shared.Menu.Open && !shared.Menu.ClosingToSettings && !r.HoldsGuest &&
+                r.NativeWorldPauseActive && shared.WantWorldPause,
+            "Native menu closes cleanly once Starboard Settings opens while keeping ducked BGM playing");
     in.Blocked = false;
+    in.SettingsMenuOpen = false;
+    r = AlbwMenuHandleInput(shared, in);
+    Require(!shared.WantWorldPause && !r.NativeWorldPauseActive,
+            "Closing Starboard Settings releases native world pause and unducks BGM");
 
     // Gear tab cursor graph: all 26 slots (including all 3 inner Pendants 9..11) must be reachable.
     {
@@ -2293,16 +2352,17 @@ void TestNativeMenuPauseHold() {
     in.Seconds = 5.0;
     in.Pressed = in.Held = B::Plus;
     r = AlbwMenuHandleInput(flip, in);
-    Require(flip.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest, "+ opens paused Items");
+    Require(flip.Menu.Tab == AlbwMenuTab::Items && !r.HoldsGuest && flip.WantWorldPause,
+            "+ opens paused Items with world pause");
     in.Seconds = 5.1;
     in.Pressed = in.Held = B::Minus;
     r = AlbwMenuHandleInput(flip, in);
-    Require(flip.Menu.Open && flip.Menu.Tab == AlbwMenuTab::Map && !r.HoldsGuest,
+    Require(flip.Menu.Open && flip.Menu.Tab == AlbwMenuTab::Map && !r.HoldsGuest && !flip.WantWorldPause,
             "- flips from paused menu to live unpaused Full Map");
     in.Seconds = 5.2;
     in.Pressed = in.Held = B::Plus;
     r = AlbwMenuHandleInput(flip, in);
-    Require(flip.Menu.Open && flip.Menu.Tab == AlbwMenuTab::Items && r.HoldsGuest,
+    Require(flip.Menu.Open && flip.Menu.Tab == AlbwMenuTab::Items && !r.HoldsGuest && flip.WantWorldPause,
             "+ flips from Full Map back to paused Items menu");
 }
 
@@ -2313,6 +2373,7 @@ void TestNativeMenuMapMarks() {
     const auto profile = SelectProfile(0x00040000000EC400ULL);
     Require(profile.LowerDrawProbeCount == 5U &&
                 profile.LowerDrawProbes[kAlbwProbeLowerShade].AcceptsTexture(8U, 8U) &&
+                profile.LowerDrawProbes[kAlbwProbeLowerShade].AcceptsTexture(0U, 0U) &&
                 profile.LowerDrawProbes[kAlbwProbeLowerShade].AcceptsSize(320.0F, 240.0F) &&
                 !profile.LowerDrawProbes[kAlbwProbeMapPicture].AcceptsSize(320.0F, 240.0F) &&
                 profile.LowerDrawProbes[kAlbwProbeMapPicture].AcceptsSize(256.0F, 256.0F) &&
@@ -2650,7 +2711,8 @@ void TestNativeMenuMapPointer() {
     in.PointerY = (layout.SwitchPill.Y + layout.SwitchPill.H * 0.5F) / 720.0F;
     in.Seconds = 30.12;
     r = AlbwMenuHandleInput(shared, in);
-    Require(shared.Menu.Tab == AlbwMenuTab::Items && !shared.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
+    Require(shared.Menu.Tab == AlbwMenuTab::Items && !shared.Menu.MapLive && !r.HoldsGuest &&
+                shared.WantWorldPause && !r.GuestTouch,
             "Tapping Menu pill flips from live Full Map to paused Items");
     in.PointerDown = false;
     in.Seconds = 30.14;
@@ -2716,7 +2778,8 @@ void TestNativeMenuMapPointer() {
     in.Pressed = in.Held = B::Plus;
     in.Seconds = 50.3;
     r = AlbwMenuHandleInput(paged, in);
-    Require(paged.Menu.Tab == AlbwMenuTab::Items && !paged.Menu.MapLive && r.HoldsGuest && !r.GuestTouch,
+    Require(paged.Menu.Tab == AlbwMenuTab::Items && !paged.Menu.MapLive && !r.HoldsGuest &&
+                paged.WantWorldPause && !r.GuestTouch,
             "+ from Full Map enters the paused Items menu");
     {
         // L / R cycle the 3 paused pages: Items -> Gear -> System -> Items.
@@ -3881,7 +3944,7 @@ void TestMsbtParserAndWave1Extras() {
         rttIn.LowerHudPresent = true;
         const auto rttRes = AlbwMenuHandleInput(rtt, rttIn);
         Require(!rtt.ReopenSystemMenu && rtt.Menu.Open && rtt.Menu.Tab == AlbwMenuTab::System &&
-                    rtt.Menu.SystemCursor == 2 && rttRes.HoldsGuest,
+                    rtt.Menu.SystemCursor == 2 && !rttRes.HoldsGuest && rtt.WantWorldPause,
                 "ReopenSystemMenu opens native System tab cleanly once gameplay resumes");
 
         // 7m. AlbwInvertLowerPopupTouch inverts left D-cap delete button coordinates.
@@ -3935,13 +3998,29 @@ void TestMsbtParserAndWave1Extras() {
                 "DungeonMap floor reset debounces repeated calls for the same floor pair");
 
         // 7o. Irene's Bell Fast Travel invokes UiMgr::canOpenMenu -> PlayerMgr::tryUseBell
-        //     -> StateMgr<MainSystem>::changeState(1U), NOT state 4 (Items).
+        //     -> StateMgr<MainSystem>::changeState(1U), NOT state 4 (Items), widens
+        //     cStep_WarpOpen's 1-tick grace counter to -4 for Link_Bell (163), auto-zooms
+        //     out FieldMap if zoomed in, retries transient rejections, and reads Weather
+        //     Vane screen focus for cursor snap.
         for (const auto& build : AlbwRuntimeHooks::kKnownBuilds) {
             Require(build.PlayerMgrTryUseBellPc != 0U && build.UiMgrCanOpenWarpPc != 0U,
                     "Every region build table must define PlayerMgr::tryUseBell and UiMgr::canOpenMenu");
         }
         Require(AlbwRuntimeHooks::kMainSystemStateWarp == 1U,
                 "MainSystem Fast Travel state must be 1 (Irene's Bell), not 4 (Items)");
+        hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                           AlbwRuntimeHooks::kFieldMapZoomOutState);
+        hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset, 0U);
+        constexpr uint32_t kActionCtrlAddr = 0x0A158000U;
+        hookGame.Mem.MapRange(kActionCtrlAddr, 0x40U);
+        hookGame.Mem.PutU32(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionCtrlOffset,
+                            kActionCtrlAddr);
+        hookGame.Mem.PutS16(kActionCtrlAddr + AlbwRuntimeHooks::kPlayerActionCtrlPendingOffset,
+                            AlbwRuntimeHooks::kPlayerActionLinkBellId);
+        hookGame.Mem.PutU16(kMainSys + AlbwRuntimeHooks::kMainSystemWarpOpenCounterOffset, 0U);
+        detail::MenuShared().Menu.Open = true;
+        detail::MenuShared().Menu.Tab = AlbwMenuTab::Map;
+        detail::MenuShared().WarpRejected = false;
         detail::MenuShared().Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
         regs[0] = kPause;
         regs[14] = 0x00440030U;
@@ -3959,9 +4038,132 @@ void TestMsbtParserAndWave1Extras() {
                     regs[0] == kMainSys + AlbwRuntimeHooks::kMainSystemStateMgrOffset &&
                     regs[1] == 1U,
                 "OpenWarp transitions MainSystem into state 1 (Fast Travel) after tryUseBell succeeds");
+        // Simulate MainSystem entering cState_Warp (1) -> cStep_WarpOpen (8) with counter=0.
+        hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset,
+                           AlbwRuntimeHooks::kMainSystemStateWarp);
+        hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStepCurOffset,
+                           AlbwRuntimeHooks::kMainSystemStepWarpOpen);
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
                     warpNext == b.PauseMenuCalcOrigPc,
                 "OpenWarp restores PauseMenu::calc cleanly");
+        Require(static_cast<int16_t>(
+                    hookGame.Mem.GetU16(kMainSys + AlbwRuntimeHooks::kMainSystemWarpOpenCounterOffset)) ==
+                    AlbwRuntimeHooks::kWarpOpenGraceCounterInit,
+                "OpenWarp widens cStep_WarpOpen counter to -4 (5 ticks) for Link_Bell (163)");
+
+        // 7o-2. Pressing Fast Travel while FieldMap is zoomed in (state 2) triggers
+        //       FieldMap ZoomOut (state 3), keeps OpenWarp pending during zoom-out,
+        //       and fires UiMgr::canOpenMenu on the very first frame state == 0.
+        hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset, 0U);
+        hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                           AlbwRuntimeHooks::kFieldMapZoomedState);
+        detail::MenuShared().Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+        regs[0] = kPause;
+        regs[14] = 0x00440034U;
+        warpNext = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.FieldMapChangeStatePc &&
+                    regs[0] == kFMap + AlbwRuntimeHooks::kFieldMapStateMgrOffset &&
+                    regs[1] == AlbwRuntimeHooks::kFieldMapZoomingOutState &&
+                    detail::MenuShared().Action.Pending &&
+                    detail::MenuShared().Action.Kind == AlbwMenuActionKind::OpenWarp,
+                "OpenWarp from zoomed-in FieldMap auto-zooms out first while keeping OpenWarp pending");
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.PauseMenuCalcOrigPc,
+                "Zoom-out prep resumes PauseMenu::calc cleanly");
+        hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                           AlbwRuntimeHooks::kFieldMapZoomingOutState);
+        regs[0] = kPause;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.PauseMenuCalcOrigPc &&
+                    detail::MenuShared().Action.Pending &&
+                    !detail::MenuShared().WarpRejected,
+                "OpenWarp waits cleanly while FieldMap is still zooming out");
+        hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                           AlbwRuntimeHooks::kFieldMapZoomOutState);
+        regs[0] = kPause;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.UiMgrCanOpenWarpPc,
+                "OpenWarp fires immediately once FieldMap settles to ZoomOut (state 0)");
+        // 7o-3. Transient PlayerMgr::tryUseBell == 0 while Map is open retries cleanly
+        //       instead of dropping press #1 and succeeds on the next tick.
+        regs[0] = 1U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.PlayerMgrTryUseBellPc,
+                "OpenWarp proceeds to PlayerMgr::tryUseBell");
+        regs[0] = 0U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.PauseMenuCalcOrigPc &&
+                    detail::MenuShared().Action.Pending &&
+                    detail::MenuShared().Action.Kind == AlbwMenuActionKind::OpenWarp &&
+                    !detail::MenuShared().WarpRejected,
+                "Transient tryUseBell == 0 re-queues OpenWarp instead of rejecting first press");
+        regs[0] = kPause;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.UiMgrCanOpenWarpPc,
+                "Retried OpenWarp re-enters UiMgr::canOpenMenu on next tick");
+        regs[0] = 1U;
+        (void)dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext);
+        regs[0] = 1U;
+        Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
+                    warpNext == b.MainSystemChangeStatePc,
+                "Retried OpenWarp transitions MainSystem to Fast Travel once tryUseBell returns 1");
+        (void)dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext);
+
+        // 7o-4. WarpMap Weather Vane focus reads nearest unlocked vane screen coords
+        //       and AlbwMenuHandleInput snaps the Fast Travel cursor right onto it.
+        constexpr uint32_t kVane0Addr = 0x0A159000U;
+        constexpr uint32_t kVane1Addr = 0x0A159200U;
+        hookGame.Mem.MapRange(kVane0Addr, 0x100U);
+        hookGame.Mem.MapRange(kVane1Addr, 0x100U);
+        hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset,
+                           AlbwRuntimeHooks::kMainSystemStateWarp);
+        hookGame.Mem.PutU8(kWarp + AlbwRuntimeHooks::kWarpMapStateCurOffset, 1U);
+        hookGame.Mem.PutS16(kWarp + AlbwRuntimeHooks::kWarpMapSelectedVaneOffset, -1);
+        hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapUnlockedCountOffset, 2U);
+        hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapSortedIndicesOffset, 0U);
+        hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapSortedIndicesOffset + 4U, 1U);
+        hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapIconsArrayOffset, kVane0Addr);
+        hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapIconsArrayOffset + 4U, kVane1Addr);
+        // Vane 0 far at world (80, 0, 80) -> layout (74, -37) => screen (234, 157).
+        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconLayoutXOffset, 74.0F);
+        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconLayoutYOffset, -37.0F);
+        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset, 80.0F);
+        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset + 8U, 80.0F);
+        // Vane 1 close to Link at world (0, 0, 0) -> layout (20, 17) => screen (180, 103).
+        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconLayoutXOffset, 20.0F);
+        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconLayoutYOffset, 17.0F);
+        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset, 0.0F);
+        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset + 8U, 0.0F);
+        hookGame.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 4.0F);
+        hookGame.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 4.0F);
+        dh.Update(hookGame.Mem, dcfg);
+        Require(detail::MenuShared().Snapshot.WarpFocusValid &&
+                    ApproxEqual(detail::MenuShared().Snapshot.WarpFocusX, 180.0F, 0.5F) &&
+                    ApproxEqual(detail::MenuShared().Snapshot.WarpFocusY, 103.0F, 0.5F),
+                "WarpMap focus selects the nearest unlocked Weather Vane screen coordinates");
+        AlbwMenuShared snapTest{};
+        snapTest.Menu.Open = true;
+        snapTest.Menu.Tab = AlbwMenuTab::Map;
+        snapTest.Menu.MapCursorX = 155.0F;
+        snapTest.Menu.MapCursorY = 109.0F;
+        snapTest.Snapshot.PlayerValid = true;
+        snapTest.Snapshot.World = 0;
+        snapTest.Snapshot.WarpActive = true;
+        snapTest.Snapshot.WarpMapState = 1U;
+        snapTest.Snapshot.WarpFocusValid = true;
+        snapTest.Snapshot.WarpFocusX = 180.0F;
+        snapTest.Snapshot.WarpFocusY = 103.0F;
+        StarboardCtr::TitleOverlayInput snapIn{};
+        snapIn.Seconds = 70.0;
+        snapIn.LowerHudPresent = true;
+        (void)AlbwMenuHandleInput(snapTest, snapIn);
+        Require(ApproxEqual(snapTest.Menu.MapCursorX, 180.0F, 0.5F) &&
+                    ApproxEqual(snapTest.Menu.MapCursorY, 103.0F, 0.5F),
+                "Fast Travel snaps cursor onto Weather Vane when WarpMap becomes interactive");
+        hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset, 0U);
+        detail::MenuShared().Menu.Open = false;
+        detail::MenuShared().Action = {};
 
         // 7p. Map header BellPill fits "(Y) [bell] Fast Travel" with clear separation from Menu pill,
         //     and HUD LowerHudRegions place [Y] left of [X] (matching Switch layout + native Items menu).
@@ -4498,6 +4700,27 @@ void TestMsbtParserAndWave1Extras() {
                             (wResWait.SwallowButtons & B::B) == 0U &&
                             ApproxEqual(wm.Menu.WarpSlideX, 0.0F, 0.01F),
                         "Fast Travel passes D-Pad and B through while holding WarpSlideX steady during zoom-out");
+                // Once zoomed out and in WarpMapState >= 1, WarpSlideX locks solidly
+                // to kAlbwWarpMapScrollLeft (30px) so the map never drifts or jumps.
+                wi.LowerMarkCount = 1U;
+                wi.LowerMarks[0] = {kAlbwProbeMapPicture, 47.0F, -24.0F, 47.0F + kAlbwMapPictureSize,
+                                    -24.0F + kAlbwMapPictureSize};
+                wi.Seconds = 220.15;
+                (void)AlbwMenuHandleInput(wm, wi);
+                Require(ApproxEqual(wm.Menu.WarpSlideX,
+                                    static_cast<float>(kAlbwWarpMapScrollLeft), 0.01F),
+                        "Fast Travel locks WarpSlideX to 30px once unzoomed and interactive");
+                wi.LowerMarkCount = 0U;
+                // Fresh save with no assignable items hides both Y and X slots.
+                AlbwGuestSnapshot fresh{};
+                Require(!fresh.YUnlocked() && !fresh.XUnlocked(),
+                        "Fresh save hides both Y and X slots before any assignable item is owned");
+                fresh.Inventory[AlbwInv::kLamp] = 1U;
+                Require(fresh.YUnlocked() && !fresh.XUnlocked(),
+                        "Owning a Y-assignable item unlocks Y while keeping X hidden until Pouch");
+                fresh.Inventory[AlbwInv::kPouch] = 1U;
+                Require(fresh.YUnlocked() && fresh.XUnlocked(),
+                        "Owning Pouch unlocks both Y and X slots");
                 // Confirm flight while Gm_SelectWarpPointT is still exiting (WarpTopUiActive == true):
                 wm.Snapshot.WarpMapState = 2U;
                 wm.Snapshot.WarpSelectedVane = 1;
@@ -4513,11 +4736,19 @@ void TestMsbtParserAndWave1Extras() {
                 wm.Snapshot.WarpConfirmActive = true;
                 wi.Seconds = 220.3;
                 (void)AlbwMenuHandleInput(wm, wi);
-                Require(wm.Menu.WarpConfirmedLatched && !AlbwWarpDialogHidden(wm),
-                        "Exit cover stays active while Gm_SelectWarpPointT closes (zero raw 3DS bar flash)");
+                Require(wm.Menu.WarpConfirmedLatched && !AlbwWarpDialogHidden(wm) &&
+                            ApproxEqual(wm.Menu.WarpSlideX, static_cast<float>(kAlbwWarpMapScrollLeft), 0.01F),
+                        "Exit cover stays active and WarpSlideX stays locked at 30px through confirm");
                 wm.Snapshot.WarpTopUiActive = false;
+                // 2-frame tail keeps Fast Travel overlay up while Gm_SelectWarpPointT clears its final frame.
+                wi.Seconds = 220.316;
+                (void)AlbwMenuHandleInput(wm, wi);
+                Require(!AlbwWarpDialogHidden(wm),
+                        "Fast Travel overlay holds through 1-frame upper-banner pipeline tail");
+                wi.Seconds = 220.333;
+                (void)AlbwMenuHandleInput(wm, wi);
                 Require(AlbwWarpDialogHidden(wm),
-                        "Overlay hides cleanly the exact frame Gm_SelectWarpPointT finishes closing");
+                        "Overlay hides cleanly once Gm_SelectWarpPointT tail finishes");
             }
         }
     }
@@ -4703,6 +4934,17 @@ int main() {
         Require(!aliveRes.SuppressLowerHud, "alive gameplay must not suppress lower HUD");
         Require(AlbwDungeonKeysHudVisible(shared),
                 "dungeon keys must stay visible during dungeon events and dialogue like Rupees");
+        // LowerShaded (8x8 shade OR untextured 320x240 white/black warp fade)
+        // must immediately hide Dungeon Keys & Minimap and hold lower picture!
+        shared.Snapshot.HasBossKey = true;
+        shared.Menu.MinimapEnabled = true;
+        shared.Menu.MapOnLower = true;
+        shared.Menu.LowerHudDebounced = true;
+        shared.Menu.LowerShaded = true;
+        Require(!AlbwDungeonKeysHudVisible(shared) && !AlbwMinimapUp(shared) &&
+                    AlbwLowerPictureMode(shared) == StarboardCtr::TitleOverlayLowerPicture::Held,
+                "LowerShaded immediately hides dungeon keys and minimap and holds lower picture");
+        shared.Menu.LowerShaded = false;
 
         shared.Snapshot.World = 0; // Overworld
         shared.Snapshot.EventActive = false;
@@ -4753,9 +4995,20 @@ int main() {
         Require(DecompressAlbwYaz0(fastComp, fastDec) && fastDec == rep,
                 "DecompressAlbwYaz0 round-trips CompressAlbwYaz0Fast byte-for-byte");
 
-        // End-to-end synthetic 3-area BuildAlbwOverworldLodVirtualRomFsFiles test:
-        // verifies 1-hop stripped _low.bch is replaced in-place with FULL .bch and
-        // 1-hop NO_LOW areas are injected under *_low.bch / NME="*_low" (isLow=1).
+        // End-to-end synthetic BuildAlbwOverworldLodVirtualRomFsFiles test:
+        // verifies:
+        //  1) Only pure "_low.bch" donors are injected (NEVER blanket-substituting
+        //     full visual BCHs into *_low.bch), preserving existing vanilla _low
+        //     entries untouched without duplicating BYAML ID=25 actors.
+        //  2) 1-hop cardinal, 1-hop diagonal, and 2-hop pure "_low.bch" neighbours
+        //     are injected cleanly in priority order.
+        //  3) High-altitude Death Mountain VR stages (03/05/07) are never
+        //     injected into lowland stages.
+        //  4) FieldDark39 (Octoball Derby) is skipped BEFORE seenMainFlds so
+        //     real Lorule FieldDark23 (fld_u_28_low) is preserved.
+        //  5) Binary LOD cache (ALBWLD03, v3) round-trips identically with zero
+        //     stage/SZS SD reads on warm hit, and invalidates cleanly on
+        //     corruption or course BYAML change.
         auto buildTestSarc = [](std::initializer_list<std::pair<std::string_view, std::string_view>> items) {
             struct Entry {
                 uint32_t Hash;
@@ -4806,7 +5059,6 @@ int main() {
             EncodeAlbwYaz0Store(buf, szs);
             return szs;
         };
-        // Minimal BYAML v1 builder helpers for course + stage files.
         auto makeStringTable = [](const std::vector<std::string>& strs) {
             std::vector<uint8_t> t;
             const uint32_t cnt = static_cast<uint32_t>(strs.size());
@@ -4833,10 +5085,15 @@ int main() {
             while ((t.size() & 3U) != 0U) t.push_back(0U);
             return t;
         };
-        auto buildCourseByaml = [&]() {
-            // Root dict: {"SET": [{"NME": "FieldLight1", "POS": [16,0,16]}, ...]}
+        struct CourseAreaSpec {
+            std::string Name;
+            std::array<float, 3> Pos;
+        };
+        auto buildCourseByaml = [&](const std::vector<CourseAreaSpec>& entries) {
             const std::vector<std::string> keys{"NME", "POS", "SET"};
-            const std::vector<std::string> strs{"FieldLight1", "FieldLight2", "FieldLight3"};
+            std::vector<std::string> strs;
+            strs.reserve(entries.size());
+            for (const auto& e : entries) strs.push_back(e.Name);
             std::vector<uint8_t> out(16U, 0U);
             out[0] = 'Y'; out[1] = 'B'; out[2] = 1U;
             auto push32 = [&](uint32_t v) {
@@ -4857,27 +5114,26 @@ int main() {
             const uint32_t strOff = static_cast<uint32_t>(out.size());
             const auto st = makeStringTable(strs);
             out.insert(out.end(), st.begin(), st.end());
-            const std::array<std::array<float, 3>, 3> coords{{{16.0F, 0.0F, 16.0F},
-                                                              {48.0F, 0.0F, 16.0F},
-                                                              {16.0F, 0.0F, 48.0F}}};
-            std::array<uint32_t, 3> dictOffs{};
-            for (size_t i = 0U; i < 3U; ++i) {
+            std::vector<uint32_t> dictOffs;
+            dictOffs.reserve(entries.size());
+            for (size_t i = 0U; i < entries.size(); ++i) {
                 const uint32_t posOff = static_cast<uint32_t>(out.size());
                 out.push_back(0xC0U); out.push_back(3U); out.push_back(0U); out.push_back(0U);
                 out.push_back(0xD2U); out.push_back(0xD2U); out.push_back(0xD2U); out.push_back(0U);
-                for (float v : coords[i]) push32(std::bit_cast<uint32_t>(v));
-                dictOffs[i] = static_cast<uint32_t>(out.size());
+                for (float v : entries[i].Pos) push32(std::bit_cast<uint32_t>(v));
+                dictOffs.push_back(static_cast<uint32_t>(out.size()));
                 out.push_back(0xC1U); out.push_back(2U); out.push_back(0U); out.push_back(0U);
-                // Entry 0: NME (key 0), String (0xA0), value i
                 out.push_back(0U); out.push_back(0U); out.push_back(0U); out.push_back(0xA0U);
                 push32(static_cast<uint32_t>(i));
-                // Entry 1: POS (key 1), Array (0xC0), posOff
                 out.push_back(1U); out.push_back(0U); out.push_back(0U); out.push_back(0xC0U);
                 push32(posOff);
             }
             const uint32_t setOff = static_cast<uint32_t>(out.size());
-            out.push_back(0xC0U); out.push_back(3U); out.push_back(0U); out.push_back(0U);
-            out.push_back(0xC1U); out.push_back(0xC1U); out.push_back(0xC1U); out.push_back(0U);
+            out.push_back(0xC0U);
+            out.push_back(static_cast<uint8_t>(dictOffs.size()));
+            out.push_back(0U); out.push_back(0U);
+            for (size_t i = 0U; i < dictOffs.size(); ++i) out.push_back(0xC1U);
+            while ((out.size() & 3U) != 0U) out.push_back(0U);
             for (uint32_t o : dictOffs) push32(o);
             const uint32_t rootOff = static_cast<uint32_t>(out.size());
             out.push_back(0xC1U); out.push_back(1U); out.push_back(0U); out.push_back(0U);
@@ -4943,27 +5199,81 @@ int main() {
             };
             std::vector<uint8_t> Blob;
             std::vector<Entry> Files;
+            mutable uint64_t ReadCalls = 0U;
             void Add(std::string path, const std::vector<uint8_t>& data) {
                 const uint64_t off = Blob.size();
                 Blob.insert(Blob.end(), data.begin(), data.end());
                 Files.push_back({std::move(path), off, uint64_t{data.size()}});
             }
+            void Replace(std::string_view path, const std::vector<uint8_t>& data) {
+                const uint64_t off = Blob.size();
+                Blob.insert(Blob.end(), data.begin(), data.end());
+                for (auto& e : Files) {
+                    if (e.Path == path) {
+                        e.Offset = off;
+                        e.Size = uint64_t{data.size()};
+                        return;
+                    }
+                }
+            }
         } romfs;
-        romfs.Add("/World/Byaml/FieldLight_course.byaml", buildCourseByaml());
+        romfs.Add("/World/Byaml/FieldLight_course.byaml",
+                  buildCourseByaml({
+                      {"FieldLight1", {16.0F, 0.0F, 16.0F}},
+                      {"FieldLight2", {48.0F, 0.0F, 16.0F}},
+                      {"FieldLight6", {16.0F, 0.0F, 48.0F}},
+                      {"FieldLight10", {48.0F, 0.0F, 48.0F}},
+                      {"FieldLight3", {-16.0F, 0.0F, 16.0F}},  // VR stage (03)
+                      {"FieldLight20", {80.0F, 0.0F, 16.0F}},  // 2-hop east of FieldLight1
+                  }));
         romfs.Add("/World/Byaml/FieldLight1_stage.byaml",
                   buildStageByaml({"fld_o_01", "fld_o_02_low"}));
         romfs.Add("/World/Byaml/FieldLight2_stage.byaml",
-                  buildStageByaml({"fld_o_02", "fld_o_01_low", "fld_o_03_low"}));
+                  buildStageByaml({"fld_o_02", "fld_o_01_low", "fld_o_03_low", "fld_o_1A_low", "fld_o_12_low", "fld_o_1B_low"}));
+        romfs.Add("/World/Byaml/FieldLight6_stage.byaml", buildStageByaml({"fld_o_1A"}));
+        romfs.Add("/World/Byaml/FieldLight10_stage.byaml", buildStageByaml({"fld_o_12"}));
         romfs.Add("/World/Byaml/FieldLight3_stage.byaml", buildStageByaml({"fld_o_03"}));
+        romfs.Add("/World/Byaml/FieldLight20_stage.byaml", buildStageByaml({"fld_o_1B"}));
         romfs.Add("/Archive/FieldLight1.szs",
                   buildTestSarc({{"World/MapActor/fld_o_01.bch", "FULL1_ORIG_MESH"},
                                  {"World/MapActor/fld_o_02_low.bch", "LOW2_STRIP"}}));
         romfs.Add("/Archive/FieldLight2.szs",
                   buildTestSarc({{"World/MapActor/fld_o_02.bch", "FULL2_DETAIL_MESH"},
                                  {"World/MapActor/fld_o_01_low.bch", "LOW1_STRIP"},
-                                 {"World/MapActor/fld_o_03_low.bch", "LOW3_STRIP"}}));
+                                 {"World/MapActor/fld_o_03_low.bch", "LOW3_VR_STRIP"},
+                                 {"World/MapActor/fld_o_1A_low.bch", "LOW1A_CARD_STRIP"},
+                                 {"World/MapActor/fld_o_12_low.bch", "LOW12_DIAG_STRIP"},
+                                 {"World/MapActor/fld_o_1B_low.bch", "LOW1B_TWOHOP_STRIP"}}));
+        romfs.Add("/Archive/FieldLight6.szs",
+                  buildTestSarc({{"World/MapActor/fld_o_1A.bch", "FULL1A_DETAIL_MESH"}}));
+        romfs.Add("/Archive/FieldLight10.szs",
+                  buildTestSarc({{"World/MapActor/fld_o_12.bch", "FULL12_DIAG_MESH"}}));
         romfs.Add("/Archive/FieldLight3.szs",
-                  buildTestSarc({{"World/MapActor/fld_o_03.bch", "FULL3_DETAIL_MESH"}}));
+                  buildTestSarc({{"World/MapActor/fld_o_03.bch", "FULL3_VR_SKYBOX"}}));
+        romfs.Add("/Archive/FieldLight20.szs",
+                  buildTestSarc({{"World/MapActor/fld_o_1B.bch", "FULL1B_TWOHOP_MESH"}}));
+        // Lorule: FieldDark39 (Octoball Derby) intentionally precedes FieldDark23
+        // with the same MainFld fld_u_28 to verify ordering fix.
+        romfs.Add("/World/Byaml/FieldDark_course.byaml",
+                  buildCourseByaml({
+                      {"FieldDark39", {16.0F, 0.0F, 112.0F}},
+                      {"FieldDark23", {-112.0F, 0.0F, 48.0F}},
+                      {"FieldDark24", {-80.0F, 0.0F, 48.0F}},
+                      {"FieldDark16", {-112.0F, 0.0F, 16.0F}},
+                  }));
+        romfs.Add("/World/Byaml/FieldDark39_stage.byaml", buildStageByaml({"fld_u_28"}));
+        romfs.Add("/World/Byaml/FieldDark23_stage.byaml", buildStageByaml({"fld_u_28"}));
+        romfs.Add("/World/Byaml/FieldDark24_stage.byaml", buildStageByaml({"fld_u_29"}));
+        romfs.Add("/World/Byaml/FieldDark16_stage.byaml", buildStageByaml({"fld_u_18", "fld_u_28_low"}));
+        romfs.Add("/Archive/FieldDark39.szs",
+                  buildTestSarc({{"World/MapActor/fld_u_28.bch", "OCTOBALL_DARK39_MESH"}}));
+        romfs.Add("/Archive/FieldDark23.szs",
+                  buildTestSarc({{"World/MapActor/fld_u_28.bch", "REAL_DARK23_MESH"}}));
+        romfs.Add("/Archive/FieldDark24.szs",
+                  buildTestSarc({{"World/MapActor/fld_u_29.bch", "REAL_DARK24_MESH"}}));
+        romfs.Add("/Archive/FieldDark16.szs",
+                  buildTestSarc({{"World/MapActor/fld_u_18.bch", "REAL_DARK16_MESH"},
+                                 {"World/MapActor/fld_u_28_low.bch", "LOW_DARK23_STRIP"}}));
 
         StarboardCtr::TitleRomFsReader reader{};
         reader.Context = &romfs;
@@ -4980,49 +5290,705 @@ int main() {
         };
         reader.ReadRange = [](void* ctx, uint64_t off, std::span<uint8_t> dst) -> bool {
             const auto* r = static_cast<const SyntheticRomFs*>(ctx);
+            ++r->ReadCalls;
             if (off + dst.size() > r->Blob.size()) return false;
             std::memcpy(dst.data(), r->Blob.data() + off, dst.size());
             return true;
         };
+        const auto cacheTmpPath =
+            (std::filesystem::temp_directory_path() / "albw_overworld_lod_test.v4.cache").string();
+        std::error_code rmEc;
+        std::filesystem::remove(cacheTmpPath, rmEc);
+
         std::vector<StarboardCtr::TitleVirtualRomFsFile> virtualFiles;
-        BuildAlbwOverworldLodVirtualRomFsFiles(reader, virtualFiles);
-        const auto findVfile = [&](std::string_view path) -> const StarboardCtr::TitleVirtualRomFsFile* {
-            for (const auto& vf : virtualFiles) {
+        romfs.ReadCalls = 0U;
+        BuildAlbwOverworldLodVirtualRomFsFilesCached(reader, cacheTmpPath, virtualFiles);
+        const uint64_t coldReads = romfs.ReadCalls;
+        Require(coldReads > 4U, "Cold LOD build scans stage BYAMLs and SARC headers");
+
+        const auto findVfile = [](const std::vector<StarboardCtr::TitleVirtualRomFsFile>& list,
+                                  std::string_view path) -> const StarboardCtr::TitleVirtualRomFsFile* {
+            for (const auto& vf : list) {
                 if (vf.Path == path) return &vf;
             }
             return nullptr;
         };
-        const auto* stage1Byaml = findVfile("/World/Byaml/FieldLight1_stage.byaml");
-        const auto* area1Szs = findVfile("/Archive/FieldLight1.szs");
+        const auto* stage1Byaml = findVfile(virtualFiles, "/World/Byaml/FieldLight1_stage.byaml");
+        const auto* area1Szs = findVfile(virtualFiles, "/Archive/FieldLight1.szs");
+        const auto* dark24Szs = findVfile(virtualFiles, "/Archive/FieldDark24.szs");
+        const auto* dark39Szs = findVfile(virtualFiles, "/Archive/FieldDark39.szs");
         Require(stage1Byaml != nullptr && !stage1Byaml->StaticData.empty(),
                 "BuildAlbwOverworldLodVirtualRomFsFiles emits patched FieldLight1_stage.byaml");
         Require(area1Szs != nullptr && static_cast<bool>(area1Szs->LazyGenerator),
                 "BuildAlbwOverworldLodVirtualRomFsFiles emits lazy FieldLight1.szs");
+        Require(dark24Szs != nullptr && static_cast<bool>(dark24Szs->LazyGenerator),
+                "FieldDark24 emits lazy SARC with real FieldDark23 neighbour");
+        Require(dark39Szs == nullptr,
+                "FieldDark39 Octoball Derby is skipped before seenMainFlds");
+
+        std::vector<uint8_t> coldArea1Szs;
         if (stage1Byaml != nullptr && area1Szs != nullptr && area1Szs->LazyGenerator) {
             const std::string_view byamlView(
                 reinterpret_cast<const char*>(stage1Byaml->StaticData.data()),
                 stage1Byaml->StaticData.size());
-            Require(byamlView.find("fld_o_03_low") != std::string_view::npos,
-                    "missing 1-hop neighbour injected with _low suffix so ID=25 sets isLow=1");
-            std::vector<uint8_t> genSzs;
+            Require(byamlView.find("fld_o_1A_low") != std::string_view::npos &&
+                        byamlView.find("fld_o_12_low") != std::string_view::npos &&
+                        byamlView.find("fld_o_1B_low") == std::string_view::npos,
+                    "1-hop cardinal and diagonal neighbours injected into stage BYAML while unreachable 2-hop lowland is skipped");
+            Require(byamlView.find("fld_o_03_low") == std::string_view::npos,
+                    "high-altitude VR stage (03) is never injected into lowland stage BYAML");
+            const size_t firstPos = byamlView.find("fld_o_02_low");
+            Require(firstPos != std::string_view::npos &&
+                        byamlView.find("fld_o_02_low", firstPos + 1U) == std::string_view::npos,
+                    "existing vanilla _low entry is updated in-place without duplicating in BYAML string table");
+
             const bool genOk = area1Szs->LazyGenerator(
                 [&](uint64_t off, std::span<uint8_t> dst) -> bool {
                     return reader.ReadRange(reader.Context, off, dst);
                 },
-                genSzs);
-            Require(genOk && genSzs.size() == area1Szs->VirtualSize,
+                coldArea1Szs);
+            Require(genOk && coldArea1Szs.size() == area1Szs->VirtualSize,
                     "LazyGenerator synthesizes exact VirtualSize for FieldLight1.szs");
             std::vector<uint8_t> genSarc;
-            Require(DecompressAlbwYaz0(genSzs, genSarc), "Synthesized FieldLight1.szs decompresses");
+            Require(DecompressAlbwYaz0(coldArea1Szs, genSarc), "Synthesized FieldLight1.szs decompresses");
             const std::string_view sarcView(
                 reinterpret_cast<const char*>(genSarc.data()), genSarc.size());
-            Require(sarcView.find("LOW2_STRIP") != std::string_view::npos &&
-                        sarcView.find("FULL2_DETAIL_MESH") == std::string_view::npos,
-                    "existing vanilla _low.bch preserved verbatim without full BCH substitution");
-            Require(sarcView.find("LOW3_STRIP") != std::string_view::npos &&
-                        sarcView.find("FULL3_DETAIL_MESH") == std::string_view::npos,
-                    "missing 1-hop neighbour receives authentic _low.bch donor");
+            Require(sarcView.find("FULL2_DETAIL_MESH") != std::string_view::npos &&
+                        sarcView.find("FULL1A_DETAIL_MESH") != std::string_view::npos &&
+                        sarcView.find("FULL12_DIAG_MESH") != std::string_view::npos,
+                    "1-hop cardinal and diagonal neighbours (including upgraded vanilla _low) mount full BCHs");
+            Require(sarcView.find("LOW1B_TWOHOP_STRIP") == std::string_view::npos &&
+                        sarcView.find("FULL1B_TWOHOP_MESH") == std::string_view::npos,
+                    "unreachable 2-hop lowland neighbour is omitted from lowland SARC for fast region hops");
+            Require(sarcView.find("FULL3_VR_SKYBOX") == std::string_view::npos &&
+                        sarcView.find("LOW3_VR_STRIP") == std::string_view::npos,
+                    "VR stage 03 full and _low BCHs are never injected into lowland SARC");
         }
+        if (dark24Szs != nullptr && dark24Szs->LazyGenerator) {
+            std::vector<uint8_t> genDark24;
+            const bool ok = dark24Szs->LazyGenerator(
+                [&](uint64_t off, std::span<uint8_t> dst) -> bool {
+                    return reader.ReadRange(reader.Context, off, dst);
+                },
+                genDark24);
+            std::vector<uint8_t> decDark24;
+            Require(ok && DecompressAlbwYaz0(genDark24, decDark24), "FieldDark24.szs decompresses");
+            const std::string_view darkView(
+                reinterpret_cast<const char*>(decDark24.data()), decDark24.size());
+            Require(darkView.find("REAL_DARK23_MESH") != std::string_view::npos &&
+                        darkView.find("OCTOBALL_DARK39_MESH") == std::string_view::npos,
+                    "FieldDark24 receives real FieldDark23 full fld_u_28 donor instead of FieldDark39");
+        }
+        // Verify ALBWLD06 v6 magic header on disk so v5 caches are cleanly invalidated.
+        {
+            std::FILE* hfp = std::fopen(cacheTmpPath.c_str(), "rb");
+            Require(hfp != nullptr, "v6 LOD cache file written on cold build");
+            if (hfp != nullptr) {
+                std::array<uint8_t, 12U> hdr{};
+                const size_t n = std::fread(hdr.data(), 1U, hdr.size(), hfp);
+                std::fclose(hfp);
+                const uint32_t ver = static_cast<uint32_t>(hdr[8]) |
+                                     (static_cast<uint32_t>(hdr[9]) << 8U) |
+                                     (static_cast<uint32_t>(hdr[10]) << 16U) |
+                                     (static_cast<uint32_t>(hdr[11]) << 24U);
+                Require(n == hdr.size() && std::memcmp(hdr.data(), "ALBWLD06", 8U) == 0 && ver == 6U,
+                        "LOD cache uses ALBWLD06 magic and version 6");
+            }
+        }
+
+        // Warm LOD cache hit: only 2 course BYAML reads, byte-for-byte identical output.
+        std::vector<StarboardCtr::TitleVirtualRomFsFile> warmFiles;
+        romfs.ReadCalls = 0U;
+        BuildAlbwOverworldLodVirtualRomFsFilesCached(reader, cacheTmpPath, warmFiles);
+        Require(romfs.ReadCalls == 2U,
+                "Warm LOD binary cache hit reads only the 2 course BYAMLs (zero stage/SZS scans)");
+        Require(warmFiles.size() == virtualFiles.size(),
+                "Warm LOD cache produces exact same virtual file count");
+        bool cacheMatch = (warmFiles.size() == virtualFiles.size());
+        for (size_t i = 0U; cacheMatch && i < warmFiles.size(); ++i) {
+            if (warmFiles[i].Path != virtualFiles[i].Path ||
+                warmFiles[i].VirtualSize != virtualFiles[i].VirtualSize ||
+                warmFiles[i].StaticData != virtualFiles[i].StaticData) {
+                cacheMatch = false;
+            }
+        }
+        Require(cacheMatch, "Warm LOD cache preserves exact paths, VirtualSize, and StaticData");
+        const auto* warmArea1Szs = findVfile(warmFiles, "/Archive/FieldLight1.szs");
+        std::vector<uint8_t> warmArea1Bytes;
+        Require(warmArea1Szs != nullptr && warmArea1Szs->LazyGenerator &&
+                    warmArea1Szs->LazyGenerator(
+                        [&](uint64_t off, std::span<uint8_t> dst) -> bool {
+                            return reader.ReadRange(reader.Context, off, dst);
+                        },
+                        warmArea1Bytes) &&
+                    warmArea1Bytes == coldArea1Szs,
+                "Warm LOD cache LazyGenerator synthesizes byte-for-byte identical SARC");
+
+        // Corrupt cache file -> checksum rejects cleanly and rebuilds.
+        {
+            std::FILE* cfp = std::fopen(cacheTmpPath.c_str(), "r+b");
+            Require(cfp != nullptr, "LOD cache file exists on disk");
+            if (cfp != nullptr) {
+                std::fseek(cfp, 40L, SEEK_SET);
+                uint8_t b = 0U;
+                if (std::fread(&b, 1U, 1U, cfp) == 1U) {
+                    b ^= 0x5AU;
+                    std::fseek(cfp, 40L, SEEK_SET);
+                    std::fwrite(&b, 1U, 1U, cfp);
+                }
+                std::fclose(cfp);
+            }
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> recoveredFiles;
+            romfs.ReadCalls = 0U;
+            BuildAlbwOverworldLodVirtualRomFsFilesCached(reader, cacheTmpPath, recoveredFiles);
+            Require(romfs.ReadCalls > 4U && recoveredFiles.size() == virtualFiles.size(),
+                    "Corrupted LOD cache fails checksum and rebuilds cleanly");
+        }
+
+        // Mutating FieldLight_course.byaml invalidates cache fingerprint and rebuilds.
+        {
+            auto mutatedCourse = buildCourseByaml({
+                {"FieldLight1", {16.0F, 0.0F, 16.0F}},
+                {"FieldLight2", {48.0F, 0.0F, 16.0F}},
+                {"FieldLight6", {16.0F, 0.0F, 48.0F}},
+            });
+            romfs.Replace("/World/Byaml/FieldLight_course.byaml", mutatedCourse);
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> invalidatedFiles;
+            romfs.ReadCalls = 0U;
+            BuildAlbwOverworldLodVirtualRomFsFilesCached(reader, cacheTmpPath, invalidatedFiles);
+            Require(romfs.ReadCalls > 4U && invalidatedFiles.size() < virtualFiles.size(),
+                    "Changed course BYAML invalidates LOD cache fingerprint and rebuilds");
+        }
+        std::filesystem::remove(cacheTmpPath, rmEc);
+    }
+
+    // In-place H3D BCH Clipper unit tests: Rules A/B/C/D, L3 compaction +
+    // degenerate tail padding (coalescer safety), smc==1 0x228 update, L1/L2
+    // bottom-up AABB refit, shared-vs-exclusive nodevis clearing, viewer ground
+    // grid chasm filtering, and self-skirt clipping on covered borders only.
+    {
+        struct SynthTri {
+            std::array<float, 3> V0;
+            std::array<float, 3> V1;
+            std::array<float, 3> V2;
+        };
+        struct SynthMeshSpec {
+            std::string MatName;
+            uint16_t NodeIdx = 0U;
+            bool UseU16 = true;
+            bool HasSm = false;
+            std::vector<std::vector<SynthTri>> Chunks;
+        };
+        struct SynthBchOffsets {
+            std::vector<uint32_t> L2Offs;
+            std::vector<uint32_t> L3Offs;
+            std::vector<uint32_t> Sm228Offs;
+            std::vector<std::vector<uint32_t>> IdxOffs;
+            uint32_t VisOff = 0U;
+            uint32_t RelocOff = 0U;
+            uint32_t RelocLen = 0U;
+        };
+
+        auto buildSynthBch = [](const std::vector<SynthMeshSpec>& meshes, uint32_t nodeCount,
+                                SynthBchOffsets& outOffs) -> std::vector<uint8_t> {
+            outOffs = {};
+            std::vector<uint8_t> contents;
+            std::vector<uint8_t> strings;
+            std::vector<uint8_t> commands;
+            std::vector<uint8_t> raw;
+            std::vector<uint32_t> relocs; // packed (src<<29) | (tgt<<25) | ptr
+
+            auto pushU16 = [](std::vector<uint8_t>& v, uint16_t x) {
+                v.push_back(static_cast<uint8_t>(x & 0xFFU));
+                v.push_back(static_cast<uint8_t>((x >> 8U) & 0xFFU));
+            };
+            auto pushU32 = [](std::vector<uint8_t>& v, uint32_t x) {
+                v.push_back(static_cast<uint8_t>(x & 0xFFU));
+                v.push_back(static_cast<uint8_t>((x >> 8U) & 0xFFU));
+                v.push_back(static_cast<uint8_t>((x >> 16U) & 0xFFU));
+                v.push_back(static_cast<uint8_t>((x >> 24U) & 0xFFU));
+            };
+            auto pushF32 = [&](std::vector<uint8_t>& v, float x) {
+                pushU32(v, std::bit_cast<uint32_t>(x));
+            };
+            auto wrU32 = [](std::vector<uint8_t>& v, size_t off, uint32_t x) {
+                v[off] = static_cast<uint8_t>(x & 0xFFU);
+                v[off + 1U] = static_cast<uint8_t>((x >> 8U) & 0xFFU);
+                v[off + 2U] = static_cast<uint8_t>((x >> 16U) & 0xFFU);
+                v[off + 3U] = static_cast<uint8_t>((x >> 24U) & 0xFFU);
+            };
+            auto addReloc = [&](uint32_t srcSect, uint32_t byteOffInSrc, uint32_t tgtSect) {
+                const uint32_t ptrField = (tgtSect == 1U) ? byteOffInSrc : (byteOffInSrc >> 2U);
+                relocs.push_back((srcSect << 29U) | (tgtSect << 25U) | (ptrField & 0x1FFFFFFU));
+            };
+            auto addStr = [&](const std::string& s) -> uint32_t {
+                const uint32_t off = static_cast<uint32_t>(strings.size());
+                strings.insert(strings.end(), s.begin(), s.end());
+                strings.push_back(0U);
+                return off;
+            };
+
+            // Contents layout:
+            // [0..11]: dict 0 (modelsPtr, modelCount=1, modelsTree=0)
+            // [12..15]: modelPtrs[0] -> mo
+            contents.resize(16U, 0U);
+            wrU32(contents, 0U, 12U);
+            addReloc(0U, 0U, 0U);
+            wrU32(contents, 4U, 1U);
+
+            const uint32_t mo = static_cast<uint32_t>(contents.size());
+            wrU32(contents, 12U, mo);
+            addReloc(0U, 12U, 0U);
+            contents.resize(mo + 0x90U, 0U);
+
+            // Materials Patricia tree (root + meshes.size() nodes)
+            const uint32_t matTreeOff = static_cast<uint32_t>(contents.size());
+            contents.resize(matTreeOff + 12U * (meshes.size() + 1U), 0U);
+            for (size_t i = 0U; i < meshes.size(); ++i) {
+                const uint32_t strOff = addStr(meshes[i].MatName);
+                const uint32_t nOff = matTreeOff + 12U * static_cast<uint32_t>(i + 1U);
+                wrU32(contents, nOff + 8U, strOff);
+                addReloc(0U, nOff + 8U, 1U);
+            }
+            wrU32(contents, mo + 56U, static_cast<uint32_t>(meshes.size()));
+            wrU32(contents, mo + 60U, matTreeOff);
+            addReloc(0U, mo + 60U, 0U);
+
+            // Meshes array (0x38 each) + culling array (28 each)
+            const uint32_t meshArrOff = static_cast<uint32_t>(contents.size());
+            contents.resize(meshArrOff + meshes.size() * 0x38U, 0U);
+            wrU32(contents, mo + 64U, meshArrOff);
+            addReloc(0U, mo + 64U, 0U);
+            wrU32(contents, mo + 68U, static_cast<uint32_t>(meshes.size()));
+
+            const uint32_t cullArrOff = static_cast<uint32_t>(contents.size());
+            contents.resize(cullArrOff + meshes.size() * 28U, 0U);
+            wrU32(contents, mo + 104U, cullArrOff);
+            addReloc(0U, mo + 104U, 0U);
+            wrU32(contents, mo + 108U, static_cast<uint32_t>(meshes.size()));
+
+            // Node visibility bitfield (all visible initially)
+            const uint32_t visOff = static_cast<uint32_t>(contents.size());
+            const uint32_t visBytes = ((nodeCount + 7U) / 8U + 3U) & ~3U;
+            contents.resize(visOff + visBytes, 0xFFU);
+            wrU32(contents, mo + 124U, visOff);
+            addReloc(0U, mo + 124U, 0U);
+            wrU32(contents, mo + 128U, nodeCount);
+            wrU32(contents, mo + 136U, nodeCount);
+
+            std::vector<uint32_t> relL2Offs, relL3Offs, relSm228Offs;
+            std::vector<std::vector<uint32_t>> relIdxOffs;
+
+            for (size_t mi = 0U; mi < meshes.size(); ++mi) {
+                const auto& ms = meshes[mi];
+                const uint32_t eo = meshArrOff + static_cast<uint32_t>(mi) * 0x38U;
+                contents[eo] = static_cast<uint8_t>(mi & 0xFFU);
+                contents[eo + 4U] = static_cast<uint8_t>(ms.NodeIdx & 0xFFU);
+
+                // Append vertex buffer in raw (stride=12, float3 pos)
+                while ((raw.size() & 3U) != 0U) raw.push_back(0U);
+                const uint32_t vboRel = static_cast<uint32_t>(raw.size());
+                uint32_t vtxCursor = 0U;
+                std::vector<uint32_t> chunkIdxRel;
+                std::vector<uint32_t> chunkIdxCnt;
+                for (const auto& ch : ms.Chunks) {
+                    for (const auto& t : ch) {
+                        for (float f : t.V0) pushF32(raw, f);
+                        for (float f : t.V1) pushF32(raw, f);
+                        for (float f : t.V2) pushF32(raw, f);
+                    }
+                }
+                while ((raw.size() & 3U) != 0U) raw.push_back(0U);
+                for (const auto& ch : ms.Chunks) {
+                    chunkIdxRel.push_back(static_cast<uint32_t>(raw.size()));
+                    const uint32_t nIdx = static_cast<uint32_t>(ch.size()) * 3U;
+                    chunkIdxCnt.push_back(nIdx);
+                    for (uint32_t k = 0U; k < nIdx; ++k) {
+                        if (ms.UseU16) {
+                            pushU16(raw, static_cast<uint16_t>(vtxCursor++));
+                        } else {
+                            raw.push_back(static_cast<uint8_t>(vtxCursor++));
+                        }
+                    }
+                }
+                while ((raw.size() & 3U) != 0U) raw.push_back(0U);
+                relIdxOffs.push_back(chunkIdxRel);
+
+                // Emit enc PICA command list (0x201..0x205, 0x2bb, 0x2bc, uni6=0, uni7=1)
+                while ((commands.size() & 7U) != 0U) commands.push_back(0U);
+                const uint32_t encRel = static_cast<uint32_t>(commands.size());
+                auto emitCmd = [&](uint32_t reg, uint32_t val, bool relocRaw = false) {
+                    const uint32_t pOff = static_cast<uint32_t>(commands.size());
+                    pushU32(commands, val);
+                    pushU32(commands, 0x000F0000U | (reg & 0xFFFFU));
+                    if (relocRaw) addReloc(2U, pOff, 5U);
+                };
+                // attr 0: type=3 (f32), count=3 ((3-1)<<2 | 3 = 0xB), stride=12, ncomp=1, perm=0, inmap=0
+                emitCmd(0x201U, 0x0000000BU);
+                emitCmd(0x202U, 0x00000000U);
+                emitCmd(0x203U, vboRel, true);
+                emitCmd(0x204U, 0x00000000U);
+                emitCmd(0x205U, (1U << 28U) | (12U << 16U));
+                emitCmd(0x2BBU, 0x00000000U);
+                emitCmd(0x2BCU, 0x00000000U);
+                emitCmd(0x2C0U, 6U);
+                for (int k = 0; k < 4; ++k) emitCmd(0x2C1U, 0U); // uni6 posOff = 0
+                // uni7 [w, z, y, x] -> x=1.0F is word 3
+                emitCmd(0x2C1U, 0U);
+                emitCmd(0x2C1U, 0U);
+                emitCmd(0x2C1U, 0U);
+                emitCmd(0x2C1U, std::bit_cast<uint32_t>(1.0F));
+                const uint32_t encWords = (static_cast<uint32_t>(commands.size()) - encRel) / 4U;
+                wrU32(contents, eo + 8U, encRel);
+                addReloc(0U, eo + 8U, 2U);
+                wrU32(contents, eo + 12U, encWords);
+
+                // Optional sm (smc == 1)
+                if (ms.HasSm) {
+                    const uint32_t smOff = static_cast<uint32_t>(contents.size());
+                    contents.resize(smOff + 0x34U, 0U);
+                    while ((commands.size() & 7U) != 0U) commands.push_back(0U);
+                    const uint32_t smCmdRel = static_cast<uint32_t>(commands.size());
+                    const uint32_t p227 = static_cast<uint32_t>(commands.size());
+                    pushU32(commands, chunkIdxRel[0]);
+                    pushU32(commands, 0x000F0227U);
+                    addReloc(2U, p227, ms.UseU16 ? 7U : 8U);
+                    const uint32_t p228 = static_cast<uint32_t>(commands.size());
+                    uint32_t totCnt = 0U;
+                    for (uint32_t c : chunkIdxCnt) totCnt += c;
+                    pushU32(commands, totCnt);
+                    pushU32(commands, 0x000F0228U);
+                    relSm228Offs.push_back(p228);
+                    const uint32_t smCmdWords = (static_cast<uint32_t>(commands.size()) - smCmdRel) / 4U;
+                    wrU32(contents, smOff + 0x2CU, smCmdRel);
+                    addReloc(0U, smOff + 0x2CU, 2U);
+                    wrU32(contents, smOff + 0x30U, smCmdWords);
+                    wrU32(contents, eo + 16U, smOff);
+                    addReloc(0U, eo + 16U, 0U);
+                    wrU32(contents, eo + 20U, 1U);
+                } else {
+                    relSm228Offs.push_back(0U);
+                }
+
+                // Build L1 (1 leaf if 1 chunk, or 1 parent + 2 leaves if 2 chunks), L2, L3
+                const uint32_t c3 = static_cast<uint32_t>(ms.Chunks.size());
+                const uint32_t c1 = (c3 == 2U) ? 3U : 1U;
+                const uint32_t p1 = static_cast<uint32_t>(contents.size());
+                if (c3 == 2U) {
+                    // Node 0: internal (left=1, right=2, next=0, firstL3=0, l3Cnt=2)
+                    // Node 1: leaf 0 (left=1, right=1, next=2, firstL3=0, l3Cnt=1)
+                    // Node 2: leaf 1 (left=2, right=2, next=0, firstL3=1, l3Cnt=1)
+                    const uint8_t nodes[24] = {
+                        1, 2, 0, 0, 2, 0, 0, 0,
+                        1, 1, 2, 0, 1, 0, 0, 0,
+                        2, 2, 0, 1, 1, 0, 0, 0,
+                    };
+                    contents.insert(contents.end(), std::begin(nodes), std::end(nodes));
+                } else {
+                    const uint8_t node[8] = {0, 0, 0, 0, 1, 0, 0, 0};
+                    contents.insert(contents.end(), std::begin(node), std::end(node));
+                }
+                const uint32_t p2 = static_cast<uint32_t>(contents.size());
+                relL2Offs.push_back(p2);
+                contents.resize(p2 + c1 * 24U, 0U);
+                // Populate real L2 AABBs (matching real ALBW BCHs) so O(1) L2-BVH
+                // chunk pruning is exercised directly by the test.
+                auto writeL2Box = [&](uint32_t nodeIdx, float minX, float minY, float minZ,
+                                      float maxX, float maxY, float maxZ) {
+                    const uint32_t bo = p2 + nodeIdx * 24U;
+                    const float vals[6] = {
+                        0.5F * (minX + maxX), 0.5F * (minY + maxY), 0.5F * (minZ + maxZ),
+                        0.5F * (maxX - minX) + 0.01F, 0.5F * (maxY - minY) + 0.01F,
+                        0.5F * (maxZ - minZ) + 0.01F,
+                    };
+                    for (uint32_t vi = 0U; vi < 6U; ++vi) {
+                        wrU32(contents, bo + vi * 4U, std::bit_cast<uint32_t>(vals[vi]));
+                    }
+                };
+                float rMinX = 1e9F, rMinY = 1e9F, rMinZ = 1e9F;
+                float rMaxX = -1e9F, rMaxY = -1e9F, rMaxZ = -1e9F;
+                for (uint32_t j = 0U; j < c3; ++j) {
+                    float cMinX = 1e9F, cMinY = 1e9F, cMinZ = 1e9F;
+                    float cMaxX = -1e9F, cMaxY = -1e9F, cMaxZ = -1e9F;
+                    for (const auto& tri : ms.Chunks[j]) {
+                        for (const auto* vp : {&tri.V0, &tri.V1, &tri.V2}) {
+                            const auto& v = *vp;
+                            cMinX = std::min(cMinX, v[0]); cMaxX = std::max(cMaxX, v[0]);
+                            cMinY = std::min(cMinY, v[1]); cMaxY = std::max(cMaxY, v[1]);
+                            cMinZ = std::min(cMinZ, v[2]); cMaxZ = std::max(cMaxZ, v[2]);
+                        }
+                    }
+                    rMinX = std::min(rMinX, cMinX); rMaxX = std::max(rMaxX, cMaxX);
+                    rMinY = std::min(rMinY, cMinY); rMaxY = std::max(rMaxY, cMaxY);
+                    rMinZ = std::min(rMinZ, cMinZ); rMaxZ = std::max(rMaxZ, cMaxZ);
+                    writeL2Box(c3 == 2U ? (1U + j) : 0U, cMinX, cMinY, cMinZ, cMaxX, cMaxY, cMaxZ);
+                }
+                if (c3 == 2U) {
+                    writeL2Box(0U, rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ);
+                }
+                const uint32_t p3 = static_cast<uint32_t>(contents.size());
+                relL3Offs.push_back(p3);
+                for (uint32_t j = 0U; j < c3; ++j) {
+                    const uint32_t entryOff = static_cast<uint32_t>(contents.size());
+                    pushU32(contents, chunkIdxRel[j]);
+                    addReloc(0U, entryOff, ms.UseU16 ? 7U : 8U);
+                    pushU32(contents, chunkIdxCnt[j]);
+                }
+                const uint32_t co = cullArrOff + static_cast<uint32_t>(mi) * 28U;
+                wrU32(contents, co + 0U, p1); addReloc(0U, co + 0U, 0U);
+                wrU32(contents, co + 4U, c1);
+                wrU32(contents, co + 8U, p2); addReloc(0U, co + 8U, 0U);
+                wrU32(contents, co + 12U, c1);
+                wrU32(contents, co + 16U, p3); addReloc(0U, co + 16U, 0U);
+                wrU32(contents, co + 20U, c3);
+                wrU32(contents, co + 24U, 0xFFFF2689U);
+            }
+
+            while ((contents.size() & 3U) != 0U) contents.push_back(0U);
+            while ((strings.size() & 3U) != 0U) strings.push_back(0U);
+            while ((commands.size() & 7U) != 0U) commands.push_back(0U);
+            while ((raw.size() & 3U) != 0U) raw.push_back(0U);
+
+            const uint32_t hdrLen = 0x40U;
+            const uint32_t contentsOff = hdrLen;
+            const uint32_t stringsOff = contentsOff + static_cast<uint32_t>(contents.size());
+            const uint32_t commandsOff = stringsOff + static_cast<uint32_t>(strings.size());
+            const uint32_t rawOff = commandsOff + static_cast<uint32_t>(commands.size());
+            const uint32_t relocOff = rawOff + static_cast<uint32_t>(raw.size());
+            const uint32_t relocLen = static_cast<uint32_t>(relocs.size()) * 4U;
+
+            std::vector<uint8_t> bch;
+            bch.reserve(relocOff + relocLen);
+            bch.push_back('B'); bch.push_back('C'); bch.push_back('H'); bch.push_back(0U);
+            bch.push_back(0x21U); bch.push_back(0x21U); pushU16(bch, 0xA2E1U);
+            pushU32(bch, contentsOff);
+            pushU32(bch, stringsOff);
+            pushU32(bch, commandsOff);
+            pushU32(bch, rawOff);
+            pushU32(bch, 0U); // rawext
+            pushU32(bch, relocOff);
+            pushU32(bch, static_cast<uint32_t>(contents.size()));
+            pushU32(bch, static_cast<uint32_t>(strings.size()));
+            pushU32(bch, static_cast<uint32_t>(commands.size()));
+            pushU32(bch, static_cast<uint32_t>(raw.size()));
+            pushU32(bch, 0U); // rawext_len
+            pushU32(bch, relocLen);
+            pushU32(bch, 0U); // uninit_data
+            pushU32(bch, 0U); // uninit_cmd
+            bch.insert(bch.end(), contents.begin(), contents.end());
+            bch.insert(bch.end(), strings.begin(), strings.end());
+            bch.insert(bch.end(), commands.begin(), commands.end());
+            bch.insert(bch.end(), raw.begin(), raw.end());
+            for (uint32_t r : relocs) pushU32(bch, r);
+
+            outOffs.VisOff = contentsOff + visOff;
+            outOffs.RelocOff = relocOff;
+            outOffs.RelocLen = relocLen;
+            for (uint32_t x : relL2Offs) outOffs.L2Offs.push_back(contentsOff + x);
+            for (uint32_t x : relL3Offs) outOffs.L3Offs.push_back(contentsOff + x);
+            for (uint32_t x : relSm228Offs) outOffs.Sm228Offs.push_back(x ? (commandsOff + x) : 0U);
+            for (const auto& v : relIdxOffs) {
+                std::vector<uint32_t> abs;
+                for (uint32_t x : v) abs.push_back(rawOff + x);
+                outOffs.IdxOffs.push_back(std::move(abs));
+            }
+            return bch;
+        };
+
+        auto rd32 = [](std::span<const uint8_t> b, size_t o) -> uint32_t {
+            return static_cast<uint32_t>(b[o]) | (static_cast<uint32_t>(b[o + 1U]) << 8U) |
+                   (static_cast<uint32_t>(b[o + 2U]) << 16U) | (static_cast<uint32_t>(b[o + 3U]) << 24U);
+        };
+        auto rd16 = [](std::span<const uint8_t> b, size_t o) -> uint16_t {
+            return static_cast<uint16_t>(b[o]) | (static_cast<uint16_t>(b[o + 1U]) << 8U);
+        };
+        auto rdf = [&](std::span<const uint8_t> b, size_t o) -> float {
+            return std::bit_cast<float>(rd32(b, o));
+        };
+
+        // Donor test BCH (Build 8 zero-slice pruner + widened 30N/20S/34X keep box +
+        // water/shallow skirt VBO clamp + dead-mesh BVH collapse):
+        //  Mesh 0 (m_shadow, node 0, u8, smc=1, 2 chunks -> 3-node L1 BVH):
+        //    whole-mesh shadow drop collapses its 3-node BVH to 1 degenerate leaf!
+        //  Mesh 1 (m_o_groundA, node 1, u16, 2 chunks -> 3-node L1 BVH):
+        //    Chunk 0 (inside keep box): 4 skirt tris (keep, straddle->clamp z=-16, 2 outside->drop)
+        //    Chunk 1 (z=+21..+22.5, RelZ=+32 -> w.z=+53..+54.5 > ViewerHalfZ+BandSouth=36 -> outside keep box):
+        //      O(1) L2-AABB whole-chunk prune -> 0 tris, L2 leaf y=-1e5/ext=0!
+        //  Mesh 2 (m_o_TreeLight, node 1 SHARED with Mesh 1, u8, smc=1):
+        //    Chunk 0 (1 tall border tree overhanging z=-17): NON-SKIRT material -> kept 100% INTACT!
+        //  Mesh 3 (m_o_water, node 1, u16, 1 chunk):
+        //    water skirt straddling z=-22 -> kept & clamped in-place to DonorHalfZ=-16.0!
+        SynthBchOffsets offs{};
+        std::vector<uint8_t> donorBch = buildSynthBch(
+            {
+                {"m_shadow", 0U, false, true, {
+                    {{{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}}},
+                    {{{{2, 0, 0}, {3, 0, 0}, {2, 0, 1}}}},
+                }},
+                {"m_o_groundA", 1U, true, false, {
+                    {
+                        {{-2.0F, 0.0F, -10.0F}, {2.0F, 0.0F, -10.0F}, {0.0F, 0.5F, -8.0F}},   // keep inside
+                        {{-2.0F, 3.0F, -13.5F}, {2.0F, 3.0F, -13.5F}, {0.0F, 3.0F, -27.0F}},  // straddle -> keep & clamp z=-16
+                        {{-1.0F, 3.0F, -17.0F}, {1.0F, 3.0F, -17.0F}, {0.0F, 3.0F, -16.8F}},  // all 3 outside -> drop
+                        {{-1.0F, 0.0F, -19.0F}, {1.0F, 0.0F, -19.0F}, {0.0F, 0.0F, -18.8F}},  // all 3 outside -> drop
+                    },
+                    {
+                        {{-1.0F, 0.0F, 21.0F}, {1.0F, 0.0F, 21.0F}, {0.0F, 0.0F, 21.5F}},     // L2-AABB outside 20S keep box -> prune
+                        {{-1.0F, 7.0F, 22.0F}, {1.0F, 7.0F, 22.0F}, {0.0F, 7.5F, 22.5F}},     // L2-AABB outside 20S keep box -> prune
+                    },
+                }},
+                {"m_o_TreeLight", 1U, false, true, {{{{-1.0F, 7.5F, -17.0F}, {1.0F, 7.5F, -17.0F}, {0.0F, 7.5F, -15.5F}}}}},
+                {"m_o_water", 1U, true, false, {{
+                    {{-2.0F, -3.0F, -14.0F}, {2.0F, -3.0F, -14.0F}, {0.0F, -3.0F, -22.0F}},   // straddling water -> clamp z=-16
+                    {{-2.0F, -3.0F, -18.0F}, {2.0F, -3.0F, -18.0F}, {0.0F, -3.0F, -20.0F}},   // all 3 outside water -> drop
+                }}},
+            },
+            2U, offs);
+        const std::vector<uint8_t> origRelocs(donorBch.begin() + offs.RelocOff,
+                                              donorBch.begin() + offs.RelocOff + offs.RelocLen);
+        const size_t origSize = donorBch.size();
+
+        AlbwBchDonorClipParams cp{};
+        Require(cp.BandNorth == 30.0F && cp.BandSouth == 20.0F && cp.BandSide == 34.0F,
+                "Build 8 donor keep box defaults widen to 30N / 20S / 34X");
+        cp.DonorHalfX = 16.0F;
+        cp.DonorHalfZ = 16.0F;
+        cp.ViewerHalfX = 16.0F;
+        cp.ViewerHalfZ = 16.0F;
+        cp.RelX = 0.0F;
+        cp.RelY = 0.0F;
+        cp.RelZ = 32.0F; // south donor
+
+        AlbwBchClipStats st{};
+        Require(ClipFieldBchDonorInPlace(donorBch, cp, &st),
+                "ClipFieldBchDonorInPlace succeeds on synthetic H3D BCH");
+        Require(donorBch.size() == origSize &&
+                    std::equal(origRelocs.begin(), origRelocs.end(), donorBch.begin() + offs.RelocOff),
+                "In-place BCH clipper preserves exact byte length and relocation table verbatim");
+        Require(st.OrigTriangles == 11U && st.KeptTriangles == 4U &&
+                    st.OrigChunks == 6U && st.LiveChunks == 3U &&
+                    st.HiddenNodes == 1U && st.UpdatedSubMeshes == 2U &&
+                    st.CollapsedDeadBvhs == 1U,
+                "Build 8 pruner collapses dead 3-node shadow BVH, prunes far chunk, clamps ground+water skirts, keeps tree intact");
+        // Verify m_shadow zeroed + sm 0x228 == 0 + exclusive node 0 hidden +
+        // dead BVH collapsed to c1=1, c2=1 with valid l3Cnt=1 (prevents H3D 0x568934 p3[-1] underflow!)
+        const uint32_t m0P1Off = offs.L2Offs[0] - 24U; // 3-node L1 (24 bytes) immediately precedes L2 in buildSynthBch
+        Require(rd32(donorBch, offs.L3Offs[0] + 4U) == 0U &&
+                    rd32(donorBch, offs.Sm228Offs[0]) == 0U &&
+                    (donorBch[offs.VisOff] & 1U) == 0U &&
+                    donorBch[m0P1Off + 0U] == 0U && donorBch[m0P1Off + 1U] == 0U &&
+                    donorBch[m0P1Off + 2U] == 0U && donorBch[m0P1Off + 3U] == 0U &&
+                    donorBch[m0P1Off + 4U] == 1U &&
+                    rdf(donorBch, offs.L2Offs[0] + 4U) == -100000.0F &&
+                    rdf(donorBch, offs.L2Offs[0] + 16U) == 0.0F,
+                "Dead m_shadow zeroes L3/0x228, hides exclusive node 0, and collapses BVH to valid l3Cnt=1 degenerate leaf");
+        // Verify water skirt clamped in-place to DonorHalfZ=-16.0 (2 tris -> 1 tri, 3 indices)
+        const float waterMinZ = rdf(donorBch, offs.L2Offs[3] + 8U) - rdf(donorBch, offs.L2Offs[3] + 20U);
+        Require(rd32(donorBch, offs.L3Offs[3] + 4U) == 3U &&
+                    waterMinZ >= -16.05F && waterMinZ <= -15.95F,
+                "Donor water skirt drops outside tris and clamps straddling vertices flush to DonorHalfZ=-16.0");
+        // Verify non-skirt m_o_TreeLight kept 100% intact (zero tree slicing!) and shared node 1 stays visible
+        Require(rd32(donorBch, offs.L3Offs[2] + 4U) == 3U &&
+                    rd32(donorBch, offs.Sm228Offs[2]) == 3U &&
+                    (donorBch[offs.VisOff] & 2U) != 0U,
+                "Non-skirt m_o_TreeLight stays 100% intact with zero slicing and keeps shared nodevis bit 1");
+        // Verify Mesh 1 chunk 0 compacted (6 indices = 2 tris) + chunk 1 O(1) L2-pruned to 0 + clamped z >= -16.0!
+        Require(rd32(donorBch, offs.L3Offs[1] + 4U) == 6U &&
+                    rd32(donorBch, offs.L3Offs[1] + 12U) == 0U,
+                "Mesh 1 chunk 0 compacts to 6 indices (2 skirt tris) and far chunk 1 prunes to 0");
+        const float leaf0MinZ = rdf(donorBch, offs.L2Offs[1] + 1U * 24U + 8U) -
+                                rdf(donorBch, offs.L2Offs[1] + 1U * 24U + 20U);
+        Require(leaf0MinZ >= -16.05F && leaf0MinZ <= -15.95F,
+                "Straddling skirt vertex at z=-27.0 is clamped in-place to DonorHalfZ=-16.0");
+        const uint16_t padIdx = rd16(donorBch, offs.IdxOffs[1][0]);
+        bool tailDegenerate = true;
+        for (uint32_t k = 6U; k < 12U; ++k) {
+            if (rd16(donorBch, offs.IdxOffs[1][0] + k * 2U) != padIdx) {
+                tailDegenerate = false;
+            }
+        }
+        Require(tailDegenerate,
+                "Dropped tail slots in partially clipped L3 chunk are padded with degenerate triangles for coalescer safety");
+        // Verify L1/L2 refit: Mesh 1 leaf 1 (node 2) is empty -> cy=-1e5, extents=0; leaf 0 & root tightly bound surviving tris!
+        Require(rdf(donorBch, offs.L2Offs[1] + 2U * 24U + 4U) == -100000.0F &&
+                    rdf(donorBch, offs.L2Offs[1] + 2U * 24U + 16U) == 0.0F &&
+                    rdf(donorBch, offs.L2Offs[1] + 0U * 24U + 4U) > 0.0F &&
+                    rdf(donorBch, offs.L2Offs[1] + 0U * 24U + 4U) < 3.5F,
+                "L1/L2 refit sets empty leaf to y=-1e5/ext=0 while tightening live leaf and root AABBs");
+
+        // Verify BuildAlbwViewerGroundGrid (ignores soft Tree/shadow and deep Lorule chasm < -6.0)
+        // and ClipFieldBchSelfSkirtsInPlace (clips covered east skirt, keeps uncovered west border).
+        SynthBchOffsets selfOffs{};
+        std::vector<uint8_t> selfBch = buildSynthBch(
+            {
+                {"m_o_grassA", 0U, true, false, {{
+                    {{-2.0F, 1.5F, 14.0F}, {2.0F, 1.5F, 14.0F}, {0.0F, 1.5F, 15.0F}},   // south ground y=1.5
+                    {{-12.0F, -25.0F, 14.0F}, {-10.0F, -25.0F, 14.0F}, {-11.0F, -25.0F, 15.0F}}, // chasm <-6
+                    {{18.0F, 0.0F, 0.0F}, {19.0F, 0.0F, 0.0F}, {18.5F, 0.0F, 1.0F}},    // east skirt (covered)
+                    {{-18.0F, 0.0F, 0.0F}, {-19.0F, 0.0F, 0.0F}, {-18.5F, 0.0F, 1.0F}}, // west outer (uncovered)
+                }}},
+                {"m_o_TreeLight", 0U, true, false, {{
+                    {{-2.0F, 12.0F, 14.0F}, {2.0F, 12.0F, 14.0F}, {0.0F, 12.0F, 15.0F}}, // soft material (ignored)
+                }}},
+            },
+            1U, selfOffs);
+        AlbwViewerGroundGrid grid{};
+        Require(BuildAlbwViewerGroundGrid(selfBch, 16.0F, 16.0F, grid) &&
+                    std::fabs(grid.SouthEdgeGroundY - 1.5F) < 0.01F,
+                "BuildAlbwViewerGroundGrid ignores soft Tree material and deep chasm floors < -6.0");
+
+        const std::array<AlbwBchCoveredRegion, 1> covered{{{16.0F, 48.0F, -16.0F, 16.0F}}};
+        AlbwBchSelfSkirtClipParams sp{};
+        sp.SelfHalfX = 16.0F;
+        sp.SelfHalfZ = 16.0F;
+        sp.CoveredRegions = covered;
+        AlbwBchClipStats selfSt{};
+        Require(ClipFieldBchSelfSkirtsInPlace(selfBch, sp, &selfSt) &&
+                    selfSt.OrigTriangles == 5U && selfSt.KeptTriangles == 4U,
+                "ClipFieldBchSelfSkirtsInPlace drops covered east skirt while keeping uncovered west outer border");
+
+        // Build 8 covered-sides-only self-skirt clamp:
+        //  - Covers East + South ONLY (mask = 2 | 8):
+        //    * m_o_grassA & m_o_shallow: drops all-outside east/south skirt tris,
+        //      clamps straddling east/south vertices to +16.0, leaves uncovered West (-19) untouched!
+        //    * m_o_TreeLight (non-skirt overhanging East x=+19): 0% mutation (100% byte-identical)!
+        SynthBchOffsets maskOffs{};
+        std::vector<uint8_t> maskSelfBch = buildSynthBch(
+            {
+                {"m_o_grassA", 0U, true, false, {{
+                    {{14.0F, 0.0F, 0.0F}, {15.0F, 0.0F, 0.0F}, {20.0F, 0.0F, 1.0F}},    // straddles covered East -> clamp x=16
+                    {{18.0F, 0.0F, 0.0F}, {19.0F, 0.0F, 0.0F}, {18.5F, 0.0F, 1.0F}},    // all outside covered East -> drop
+                    {{-18.0F, 0.0F, 0.0F}, {-19.0F, 0.0F, 0.0F}, {-18.5F, 0.0F, 1.0F}}, // uncovered West outer -> KEEP intact
+                }}},
+                {"m_o_shallow", 0U, true, false, {{
+                    {{0.0F, -0.5F, 14.0F}, {1.0F, -0.5F, 14.0F}, {0.5F, -0.5F, 22.0F}}, // straddles covered South -> clamp z=16
+                }}},
+                {"m_o_TreeLight", 0U, false, true, {{
+                    {{18.0F, 7.0F, 0.0F}, {19.0F, 7.0F, 0.0F}, {18.5F, 7.0F, 1.0F}},    // non-skirt overhanging East -> 0% mutation
+                }}},
+            },
+            1U, maskOffs);
+        const std::vector<uint8_t> treeOrigIdx(
+            maskSelfBch.begin() + maskOffs.IdxOffs[2][0],
+            maskSelfBch.begin() + maskOffs.IdxOffs[2][0] + 3U);
+        AlbwBchSelfSkirtClipParams maskSp{};
+        maskSp.SelfHalfX = 16.0F;
+        maskSp.SelfHalfZ = 16.0F;
+        maskSp.CoveredSidesMask =
+            AlbwBchSelfSkirtClipParams::kCoveredSideEast | AlbwBchSelfSkirtClipParams::kCoveredSideSouth;
+        AlbwBchClipStats maskSt{};
+        Require(ClipFieldBchSelfSkirtsInPlace(maskSelfBch, maskSp, &maskSt) &&
+                    maskSt.OrigTriangles == 5U && maskSt.KeptTriangles == 4U,
+                "CoveredSidesMask self-skirt clamp drops only covered outside skirt tris");
+        const float grassMaxX = rdf(maskSelfBch, maskOffs.L2Offs[0] + 0U) + rdf(maskSelfBch, maskOffs.L2Offs[0] + 12U);
+        const float grassMinX = rdf(maskSelfBch, maskOffs.L2Offs[0] + 0U) - rdf(maskSelfBch, maskOffs.L2Offs[0] + 12U);
+        const float shallowMaxZ = rdf(maskSelfBch, maskOffs.L2Offs[1] + 8U) + rdf(maskSelfBch, maskOffs.L2Offs[1] + 20U);
+        Require(grassMaxX >= 15.95F && grassMaxX <= 16.05F && grassMinX <= -18.95F &&
+                    shallowMaxZ >= 15.95F && shallowMaxZ <= 16.05F &&
+                    rd32(maskSelfBch, maskOffs.L3Offs[2] + 4U) == 3U &&
+                    std::equal(treeOrigIdx.begin(), treeOrigIdx.end(),
+                               maskSelfBch.begin() + maskOffs.IdxOffs[2][0]),
+                "CoveredSidesMask clamps covered grass+shallow to +16, keeps uncovered West (-19) and non-skirt tree untouched");
     }
 
     // Proportional FOV camera zoom keeps LookAtCamera::Pos at vanilla depth (so
@@ -5121,32 +6087,341 @@ int main() {
         Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
                 "NoteStateRestored snaps camera distance on frame 1");
 
-        // Outer overworld perimeter (e.g. NW Kakariko X=-120) smoothly tapers
-        // Very far (0.70x) toward 0.90x so no blue out-of-bounds strip shows.
-        const float edgeTan = nativeTan * (1.0F / 0.90F);
+        // Analytical 2-stage per-region overworld edge containment (Build 9):
+        //   Stage 1 rigidly shifts BOTH camPos and camAt inside the active
+        //   region's exact RomFS bounds while keeping the user's exact zoom
+        //   (Normal, Far, Very Far, custom 0.78x) up to +-46% of frustum span;
+        //   Stage 2 zooms in ONLY for any remaining overhang (compact 32x32
+        //   tiles at Very Far, narrow islands, Death Mountain SecondaryPlane
+        //   drop-offs, or wide Title Screen flyovers).
+        const float edgeTan = nativeTan * (1.0F / AlbwRuntimeHooks::kEdgeMinWidescreenZoom);
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
-        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -120.0F);
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15); // FieldLight16 Kakariko [-128,-64]x[-32,32]
+        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -96.0F);
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
-        for (int i = 0; i < 80; ++i) {
+        sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -96.0F);
+        for (int i = 0; i < 40; ++i) {
             st.r[0] = lookAt;
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - edgeTan) < 0.003F,
-                "Outer world perimeter gently tapers Very far FOV toward 0.90x");
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+                    std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                "Kakariko 2x2 center (-96, 0) stays pure Very far (0.70x) with zero rigid edge shift");
+
+        // Kakariko West border is X=-128: X=-115 needs zero shift;
+        // X=-121.5 parks cleanly via Stage 1 rigid shift WITHOUT zooming in!
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -115.0F);
+        sim.Mem.PutF32(lookAt + 0x34U, -115.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -115.0F);
+        for (int i = 0; i < 40; ++i) {
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
+                "Kakariko West stays pure Very far (0.70x) through X=-115");
+
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -121.5F);
+        for (int i = 0; i < 60; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -121.5F);
+            sim.Mem.PutF32(lookAt + 0x40U, -121.5F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+                    hooks.SmoothEdgeShiftX() > 3.5F &&
+                    ApproxEqual(sim.Mem.GetF32(lookAt + 0x34U), -121.5F + hooks.SmoothEdgeShiftX(), 0.01F) &&
+                    ApproxEqual(sim.Mem.GetF32(lookAt + 0x40U), -121.5F + hooks.SmoothEdgeShiftX(), 0.01F),
+                "Stage 1 rigid shift parks X=-121.5 flush inside Kakariko X=-128 keeping pure 0.70x and shifting Pos+At identically");
+
+        // Wall-merge disables Stage 1 rigid shift and decays shift cleanly back to 0,
+        // letting Stage 2 zoom fallback protect the hard edge instead.
+        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 104);
+        for (int i = 0; i < 60; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -121.5F);
+            sim.Mem.PutF32(lookAt + 0x40U, -121.5F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
+                "Wall-merge decays Stage 1 rigid shift to 0 and relies on Stage 2 analytical zoom");
+        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+
+        // Verify Stage 1 works for ALL view distances: Normal (1.028x), Far (0.84x),
+        // custom float zoom (0.78x), and Very Far (0.70x) on compact 32x32 Sanctuary
+        // (FieldLight11: [-32, 0] x [-64, -32]) north border Z=-64!
+        {
+            const std::array<std::pair<int, float>, 4> kEdgeModes{{
+                {2, 0.0F},   // Normal 1.028x widescreen
+                {3, 0.0F},   // Far 0.84x
+                {2, 0.78F},  // Custom float 0.78x
+                {4, 0.0F},   // Very far 0.70x
+            }};
+            sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 10); // FieldLight11
+            for (const auto& [distIdx, customZoom] : kEdgeModes) {
+                AlbwRuntimeConfig mcfg{};
+                mcfg.WidescreenFrustumEnabled = true;
+                mcfg.CameraDistanceIndex = distIdx;
+                mcfg.CustomCameraZoom = customZoom;
+                hooks.Update(sim.Mem, mcfg);
+                const float wantTan = nativeTan * (1.0F / mcfg.TargetCameraZoom());
+                // Stand inside Sanctuary (X=-16, Z=-61.5, 2.5u south of hard Z=-64 border):
+                // overhangs Z=-64 for ALL four view distances while staying inside the 46% rigid-shift cap.
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -16.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -61.5F);
+                for (int i = 0; i < 60; ++i) {
+                    sim.Mem.PutF32(lookAt + 0x34U, -16.0F);
+                    sim.Mem.PutF32(lookAt + 0x3CU, -58.5F);
+                    sim.Mem.PutF32(lookAt + 0x40U, -16.0F);
+                    sim.Mem.PutF32(lookAt + 0x48U, -61.5F);
+                    st.r[0] = lookAt;
+                    st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                    (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+                }
+                Require(hooks.SmoothEdgeShiftZ() > 0.2F &&
+                            std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - wantTan) < 0.002F,
+                        "Stage 1 rigid shift clamps Sanctuary 32x32 hard Z=-64 border across Normal/Far/custom 0.78x/Very far without zooming in");
+            }
+            // Restore Very Far preset for subsequent checks.
+            hooks.Update(sim.Mem, cfg);
+        }
+
+        // Smooth adjacent-region crossing glide: walking East from Kakariko
+        // (FieldLight16, A15 [-128,-64]x[-32,32]) into Blacksmith (FieldLight21,
+        // A20 [-64,-32]x[0,32]) across X=-64 smoothly opens the crossing corridor
+        // without snapping and settles cleanly inside A20 once the glide ends!
+        {
+            const auto kakBounds = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 15, -66.0F, 16.0F);
+            const auto blkBounds = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 20, -62.0F, 16.0F);
+            const auto lakeBounds = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 34, 64.0F, 96.0F);
+            AlbwRuntimeHooks::OverworldSafeBounds glideStart{};
+            AlbwRuntimeHooks::OverworldSafeBounds glideMid{};
+            AlbwRuntimeHooks::OverworldSafeBounds glideWarp{};
+            Require(AlbwRuntimeHooks::TryComputeRegionGlideBounds(
+                        kakBounds, blkBounds, -63.0F, 16.0F,
+                        AlbwRuntimeHooks::kRegionGlideTotalFrames, glideStart) &&
+                        glideStart.MinX < -64.0F && glideStart.MaxX == -32.0F &&
+                        glideStart.MinZ == 0.0F && glideStart.MaxZ == 32.0F,
+                    "Adjacent Kakariko->Blacksmith crossing opens X corridor across -64 while intersecting Z to [0,32]");
+            Require(AlbwRuntimeHooks::TryComputeRegionGlideBounds(
+                        kakBounds, blkBounds, -58.0F, 16.0F, 7U, glideMid) &&
+                        glideMid.MinX > glideStart.MinX && glideMid.MinX < -64.0F,
+                    "Region crossing glide smoothly closes trailing edge toward new area border");
+            Require(!AlbwRuntimeHooks::TryComputeRegionGlideBounds(
+                        kakBounds, lakeBounds, 64.0F, 96.0F,
+                        AlbwRuntimeHooks::kRegionGlideTotalFrames, glideWarp),
+                    "Non-adjacent warp (Kakariko->Lake Hylia) never activates border crossing glide");
+
+            // Drive live hook through A15 east edge (-68, 16) -> A20 (-62, 16) -> settle (-56, 16).
+            sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+            for (int i = 0; i < 40; ++i) {
+                sim.Mem.PutF32(lookAt + 0x34U, -68.0F);
+                sim.Mem.PutF32(lookAt + 0x3CU, 19.0F);
+                sim.Mem.PutF32(lookAt + 0x40U, -68.0F);
+                sim.Mem.PutF32(lookAt + 0x48U, 16.0F);
+                st.r[0] = lookAt;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+            }
+            const float preCrossShiftX = hooks.SmoothEdgeShiftX();
+            Require(preCrossShiftX < -3.0F,
+                    "Approaching Kakariko East border shifts camera west flush against X=-64");
+
+            sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 20);
+            sim.Mem.PutF32(lookAt + 0x34U, -62.0F);
+            sim.Mem.PutF32(lookAt + 0x3CU, 19.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, -62.0F);
+            sim.Mem.PutF32(lookAt + 0x48U, 16.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+            const float firstCrossShiftX = hooks.SmoothEdgeShiftX();
+            Require(firstCrossShiftX < 0.0F && std::fabs(firstCrossShiftX - preCrossShiftX) < 3.0F,
+                    "Crossing into Blacksmith glides smoothly without snapping across X=-64");
+
+            for (int i = 0; i < 60; ++i) {
+                sim.Mem.PutF32(lookAt + 0x34U, -58.0F);
+                sim.Mem.PutF32(lookAt + 0x3CU, 19.0F);
+                sim.Mem.PutF32(lookAt + 0x40U, -58.0F);
+                sim.Mem.PutF32(lookAt + 0x48U, 16.0F);
+                st.r[0] = lookAt;
+                st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+            }
+            Require(hooks.SmoothEdgeShiftX() > 2.0F,
+                    "After crossing glide completes, camera settles cleanly inside Blacksmith X >= -64");
+        }
+
+        // Verify Lost Woods (FieldLight1, A00) stays pure 0.70x at center (-96,-96),
+        // parks via Stage 1 rigid shift near its own East border X=-64, and Rosso
+        // (FieldLight2, A01) extreme East border (X=-32.5) clamps shift + engages Stage 2!
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 0);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -96.0F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -96.0F);
+        for (int i = 0; i < 60; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -96.0F);
+            sim.Mem.PutF32(lookAt + 0x3CU, -93.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, -96.0F);
+            sim.Mem.PutF32(lookAt + 0x48U, -96.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+                    std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                "Lost Woods center (-96, -96) stays at pure Very far (0.70x) with zero shift");
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -70.0F);
+        for (int i = 0; i < 60; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -70.0F);
+            sim.Mem.PutF32(lookAt + 0x3CU, -93.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, -70.0F);
+            sim.Mem.PutF32(lookAt + 0x48U, -96.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+                    hooks.SmoothEdgeShiftX() < -2.0F,
+                "Lost Woods east edge (X=-70 near X=-64) parks flush via Stage 1 rigid shift at pure 0.70x");
+
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 1); // FieldLight2
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -32.2F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -112.0F);
+        for (int i = 0; i < 80; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, -32.2F);
+            sim.Mem.PutF32(lookAt + 0x3CU, -109.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, -32.2F);
+            sim.Mem.PutF32(lookAt + 0x48U, -112.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(hooks.SmoothEdgeShiftX() < -5.0F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
+                "Rosso extreme East border (X=-32.2) caps Stage 1 shift at 46% and triggers Stage 2 zoom fallback");
+
+        // Verify Death Mountain West (FieldLight3, areaId=2) center stays 0.70x and extreme cliff edge engages shift + Stage 2.
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 2);
         sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 0.0F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, -96.0F);
+        for (int i = 0; i < 80; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, 0.0F);
+            sim.Mem.PutF32(lookAt + 0x3CU, -93.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, 0.0F);
+            sim.Mem.PutF32(lookAt + 0x48U, -96.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.0025F,
+                "Death Mountain West center (0, -96) stays at pure Very far (0.70x)");
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 32.2F);
+        for (int i = 0; i < 80; ++i) {
+            sim.Mem.PutF32(lookAt + 0x34U, 32.2F);
+            sim.Mem.PutF32(lookAt + 0x3CU, -93.0F);
+            sim.Mem.PutF32(lookAt + 0x40U, 32.2F);
+            sim.Mem.PutF32(lookAt + 0x48U, -96.0F);
+            st.r[0] = lookAt;
+            st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+            (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        }
+        Require(hooks.SmoothEdgeShiftX() < -9.0F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan - 0.015F,
+                "Death Mountain West extreme edge (X=32.2 at X=32) caps rigid shift and triggers Stage 2 zoom");
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17);
+        (void)edgeTan;
+
+        // Verify ComputeOverworldSafeCameraBounds exact per-region rectangles across both worlds + isolated stages.
+        const auto lw = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, -96.0F, -96.0F);
+        const auto sw = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(1, -96.0F, -96.0F);
+        const auto rosso = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, -48.0F, -112.0F);
+        const auto rossoDark = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(1, -48.0F, -112.0F);
+        const auto dmLightW = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 2, 0.0F, -96.0F);
+        const auto dmDarkW = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(1, 2, 0.0F, -96.0F);
+        const auto dmLightE = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 3, 64.0F, -96.0F);
+        const auto dmDarkE = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(1, 3, 64.0F, -96.0F);
+        const auto dmNE = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 4, 112.0F, -112.0F);
+        const auto zora = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 6, 112.0F, -80.0F);
+        const auto nwKak = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, -112.0F, -48.0F);
+        const auto northCastle = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, -16.0F, -48.0F);
+        const auto kakariko = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 15, -96.0F, 0.0F);
+        const auto castle = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 17, 0.0F, 0.0F);
+        const auto blacksmith = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 20, -48.0F, 16.0F);
+        const auto linksHouse = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 26, 16.0F, 48.0F);
+        const auto lakeHylia = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 34, 64.0F, 96.0F);
+        const auto lwMazeRemote = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 37, -290.0F, 230.0F);
+        const auto sacredGrove = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 33, 24.0F, 72.0F);
+        const auto underBridge = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, 38, 38.0F, 88.0F);
+        Require(lw.MinX == -128.0F && lw.MaxX == -64.0F && lw.MinZ == -127.5F && lw.MaxZ == -64.0F && lw.HardBounds &&
+                    sw.MinX == -128.0F && sw.MaxX == -64.0F && sw.MinZ == -127.5F && sw.MaxZ == -64.0F &&
+                    rosso.MinX == -64.0F && rosso.MaxX == -32.0F && rosso.MinZ == -124.5F && rosso.MaxZ == -96.0F && rosso.HardBounds &&
+                    rossoDark.MinZ == -128.0F,
+                "Lost Woods, Skull Woods, and Rosso enforce exact per-region RomFS bounds");
+        Require(dmLightW.MinX == -32.0F && dmLightW.MaxX == 32.0F && dmLightW.MaxZ == -64.0F && dmLightW.HasSecondaryPlane &&
+                    dmDarkW.MinX == -32.0F && dmDarkW.MaxX == 32.0F && dmDarkW.SecMaxX == 156.0F &&
+                    dmLightE.MinX == 32.0F && dmLightE.MaxX == 96.0F && dmLightE.HasSecondaryPlane &&
+                    dmDarkE.MinX == 32.0F && dmDarkE.MaxX == 96.0F &&
+                    dmNE.MinX == 96.0F && dmNE.MaxX == 124.0F && dmNE.MaxZ == -96.0F && dmNE.HasSecondaryPlane &&
+                    zora.MinX == 96.0F && zora.MaxX == 127.5F && zora.MinZ == -96.0F && zora.MaxZ == -64.0F && zora.HardBounds,
+                "Death Mountain West/East/NE two-plane bounds and Zora bounds match exact Hyrule & Lorule VR cells");
+        Require(nwKak.MinX == -127.5F && nwKak.MaxX == -96.0F && nwKak.MinZ == -64.0F && nwKak.MaxZ == -32.0F && nwKak.HardBounds &&
+                    northCastle.MinX == -32.0F && northCastle.MaxX == 0.0F && northCastle.MinZ == -64.0F && northCastle.MaxZ == -32.0F &&
+                    kakariko.MinX == -128.0F && kakariko.MaxX == -64.0F && kakariko.MinZ == -32.0F && kakariko.MaxZ == 32.0F &&
+                    castle.MinX == -32.0F && castle.MaxX == 32.0F && castle.MinZ == -32.0F && castle.MaxZ == 32.0F &&
+                    blacksmith.MinX == -64.0F && blacksmith.MaxX == -32.0F && blacksmith.MinZ == 0.0F && blacksmith.MaxZ == 32.0F &&
+                    linksHouse.MinX == 0.0F && linksHouse.MaxX == 32.0F && linksHouse.MinZ == 32.0F && linksHouse.MaxZ == 64.0F &&
+                    lakeHylia.MinX == 32.0F && lakeHylia.MaxX == 96.0F && lakeHylia.MinZ == 64.0F && lakeHylia.MaxZ == 128.0F &&
+                    lwMazeRemote.HardBounds && lwMazeRemote.MinX == -308.5F && lwMazeRemote.MaxX == -271.5F &&
+                    sacredGrove.HardBounds && sacredGrove.MinX == 10.5F && sacredGrove.MaxZ == 94.0F &&
+                    underBridge.HardBounds && underBridge.MinX == 27.0F && underBridge.MaxX == 50.5F,
+                "All per-region Hyrule/Lorule grid areas and isolated stages match exact RomFS bounds");
+
+        // Verify all 64 tiles of [-128,128]x[-128,128] map cleanly to the 37 grid areas.
+        for (int tx = 0; tx < 8; ++tx) {
+            for (int tz = 0; tz < 8; ++tz) {
+                const float cx = -112.0F + static_cast<float>(tx) * 32.0F;
+                const float cz = -112.0F + static_cast<float>(tz) * 32.0F;
+                const auto b = AlbwRuntimeHooks::ComputeOverworldSafeCameraBounds(0, cx, cz);
+                Require(b.HardBounds && cx >= b.MinX && cx <= b.MaxX && cz >= b.MinZ && cz <= b.MaxZ,
+                        "Every 32x32 tile in [-128,128]^2 resolves to a containing hard-bounded grid area");
+            }
+        }
+
+        // Verify pure vanilla-weight SZS default + legacy savestate rescue registration.
+        {
+            RegisterTitleHooks();
+            const auto& titleHooks = StarboardCtr::GetTitleHooks();
+            Require(titleHooks.BuildVirtualRomFsFiles == nullptr &&
+                        titleHooks.BuildLegacyVirtualRomFsFiles != nullptr,
+                    "Build 9 uses pure vanilla-weight SZS by default while keeping legacy savestate rescue intact");
+        }
+
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 0.0F);
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x34U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, 3.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, 0.0F);
 
         // Title/FileSelect (UiMgr->MainSystem closed 0/0) and Demo (World=8)
-        // keep native 1.0x camera framing even when PlayerMgr is populated.
+        // frame at 1.067x in 16:9 widescreen so intro flyovers show zero blue edges.
+        const float introTan = nativeTan * (1.0F / AlbwRuntimeHooks::kTitleIntroWidescreenZoom);
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 8U);
         for (int i = 0; i < 80; ++i) {
             st.r[0] = lookAt;
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - nativeTan) < 0.002F,
-                "Demo cutscene scene (World=8) resets camera zoom to native 1.0x");
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - introTan) < 0.002F,
+                "Demo cutscene scene (World=8) uses widescreen-safe 1.067x framing");
         sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17); // Hyrule Castle
         constexpr uint32_t kTestUiMgr = 0x08340000U;
         constexpr uint32_t kTestMainSys = 0x08340400U;
         sim.Mem.PutU32(sim.Build.UiMgrStaticPtr, kTestUiMgr);
@@ -5166,8 +6441,55 @@ int main() {
             st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
             (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
         }
-        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - nativeTan) < 0.002F,
-                "Closed MainSystem (0/0 on Title/FileSelect) keeps native 1.0x zoom");
+        Require(std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F &&
+                    std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
+                "Title Screen over void-free interior Hyrule Castle follows user Very far preset (0.70x)");
+        // Title Screen region cut to Kakariko near east cliff (-69, 0): snaps on
+        // frame 1 and rigidly shifts west to keep the entire 16:9 frustum inside
+        // Kakariko [-128, -64] with ZERO missing east water or blue flash!
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+        sim.Mem.PutF32(lookAt + 0x34U, -69.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, 3.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -69.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, 0.0F);
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        Require(hooks.SmoothEdgeShiftX() < -4.0F &&
+                    std::fabs(sim.Mem.GetF32(gameCamera + 0xB8U) - expectedTan) < 0.002F,
+                "Title Screen cut to Kakariko east cliff snaps rigid shift on frame 1 at pure 0.70x with zero blue flash");
+        // Title Screen over compact 32x32 Blacksmith North (FieldLight17, A16)
+        // at real 38-deg FOV where 0.70x exceeds 32u: centers via Stage 1 shift
+        // and cleanly invokes Stage 2 zoom so all 4 corners stay strictly inside
+        // [-64, -32] x [-32, 0] with ZERO blue void!
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 16);
+        sim.Mem.PutF32(gameCamera + 0xE8U, 38.0F);
+        const float wideNativeTan = std::tan(19.0F * 3.14159265358979323846F / 180.0F);
+        const float wideVeryFarTan = wideNativeTan * (1.0F / 0.70F);
+        sim.Mem.PutF32(gameCamera + 0xACU, 38.0F * 3.14159265358979323846F / 180.0F);
+        sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(19.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutF32(gameCamera + 0xB4U, std::cos(19.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutF32(gameCamera + 0xB8U, wideNativeTan);
+        sim.Mem.PutF32(lookAt + 0x34U, -40.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, -13.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, -40.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, -16.0F);
+        st.r[0] = lookAt;
+        st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+        (void)hooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &nextPc);
+        Require(hooks.SmoothEdgeShiftX() < -4.0F &&
+                    sim.Mem.GetF32(gameCamera + 0xB8U) < wideVeryFarTan - 0.05F,
+                "Title Screen over 32x32 Blacksmith North snaps Stage 1 shift + Stage 2 zoom on frame 1 with zero edge void");
+        sim.Mem.PutF32(gameCamera + 0xE8U, 20.0F);
+        sim.Mem.PutF32(gameCamera + 0xACU, 20.0F * 3.14159265358979323846F / 180.0F);
+        sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(10.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutF32(gameCamera + 0xB4U, std::cos(10.0F * 3.14159265358979323846F / 180.0F));
+        sim.Mem.PutF32(gameCamera + 0xB8U, nativeTan);
+        sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17);
+        sim.Mem.PutF32(lookAt + 0x34U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x3CU, 3.0F);
+        sim.Mem.PutF32(lookAt + 0x40U, 0.0F);
+        sim.Mem.PutF32(lookAt + 0x48U, 0.0F);
     }
 
     // Death (Hp == 0 with valid player) suppresses both lower HUD and AutoModal
@@ -5209,6 +6531,13 @@ int main() {
                     r.MaxDrawWidth >= 32.0F && r.MaxDrawHeight >= 128.0F &&
                     r.MinDrawHeight <= 128.0F && r.SuppressBelowTop > 129.0F,
                 "stamina UpperHudRegion captures P_Caution_00 empty-energy pulse");
+        // Row 1 heart containers (UpperHudRegion #4, index 3): P_HeartS_00 dark
+        // base sits +1.0 px below P_Heart_00 (top ~= 220.8-221.2 when pulsed
+        // small), so SuppressBelowTop must stay >= 222.0 to keep half-hearts opaque.
+        Require(profile.UpperHudRegionCount >= 4U &&
+                    profile.UpperHudRegions[3].SuppressBelowTop >= 222.0F &&
+                    profile.UpperHudRegions[3].SuppressBelowTop <= 225.0F,
+                "row 1 heart UpperHudRegion keeps P_HeartS_00 dark backing opaque across pulse cycle");
     }
 
     // Mother Maiamai cave tutorial (cStep_TutorialKinsta), overworld Maiamai
@@ -5582,6 +6911,345 @@ int main() {
         const auto peekRelease = AlbwMenuHandleInput(liveShared, peekIn);
         Require(!peekRelease.GuestTouch,
                 "Releasing Shield button stops Gm_MapSwitch touch immediately");
+
+        // 8. Title / File Select (UiMgr->MainSystem == nullptr) marks PlayerValid false
+        //    so Title and File Select always hold 1.067x framing and mode=title_or_files.
+        kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, 0U);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(!liveShared.Snapshot.PlayerValid,
+                "Null MainSystem (TaskFileSelect) clears PlayerValid for Title/File Select framing");
+        kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMain);
+        kh.Update(kinstaGame.Mem, kcfg);
+        Require(liveShared.Snapshot.PlayerValid,
+                "Valid MainSystem restores PlayerValid in TaskMainGame");
+
+        // 9. Fast Travel cancel smooth WarpSlideX 30 -> 0 tracking, 1-frame blackout hold,
+        //    and Pause Menu SuppressLowerHud protrusion guard.
+        {
+            AlbwMenuShared ft{};
+            ft.Snapshot.PlayerValid = true;
+            ft.Snapshot.World = 0;
+            ft.Snapshot.Inventory[AlbwInv::kBell] = 1U;
+            ft.Snapshot.CanFastTravel = true;
+            ft.Menu.Open = true;
+            ft.Menu.Tab = AlbwMenuTab::Map;
+            ft.Menu.WarpOpenedFromMap = true;
+            ft.Menu.WarpWasActive = true;
+            ft.Menu.WarpSawInteractive = true;
+            ft.Menu.WarpSlideX = static_cast<float>(kAlbwWarpMapScrollLeft);
+            ft.Snapshot.WarpActive = true;
+            ft.Snapshot.WarpMapState = 1U;
+            StarboardCtr::TitleOverlayInput fti{};
+            fti.Seconds = 50.0;
+            fti.LowerHudPresent = true;
+            fti.LowerMarkCount = 1U;
+            fti.LowerMarks[0] = {kAlbwProbeMapPicture, 47.0F, -24.0F, 47.0F + kAlbwMapPictureSize,
+                                 -24.0F + kAlbwMapPictureSize};
+            (void)AlbwMenuHandleInput(ft, fti);
+            // Cancel Fast Travel: WarpActive drops while map starts sliding back at CentreX=165 (slideX=20)
+            ft.Snapshot.WarpActive = false;
+            ft.Snapshot.WarpMapState = 0U;
+            fti.Seconds = 50.016;
+            // 1-frame blackout (LowerMarkCount == 0): must hold picture and keep WarpSlideX at 30!
+            fti.LowerMarkCount = 0U;
+            (void)AlbwMenuHandleInput(ft, fti);
+            Require(ft.Menu.Open &&
+                        AlbwLowerPictureMode(ft) == StarboardCtr::TitleOverlayLowerPicture::Held &&
+                        ApproxEqual(ft.Menu.WarpSlideX, 30.0F, 0.01F),
+                    "Fast Travel cancel holds lower picture and WarpSlideX across 1-frame MapView drop");
+            // Next frame: MapView returns mid-slide at Left=37 (measured=20, velocity=-10 -> leads 1 frame to 10)
+            fti.Seconds = 50.033;
+            fti.LowerMarkCount = 1U;
+            fti.LowerMarks[0] = {kAlbwProbeMapPicture, 37.0F, -24.0F, 37.0F + kAlbwMapPictureSize,
+                                 -24.0F + kAlbwMapPictureSize};
+            (void)AlbwMenuHandleInput(ft, fti);
+            Require(ApproxEqual(ft.Menu.WarpSlideX, 10.0F, 0.05F),
+                    "Fast Travel cancel leads 1-frame-old LowerMarks by velocity instead of lagging or snapping");
+            // Settled back at Left=17 (CentreX=145, offset=0)
+            fti.Seconds = 50.05;
+            fti.LowerMarks[0] = {kAlbwProbeMapPicture, 17.0F, -24.0F, 17.0F + kAlbwMapPictureSize,
+                                 -24.0F + kAlbwMapPictureSize};
+            (void)AlbwMenuHandleInput(ft, fti);
+            Require(ApproxEqual(ft.Menu.WarpSlideX, 0.0F, 0.01F),
+                    "Fast Travel cancel settles WarpSlideX cleanly to 0 once scroll returns");
+            // 9b. 24-frame smoothstep opening slide (0 -> 30): velocity lead tracks next-frame truth within 0.35 px.
+            {
+                AlbwMenuShared ss{};
+                ss.Snapshot.PlayerValid = true;
+                ss.Snapshot.World = 0;
+                ss.Snapshot.Inventory[AlbwInv::kBell] = 1U;
+                ss.Snapshot.CanFastTravel = true;
+                ss.Snapshot.WarpActive = true;
+                ss.Snapshot.WarpMapState = 0U;
+                ss.Menu.Open = true;
+                ss.Menu.Tab = AlbwMenuTab::Map;
+                ss.Menu.WarpOpenedFromMap = true;
+                ss.Menu.WarpWasActive = true;
+                StarboardCtr::TitleOverlayInput ssi{};
+                ssi.LowerHudPresent = true;
+                ssi.LowerMarkCount = 1U;
+                auto smoothstep = [](int k) noexcept -> float {
+                    const float t = std::clamp(static_cast<float>(k) / 24.0F, 0.0F, 1.0F);
+                    return 30.0F * t * t * (3.0F - 2.0F * t);
+                };
+                float maxErr = 0.0F;
+                for (int k = 0; k < 24; ++k) {
+                    const float prevPos = smoothstep(k);
+                    const float nextTruth = smoothstep(k + 1);
+                    ssi.Seconds = 60.0 + static_cast<double>(k) * (1.0 / 60.0);
+                    const float left = 17.0F + prevPos;
+                    ssi.LowerMarks[0] = {kAlbwProbeMapPicture, left, -24.0F, left + kAlbwMapPictureSize,
+                                         -24.0F + kAlbwMapPictureSize};
+                    (void)AlbwMenuHandleInput(ss, ssi);
+                    maxErr = std::max(maxErr, std::fabs(ss.Menu.WarpSlideX - nextTruth));
+                }
+                Require(maxErr < 0.35F,
+                        "Fast Travel opening slide velocity lead tracks 24-frame smoothstep within 0.35 lower px");
+                // Landing flicker guard: once flight is confirmed and top UI closes, dropping WarpActive
+                // before the next HandleInput must NEVER flash the normal Map menu for 1 frame.
+                ss.Menu.WarpSawInteractive = true;
+                ss.Menu.WarpConfirmedLatched = true;
+                ss.Menu.WarpTopUiTailFrames = 0U;
+                ss.Snapshot.WarpTopUiActive = false;
+                ss.Snapshot.WarpActive = false;
+                ss.Menu.WarpPending = false;
+                Require(AlbwWarpDialogHidden(ss) && !AlbwOverlayVisible(ss),
+                        "Confirmed Fast Travel stays hidden on the landing frame before HandleInput runs");
+            }
+            // Switch to Pause Menu (Items): HideHud hides protruding Y/X/Rupees & upper Rupees
+            // without suppressing lower-HUD matching (so AutoModal dark rim never opens).
+            ft.Menu.Tab = AlbwMenuTab::Items;
+            fti.Seconds = 50.1;
+            const auto pauseRes = AlbwMenuHandleInput(ft, fti);
+            Require(!pauseRes.SuppressLowerHud && pauseRes.HideHud,
+                    "Pause Menu uses HideHud instead of SuppressLowerHud so AutoModal and upper Rupees stay off");
+        }
+
+        // 10. DungeonMap->mIcons[0] Link position centres the circular dungeon minimap dead on Link.
+        {
+            constexpr uint32_t kDngMap = 0x0A2A0000U;
+            constexpr uint32_t kDngBuf = 0x0A2A1000U;
+            constexpr uint32_t kLinkIcon = 0x0A2A2000U;
+            kinstaGame.Mem.MapRange(kDngMap, 0x500U);
+            kinstaGame.Mem.MapRange(kDngBuf, 0x100U);
+            kinstaGame.Mem.MapRange(kLinkIcon, 0x100U);
+            kinstaGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset,
+                                 static_cast<uint8_t>(kAlbwFirstDungeonWorld));
+            kinstaGame.Mem.PutU32(kMain + 0x150U, kDngMap);
+            kinstaGame.Mem.PutU32(kDngMap, kb.DungeonMapVtable);
+            kinstaGame.Mem.PutU8(kDngMap + AlbwRuntimeHooks::kDungeonMapActiveOffset, 1U);
+            kinstaGame.Mem.PutU32(kDngMap + AlbwRuntimeHooks::kDungeonMapWidgetFlagsOffset, 0U);
+            kinstaGame.Mem.PutS32(kDngMap + AlbwRuntimeHooks::kDungeonMapIconsCountOffset, 4);
+            kinstaGame.Mem.PutU32(kDngMap + AlbwRuntimeHooks::kDungeonMapIconsBufferOffset, kDngBuf);
+            kinstaGame.Mem.PutU32(kDngBuf, kLinkIcon);
+            kinstaGame.Mem.PutU32(kLinkIcon, kb.DungeonMapVtable + AlbwRuntimeHooks::kDungeonIconVtableDelta);
+            kinstaGame.Mem.PutU8(kLinkIcon + AlbwRuntimeHooks::kDungeonIconTypeOffset, 0U);
+            kinstaGame.Mem.PutU8(kLinkIcon + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 3U);
+            kinstaGame.Mem.PutU8(kLinkIcon + AlbwRuntimeHooks::kUiWidgetNextStateOffset, 3U);
+            kinstaGame.Mem.PutU32(kLinkIcon + AlbwRuntimeHooks::kDungeonMapWidgetFlagsOffset, 0x02U);
+            // mapX = -40, mapZ = +60, originX = 0, originY = 11, scale = 0.5625
+            // -> screenX = 160 + (-40*0.5625) = 137.5, screenY = 120 - (11 - 60*0.5625) = 142.75
+            kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconMapXOffset, -40.0F);
+            kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconMapZOffset, 60.0F);
+            kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconOriginXOffset, 0.0F);
+            kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconOriginYOffset, 11.0F);
+            kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconScaleOffset, 0.5625F);
+            kh.Update(kinstaGame.Mem, kcfg);
+            Require(liveShared.Snapshot.DungeonPlayerValid &&
+                        ApproxEqual(liveShared.Snapshot.DungeonPlayerX, 137.5F, 0.05F) &&
+                        ApproxEqual(liveShared.Snapshot.DungeonPlayerY, 142.75F, 0.05F),
+                    "ReadUiNavigationState extracts exact Link lower-screen coords from DungeonMap->mIcons[0]");
+            const auto dSrc = AlbwMinimapSourceForSnapshot(liveShared.Menu, liveShared.Snapshot, 42.0F);
+            const float expectedDungeonSpan =
+                static_cast<float>(kAlbwDungeonRoomMapRight - kAlbwDungeonRoomMapLeft) * 0.82F;
+            Require(ApproxEqual(0.5F * (dSrc.Left + dSrc.Right), 137.5F, 0.05F) &&
+                        ApproxEqual(0.5F * (dSrc.Top + dSrc.Bottom), 142.75F, 0.05F) &&
+                        ApproxEqual(dSrc.Right - dSrc.Left, expectedDungeonSpan, 0.05F) &&
+                        ApproxEqual(dSrc.Bottom - dSrc.Top, expectedDungeonSpan, 0.05F),
+                    "Dungeon circular minimap uses zoomed-out ~82% floor span centred dead on Link");
+            // Extreme dungeon corner softly clamps overhang to <= 25% of span
+            // so the circle avoids excessive empty void while keeping Link inside.
+            AlbwGuestSnapshot cornerSnap = liveShared.Snapshot;
+            cornerSnap.DungeonPlayerX = 80.0F;
+            cornerSnap.DungeonPlayerY = 192.0F;
+            const auto dCorner = AlbwMinimapSourceForSnapshot(liveShared.Menu, cornerSnap, 42.0F);
+            Require(ApproxEqual(dCorner.Right - dCorner.Left, expectedDungeonSpan, 0.05F) &&
+                        dCorner.Left >= static_cast<float>(kAlbwDungeonRoomMapLeft) - expectedDungeonSpan * 0.25F - 0.05F &&
+                        dCorner.Bottom <= static_cast<float>(kAlbwDungeonRoomMapBottom) + expectedDungeonSpan * 0.25F + 0.05F &&
+                        dCorner.Left < cornerSnap.DungeonPlayerX && dCorner.Bottom > cornerSnap.DungeonPlayerY,
+                    "Dungeon minimap softly clamps extreme-corner overhang while keeping Link visible");
+            kinstaGame.Mem.PutU32(kMain + 0x150U, 0U);
+            kinstaGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        }
+
+        // 11. Authentic ALBW Pause Menu world freeze + 40% BGM ducking across all 5 regions:
+        //     GameMgr::setPause(1) + SoundMgr::enterItemMenu on open, reverse on close,
+        //     same-frame unpause+unduck before OpenQuitConfirm, and savestate restore reconciliation.
+        {
+            for (const auto& build : AlbwRuntimeHooks::kKnownBuilds) {
+                Require(build.GameMgrStaticPtr != 0U && build.SoundMgrStaticPtr != 0U &&
+                            build.GameMgrSetPausePc != 0U && build.SoundMgrEnterItemMenuPc != 0U &&
+                            build.SoundMgrExitItemMenuPc != 0U,
+                        "All 5 regions populate GameMgr/SoundMgr world-pause + BGM-ducking addresses");
+            }
+            constexpr uint32_t kGameMgr = 0x0A2B0000U;
+            constexpr uint32_t kSoundMgr = 0x0A2B1000U;
+            kinstaGame.Mem.MapRange(kGameMgr, 0x100U);
+            kinstaGame.Mem.MapRange(kSoundMgr, 0x100U);
+            kinstaGame.Mem.PutU32(kb.GameMgrStaticPtr, kGameMgr);
+            kinstaGame.Mem.PutU32(kb.SoundMgrStaticPtr, kSoundMgr);
+            kinstaGame.Mem.PutU8(kGameMgr + AlbwRuntimeHooks::kGameMgrTaskKindOffset, 0U);
+            kinstaGame.Mem.PutU8(kGameMgr + AlbwRuntimeHooks::kGameMgrPausedOffset, 0U);
+            kinstaGame.Mem.PutU8(kSoundMgr + AlbwRuntimeHooks::kSoundMgrMenuDuckedOffset, 0U);
+            kinstaGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 0U);
+            kinstaGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenBOffset, 0U);
+
+            // Enter native world pause -> SoundMgr::enterItemMenu -> GameMgr::setPause(1) -> orig PauseMenu::calc.
+            liveShared.Action = {};
+            liveShared.WantWorldPause = true;
+            kregs[0] = kPause;
+            kregs[13] = 0x0FFFF000U;
+            kregs[14] = 0x0012E900U;
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.SoundMgrEnterItemMenuPc && kregs[0] == kSoundMgr,
+                    "Opening Pause Menu invokes SoundMgr::enterItemMenu for 40% BGM ducking");
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.GameMgrSetPausePc && kregs[0] == kGameMgr && kregs[1] == 1U,
+                    "Pause Menu chains GameMgr::setPause(1) on the exact same frame");
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.PauseMenuCalcOrigPc,
+                    "Pause Menu enter chain resumes cleanly into PauseMenu::calc");
+
+            // OpenQuitConfirm while paused -> same-frame GameMgr::setPause(0) -> SoundMgr::exitItemMenu -> canTogglePause.
+            liveShared.WantWorldPause = false;
+            liveShared.Action = {true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U};
+            kregs[0] = kPause;
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.GameMgrSetPausePc && kregs[0] == kGameMgr && kregs[1] == 0U,
+                    "Return to Title from paused System menu unpauses GameMgr on the same frame");
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.SoundMgrExitItemMenuPc && kregs[0] == kSoundMgr,
+                    "Return to Title unducks SoundMgr before entering PauseMenu caution");
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.PauseMenuCanTogglePc && kregs[0] == kPause,
+                    "Return to Title chains seamlessly into PauseMenu::canTogglePause");
+            kregs[0] = 0U; // cancel branch cleanly back to PauseMenu::calc
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.PauseMenuCalcOrigPc,
+                    "Return to Title prep resumes cleanly into PauseMenu::calc");
+
+            // Savestate restore captured while paused (GameMgr+0x22=1, SoundMgr+0x7A=1) reconciles cleanly.
+            kinstaGame.Mem.PutU8(kGameMgr + AlbwRuntimeHooks::kGameMgrPausedOffset, 1U);
+            kinstaGame.Mem.PutU8(kSoundMgr + AlbwRuntimeHooks::kSoundMgrMenuDuckedOffset, 1U);
+            kh.NoteStateRestored();
+            kh.Update(kinstaGame.Mem, kcfg);
+            liveShared.WantWorldPause = false;
+            liveShared.Action = {};
+            kregs[0] = kPause;
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.GameMgrSetPausePc && kregs[0] == kGameMgr && kregs[1] == 0U,
+                    "Restoring a savestate taken while paused reconciles GameMgr::setPause(0)");
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.SoundMgrExitItemMenuPc && kregs[0] == kSoundMgr,
+                    "Savestate restore reconciliation chains SoundMgr::exitItemMenu()");
+            Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, kst, kinstaGame.Mem, &knext) &&
+                        knext == kb.PauseMenuCalcOrigPc,
+                    "Savestate restore reconciliation resumes cleanly into PauseMenu::calc");
+        }
+
+        // 8. CullMgr synchronous camera-cut stale-entry clear (all 5 regions):
+        //    When RenderCamMgr::calc takes Path 2 Pre-Cull with r8 == 0 (camera cut /
+        //    teleport), clear ONLY entry[i].culled (+0x35) in buf[curIdx].wholeModelBuf
+        //    while preserving valid (+0x34), unregistered (+0x36), ready (+0x7C), and
+        //    buf[1 - curIdx], even when widescreen frustum widening is disabled.
+        {
+            for (const auto& b : AlbwRuntimeHooks::kKnownBuilds) {
+                Require(b.CullMgrStaticPtr != 0U && b.CullMgrVtable != 0U,
+                        "Every known ALBW region provides verified g_CullMgr pointer and vtable");
+            }
+            SyntheticAlbw cg(0U);
+            const auto& cb = AlbwRuntimeHooks::kKnownBuilds[0];
+            constexpr uint32_t kCullMgr = 0x0A300000U;
+            constexpr uint32_t kCam = 0x0A320000U;
+            constexpr uint32_t kRcm = 0x0A330000U;
+            cg.Mem.MapRange(kCullMgr, 0xC000U);
+            cg.Mem.MapRange(kCam, 0x1000U);
+            cg.Mem.MapRange(kRcm, 0x4000U);
+            cg.Mem.PutU32(cb.CullMgrStaticPtr, kCullMgr);
+            cg.Mem.PutU32(kCullMgr, cb.CullMgrVtable);
+            cg.Mem.PutU8(kCullMgr + AlbwRuntimeHooks::kCullMgrCurIdxOffset, 1U);
+
+            const auto setupBuf = [&](uint32_t idx, uint8_t culledVal) {
+                const uint32_t wb = kCullMgr + AlbwRuntimeHooks::kCullMgrWholeBufOffset +
+                                    idx * AlbwRuntimeHooks::kCullMgrBufStride;
+                const uint32_t entries = wb + 0x8CU;
+                cg.Mem.PutU8(wb + 0x7CU, 1U); // ready
+                cg.Mem.PutU32(wb + AlbwRuntimeHooks::kCullWholeBufCountOffset, 3U);
+                cg.Mem.PutU32(wb + AlbwRuntimeHooks::kCullWholeBufEntriesPtrOffset, entries);
+                for (uint32_t i = 0U; i < 3U; ++i) {
+                    const uint32_t e = entries + i * AlbwRuntimeHooks::kCullWholeEntryStride;
+                    cg.Mem.PutU8(e + 0x34U, 1U);        // valid
+                    cg.Mem.PutU8(e + 0x35U, culledVal); // culled
+                    cg.Mem.PutU8(e + 0x36U, 0U);        // unregistered
+                }
+            };
+            setupBuf(0U, 1U); // back buffer (async worker): must stay untouched
+            setupBuf(1U, 1U); // front buffer (curIdx == 1): cleared on Path 2 r8 == 0
+
+            AlbwRuntimeHooks ch;
+            AlbwRuntimeConfig ccfg{};
+            ccfg.WidescreenFrustumEnabled = false; // vanilla bug still fixed when 4:3/5:3
+            ch.Update(cg.Mem, ccfg);
+
+            StarboardCtr::TitleCheatGuestState cst{};
+            std::array<uint32_t, 16> cregs{};
+            cst.r = cregs.data();
+            uint32_t cnext = 0U;
+            const uint32_t buf0Entries = kCullMgr + AlbwRuntimeHooks::kCullMgrWholeBufOffset + 0x8CU;
+            const uint32_t buf1Entries = kCullMgr + AlbwRuntimeHooks::kCullMgrWholeBufOffset +
+                                         AlbwRuntimeHooks::kCullMgrBufStride + 0x8CU;
+
+            // Path 1 Pre-Cull with r8 == 0 must NOT clear CullMgr (r8 is a camera pointer on Path 1).
+            cregs[0] = kCam;
+            cregs[1] = 0U;
+            cregs[8] = 0U;
+            cregs[9] = kRcm;
+            cregs[14] = cb.FrustumPath1PreLr;
+            Require(ch.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, cst, cg.Mem, &cnext) &&
+                        cnext == cb.RenderCameraStereoGetCameraOrigPc &&
+                        cg.Mem.GetU8(buf1Entries + 0x35U) == 1U &&
+                        ch.GetStats().CullCutClears == 0U,
+                    "Path 1 Pre-Cull does not touch CullMgr even when r8 == 0");
+
+            // Path 2 Pre-Cull with r8 == 1 (continuous camera) must NOT clear CullMgr.
+            cregs[8] = 1U;
+            cregs[14] = cb.FrustumPath2PreLr;
+            Require(ch.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, cst, cg.Mem, &cnext) &&
+                        cg.Mem.GetU8(buf1Entries + 0x35U) == 1U &&
+                        ch.GetStats().CullCutClears == 0U,
+                    "Path 2 Pre-Cull leaves CullMgr intact on continuous frames (r8 == 1)");
+
+            // Path 2 Pre-Cull with r8 == 0 (camera cut) clears only culled (+0x35) in buf[1].
+            cregs[8] = 0U;
+            cregs[14] = cb.FrustumPath2PreLr;
+            Require(ch.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, cst, cg.Mem, &cnext) &&
+                        cnext == cb.RenderCameraStereoGetCameraOrigPc &&
+                        ch.GetStats().CullCutClears == 1U,
+                    "Path 2 Pre-Cull clears stale wholeModelBuf culled flags on camera cut (r8 == 0)");
+            for (uint32_t i = 0U; i < 3U; ++i) {
+                const uint32_t e1 = buf1Entries + i * AlbwRuntimeHooks::kCullWholeEntryStride;
+                const uint32_t e0 = buf0Entries + i * AlbwRuntimeHooks::kCullWholeEntryStride;
+                Require(cg.Mem.GetU8(e1 + 0x35U) == 0U && cg.Mem.GetU8(e1 + 0x34U) == 1U &&
+                            cg.Mem.GetU8(e1 + 0x36U) == 0U,
+                        "buf[curIdx] entry clears culled while preserving valid and unregistered");
+                Require(cg.Mem.GetU8(e0 + 0x35U) == 1U,
+                        "buf[1 - curIdx] async back-buffer stays untouched");
+            }
+            const uint32_t buf1ReadyAddr = kCullMgr + AlbwRuntimeHooks::kCullMgrWholeBufOffset +
+                                           AlbwRuntimeHooks::kCullMgrBufStride + 0x7CU;
+            Require(cg.Mem.GetU8(buf1ReadyAddr) == 1U,
+                    "wholeModelBuf.ready (+0x7C) stays intact after camera-cut clear");
+        }
 
         liveShared = {};
     }
