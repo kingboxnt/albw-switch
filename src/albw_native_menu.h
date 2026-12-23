@@ -493,12 +493,6 @@ struct AlbwRenderedMapPane {
                 pane.OriginY = view.CentreY();
                 pane.ScaleX = 1.0F;
                 pane.ScaleY = 1.0F;
-            } else if ((snapshot.MapZoomState == 2U ||
-                        (snapshot.MapZoomState == 1U && view.Size > 508.0F)) &&
-                       view.Size > 490.0F &&
-                       std::hypot(view.CentreX() - pane.OriginX, view.CentreY() - pane.OriginY) > 6.0F) {
-                pane.OriginX = view.CentreX();
-                pane.OriginY = view.CentreY();
             }
         }
         return pane;

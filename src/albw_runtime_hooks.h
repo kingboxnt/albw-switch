@@ -2956,9 +2956,9 @@ class AlbwRuntimeHooks {
             (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
             return;
         }
-        // Track Link directly every frame while zoomed in; keep snapshot's
-        // MapPanePos synchronized with the guest's already-rendered mapPane
-        // so AlbwResolveRenderedMapPane never jumps 1 frame ahead of PICA.
+        // Track Link directly for the next guest frame while zoomed in; leave
+        // snapshot.MapPanePos untouched so DrawTitleOverlay (which runs right
+        // before PresentVisualFrame) crops this exact rendered frame with zero lag.
         const uint32_t zeroBits = std::bit_cast<uint32_t>(0.0F);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetXOffset, nextXBits);
         (void)WriteHostU32(memory, fieldMap + kFieldMapPanTargetYOffset, nextYBits);
@@ -2970,10 +2970,6 @@ class AlbwRuntimeHooks {
         if (ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) && IsValidHeapPtr(mapPane)) {
             (void)WriteHostU32(memory, mapPane + kPanePosOffset, nextXBits);
             (void)WriteHostU32(memory, mapPane + kPanePosOffset + 4U, nextYBits);
-        }
-        if (snapshot.MapPaneValid) {
-            snapshot.MapPanePosX = targetX;
-            snapshot.MapPanePosY = targetY;
         }
     }
 

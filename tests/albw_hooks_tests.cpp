@@ -3869,10 +3869,18 @@ void TestMsbtParserAndWave1Extras() {
             "SyncNativeMenu reads EventFlagMgr bits and MaiamaisHeld accurately");
     const float panX = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetXOffset));
     const float panY = std::bit_cast<float>(game.Mem.GetU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanTargetYOffset));
+    const float paneMemX = std::bit_cast<float>(game.Mem.GetU32(kMapPane + AlbwRuntimeHooks::kPanePosOffset));
+    const float paneMemY = std::bit_cast<float>(game.Mem.GetU32(kMapPane + AlbwRuntimeHooks::kPanePosOffset + 4U));
     Require(panX > 10.0F && panY > 10.0F &&
-                ApproxEqual(liveShared.Snapshot.MapPanePosX, panX, 0.01F) &&
+                ApproxEqual(paneMemX, panX, 0.01F) &&
+                ApproxEqual(paneMemY, panY, 0.01F) &&
+                ApproxEqual(liveShared.Snapshot.MapPanePosX, 0.0F, 0.01F) &&
+                ApproxEqual(liveShared.Snapshot.MapPanePosY, 0.0F, 0.01F),
+            "UpdateZoomedFieldMapFollow updates guest FieldMap pan for next frame while preserving current rendered snapshot MapPanePos");
+    hooks.Update(game.Mem, cfg);
+    Require(ApproxEqual(liveShared.Snapshot.MapPanePosX, panX, 0.01F) &&
                 ApproxEqual(liveShared.Snapshot.MapPanePosY, panY, 0.01F),
-            "UpdateZoomedFieldMapFollow smoothly steers zoomed FieldMap pan and syncs snapshot MapPanePos on the same frame");
+            "Next frame SyncNativeMenu reads the updated guest mapPane position");
 
     // 7. Direct guest menu hooks (ZoomInAt, ZoomOut, PlacePinAt, OpenWarp,
     //    OpenQuitConfirm -> state 3 -> state 4 caution -> Cancel close) and
@@ -4793,16 +4801,16 @@ void TestMsbtParserAndWave1Extras() {
                             ApproxEqual(pane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(pane.ScaleX, 1.0F, 0.01F),
                         "AlbwResolveRenderedMapPane uses phase-matched guest MapPane when steady zoomed in");
-                // 1-frame zoom-in completion snap: guest MapPanePos jumped ahead
-                // of the rendered 512px P_SampleMapL quad -> lock onto rendered quad.
+                // Stale 1-frame-behind LowerMarks 512px quad must NOT override
+                // 0-frame phase-matched guest MapPanePos on zoom-end transition.
                 AlbwMapView laggingQuad = renderedView;
                 laggingQuad.Left = -140.0F;
                 laggingQuad.Top = -170.0F;
                 const auto syncedPane = AlbwResolveRenderedMapPane(laggingQuad, aheadSnap);
-                Require(ApproxEqual(syncedPane.OriginX, laggingQuad.CentreX(), 0.01F) &&
-                            ApproxEqual(syncedPane.OriginY, laggingQuad.CentreY(), 0.01F) &&
+                Require(ApproxEqual(syncedPane.OriginX, 95.0F, 0.01F) &&
+                            ApproxEqual(syncedPane.OriginY, 74.0F, 0.01F) &&
                             ApproxEqual(syncedPane.ScaleX, 1.0F, 0.01F),
-                        "AlbwResolveRenderedMapPane locks onto rendered 512px quad on 1-frame zoom-end pan jump");
+                        "AlbwResolveRenderedMapPane trusts 0-frame guest MapPanePos over lagging 512px LowerMarks quad");
                 aheadSnap.MapPaneValid = false;
                 const auto fallbackPane = AlbwResolveRenderedMapPane(renderedView, aheadSnap);
                 Require(ApproxEqual(fallbackPane.OriginX, renderedView.CentreX(), 0.01F) &&
