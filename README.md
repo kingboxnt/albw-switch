@@ -17,7 +17,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 | | |
 | --- | --- |
 | **Performance** | 1080p60 docked and 720p60 handheld with automatic dynamic resolution, low input latency, and fast loading |
-| **Visuals** | Native 16:9 widescreen with expanded culling, 4x font & UI upscaling, optional 3D-only FXAA, adjustable Camera Distance, custom Tunic & Cap colours, and Hide HUD |
+| **Visuals** | Native 16:9 widescreen with expanded culling, 4x font & UI upscaling, a 3D-only Remaster Look on by default (FXAA, CAS sharpening, subtle depth-crease AO, soft bloom and fake GI over the original palette; the HUD is untouched; toggle it under **Display**), adjustable Camera Distance, custom Tunic & Cap colours, and Hide HUD |
 | **Single-Screen UI** | *Link's Awakening*-proportioned 16:9 corner HUD (with Dungeon Keys tucked right under Rupees), outlined story subtitles, compact dialogue boxes, round corner minimap with rim markers, dedicated live **Full Map** (`-` or tap minimap) with Pin Edit, Fast Travel, Maiamai Map, and Hyrule/Lorule Map Peek, native Cutscene Skip, and a paused **Items / Status / System** menu (`+`) |
 | **Controls** | Joy-Con and Pro Controller with custom button mapping (`ZL`/`ZR` Boots & Shield, `R`/`L` map zoom by default), handheld touchscreen, Switch keyboard (`swkbd`), and tuned HD Rumble |
 | **Extras** | Full multi-language support (follows Switch language or selectable in **System > Language** across game & menus), settings and pause menus in 12 languages, instant save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |

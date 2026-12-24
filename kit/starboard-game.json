@@ -39,8 +39,11 @@
   "default_config": {
     "deko3d_swapchain_images": "3\n",
     "fps60": "0\n",
+    "fxaa": "1\n",
     "gpu_raw_copies": "1\n",
     "gx_worker": "1\n",
+    "post_grade": "1\n",
+    "post_tune": "look=neutral vib=0.12 cas=0.6 bloom=0.14 bloomth=0.65 gi=0.2 ao=0.5 aor=2.0\n",
     "renderer": "deko3d\n",
     "resolution_scale": "3\n",
     "resolution_scale_docked": "4.5\n",
