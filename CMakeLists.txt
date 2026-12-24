@@ -15,7 +15,7 @@ set(STARBOARD_SWITCH_ROOT_DIR "sdmc:/switch/albw" CACHE STRING "" FORCE)
 set(STARBOARD_SWITCH_NRO_AUTHOR "Starboard" CACHE STRING "" FORCE)
 set(STARBOARD_SWITCH_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/switch/icon.jpg" CACHE FILEPATH "")
 set(STARBOARD_SWITCH_UPDATE_MANIFEST_URL
-    "https://github.com/starboard-nx/albw-switch/releases/latest/download/albw-switch-release.json"
+    "https://github.com/kingboxnt/albw-switch/releases/latest/download/albw-switch-release.json"
     CACHE STRING "")
 set(STARBOARD_RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-recomp" CACHE PATH "")
 

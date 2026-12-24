@@ -6,7 +6,7 @@
   "nro_name": "albw.nro",
   "plugin_name": "albw_title_aot.so",
   "process_manifest_name": "albw_native_process_manifest.json",
-  "updater_manifest_url": "https://github.com/starboard-nx/albw-switch/releases/latest/download/albw-switch-release.json",
+  "updater_manifest_url": "https://github.com/kingboxnt/albw-switch/releases/latest/download/albw-switch-release.json",
   "supported_versions": [
     {
       "name": "Europe, v0 (CTR-P-BZLP, title 00040000000EC400)",

@@ -31,7 +31,7 @@ An unofficial native Nintendo Switch port of *The Legend of Zelda: A Link Betwee
 ## Installation
 
 1. **Download and extract**
-   - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/albw-switch/releases/latest) and extract it to a folder.
+   - Grab the latest archive for your OS from [Releases](https://github.com/kingboxnt/albw-switch/releases/latest) and extract it to a folder.
 
 2. **Run `albw-switch-setup`**
    - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `albw-switch-setup` (or drag your dump onto it).
@@ -115,7 +115,7 @@ Hold **L3 + R3** in-game and select **Update game** to download and install the 
 Needs [Podman](https://podman.io) or [Docker](https://www.docker.com), and [Rust](https://rustup.rs). See the [starboard-ctr kit README](https://github.com/starboard-nx/starboard-ctr/blob/main/kit/README.md) for options.
 
 ```bash
-git clone --recursive https://github.com/starboard-nx/albw-switch.git
+git clone --recursive https://github.com/kingboxnt/albw-switch.git
 cd albw-switch
 kit/build.sh "/path/to/your-game.3ds"
 ```

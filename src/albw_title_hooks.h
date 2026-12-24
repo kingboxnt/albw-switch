@@ -783,7 +783,7 @@ inline void RegisterTitleHooks() noexcept {
     h.Identity.WindowsPluginFilename = "albw_title_aot.dll";
     h.Identity.ProcessManifestFilename = "albw_native_process_manifest.json";
     h.Identity.DefaultUpdaterManifestUrl =
-        "https://github.com/starboard-nx/albw-switch/releases/latest/download/albw-switch-release.json";
+        "https://github.com/kingboxnt/albw-switch/releases/latest/download/albw-switch-release.json";
     h.Identity.PcSetupToolName = "albw-switch-setup";
     h.Identity.GameFontArchive = "EU/RegionBoot.szs";
     h.Identity.GameFontArchiveFallbacks = {

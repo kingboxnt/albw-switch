@@ -32,11 +32,6 @@ on:
         required: false
         default: true
         type: boolean
-      draft:
-        description: "Publish the release as a draft for review first"
-        required: false
-        default: true
-        type: boolean
       prerelease:
         description: "Publish as a GitHub pre-release (e.g. rolling tag 'prerelease' for opt-in OTA testing)"
         required: false
@@ -604,7 +599,6 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           APP_VERSION: ${{ inputs.version }}
           RELEASE_NOTES: ${{ inputs.notes }}
-          IS_DRAFT: ${{ inputs.draft }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
           NRO_ONLY: ${{ inputs.nro_only }}
         run: |
@@ -691,7 +685,8 @@ jobs:
               printf '%s\n' "> No game files, assets, firmware, or keys are included. Licensed under [GPL-3.0-or-later](${REPO_URL}/blob/main/LICENSE)."
             } > "$out"
           }
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+          EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .id" 2>/dev/null | head -n 1 || true)"
+          if [ -n "$EXISTING_ID" ]; then
             if [ "$IS_PRERELEASE" = "true" ]; then
               # Refuse to force-move a stable release tag if someone passes prerelease=true by mistake.
               case "$RELEASE_TAG" in
@@ -707,20 +702,20 @@ jobs:
               write_prerelease_notes "$NOTES_FILE"
               gh release edit "$RELEASE_TAG" \
                 --prerelease \
-                --draft="$IS_DRAFT" \
+                --draft=false \
                 --title "v${APP_VERSION} (Test Build)" \
                 --notes-file "$NOTES_FILE"
               rm -f "$NOTES_FILE"
             else
               gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+              gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
             fi
           else
             CREATE_FLAGS=()
-            if [ "$IS_DRAFT" = "true" ]; then
-              CREATE_FLAGS+=(--draft)
-            fi
             if [ "$IS_PRERELEASE" = "true" ]; then
               CREATE_FLAGS+=(--prerelease)
+            else
+              CREATE_FLAGS+=(--latest)
             fi
             NOTES_FILE="$(mktemp)"
             if [ "$IS_PRERELEASE" = "true" ]; then

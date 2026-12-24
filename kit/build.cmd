@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Thin per-game build wrapper for starboard-nx/albw-switch on Windows.
+rem Thin per-game build wrapper for kingboxnt/albw-switch on Windows.
 rem Delegates to the pinned deps\starboard-ctr\kit\build.ps1 with ALBW's
 rem starboard-game.json and identity variables set, as kit/build.sh does.
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"

@@ -8,7 +8,7 @@ Starboard is organised into three layers:
 
 1. **[`starboard-recomp`](https://github.com/starboard-nx/starboard-recomp):** Pure-Rust (`std`-only) ARM32 to AArch64 static recompiler, 3DS binary discovery, Switch `ET_DYN` plugin linker, and end-user Switch SD setup CLI (`starboard-kit-tools`, `sm3dl-aot-gen`, `albw-switch-setup`).
 2. **[`starboard-ctr`](https://github.com/starboard-nx/starboard-ctr):** Shared C++20 3DS-on-Switch runtime: CTR OS/FS/HID/DSP HLE, PICA200 frontend, [`deko3d`](https://github.com/devkitPro/deko3d) / OpenGL / Vulkan backends, on-console [`uam`](https://github.com/devkitPro/uam) shader compiler, [Azahar](https://github.com/azahar-emu/azahar) audio/PICA core, Switch ELF plugin loader, in-console HTTPS updater, and shared build kit (`kit/`).
-3. **Per-game port repos** (e.g. [`albw-switch`](https://github.com/starboard-nx/albw-switch)): Thin title repositories pinning `starboard-recomp` and `starboard-ctr`, holding title-specific metadata (`kit/starboard-game.json`), HUD/haptics hooks (`src/albw_title_hooks.h`), and release packaging.
+3. **Per-game port repos** (e.g. [`albw-switch`](https://github.com/kingboxnt/albw-switch)): Thin title repositories pinning `starboard-recomp` and `starboard-ctr`, holding title-specific metadata (`kit/starboard-game.json`), HUD/haptics hooks (`src/albw_title_hooks.h`), and release packaging.
 
 Please open PRs in the lowest layer that makes sense so every Starboard title benefits automatically.
 

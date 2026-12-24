@@ -1,6 +1,6 @@
 # Corresponding source
 
-The A Link Between Worlds port is built from [starboard-nx/albw-switch](https://github.com/starboard-nx/albw-switch)
+The A Link Between Worlds port is built from [kingboxnt/albw-switch](https://github.com/kingboxnt/albw-switch)
 and its two submodules, at the commits this repository pins:
 
 | Program | Built from |
