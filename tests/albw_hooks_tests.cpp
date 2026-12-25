@@ -4464,16 +4464,16 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapSortedIndicesOffset + 4U, 1U);
         hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapIconsArrayOffset, kVane0Addr);
         hookGame.Mem.PutU32(kWarp + AlbwRuntimeHooks::kWarpMapIconsArrayOffset + 4U, kVane1Addr);
-        // Vane 0 far at world (80, 0, 80) -> layout (74, -37) => screen (234, 157).
+        // Vane 0 far at world (80, 80) -> layout (74, -37) => screen (234, 157).
         hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconLayoutXOffset, 74.0F);
         hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconLayoutYOffset, -37.0F);
-        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset, 80.0F);
-        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset + 8U, 80.0F);
-        // Vane 1 close to Link at world (0, 0, 0) -> layout (20, 17) => screen (180, 103).
+        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconWorldXOffset, 80.0F);
+        hookGame.Mem.PutF32(kVane0Addr + AlbwRuntimeHooks::kWarpPointIconWorldZOffset, 80.0F);
+        // Vane 1 close to Link at world (0, 0) -> layout (20, 17) => screen (180, 103).
         hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconLayoutXOffset, 20.0F);
         hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconLayoutYOffset, 17.0F);
-        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset, 0.0F);
-        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconWorldPosOffset + 8U, 0.0F);
+        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconWorldXOffset, 0.0F);
+        hookGame.Mem.PutF32(kVane1Addr + AlbwRuntimeHooks::kWarpPointIconWorldZOffset, 0.0F);
         hookGame.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 4.0F);
         hookGame.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 4.0F);
         dh.Update(hookGame.Mem, dcfg);

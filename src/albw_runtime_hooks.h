@@ -226,9 +226,10 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kWarpMapUnlockedCountOffset = 0x160U;
     static constexpr uint32_t kWarpMapSortedIndicesOffset = 0x164U;
     static constexpr uint32_t kWarpMapSelectedVaneOffset = 0x1B0U;
+    static constexpr uint32_t kWarpPointIconWorldXOffset = 0x74U;
+    static constexpr uint32_t kWarpPointIconWorldZOffset = 0x78U;
     static constexpr uint32_t kWarpPointIconLayoutXOffset = 0x7CU;
     static constexpr uint32_t kWarpPointIconLayoutYOffset = 0x80U;
-    static constexpr uint32_t kWarpPointIconWorldPosOffset = 0x88U;
     static constexpr uint32_t kWarpTopUiNamePtrOffset = 0xBCU;
     static constexpr uint32_t kWarpTopUiAltNamePtrOffset = 0x148U;
     static constexpr uint32_t kUiMgrMainSystemOffset = 0x80U;
@@ -2654,8 +2655,8 @@ class AlbwRuntimeHooks {
                     if (outWx != nullptr && outWz != nullptr) {
                         uint32_t wxBits = 0U;
                         uint32_t wzBits = 0U;
-                        if (ReadU32(memory, iconPtr + kWarpPointIconWorldPosOffset, wxBits) &&
-                            ReadU32(memory, iconPtr + kWarpPointIconWorldPosOffset + 8U, wzBits)) {
+                        if (ReadU32(memory, iconPtr + kWarpPointIconWorldXOffset, wxBits) &&
+                            ReadU32(memory, iconPtr + kWarpPointIconWorldZOffset, wzBits)) {
                             *outWx = std::bit_cast<float>(wxBits);
                             *outWz = std::bit_cast<float>(wzBits);
                         }
