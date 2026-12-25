@@ -489,13 +489,10 @@ class AlbwRuntimeHooks {
     }
 
     [[nodiscard]] bool ShouldUpdate(const AlbwRuntimeConfig& config) const noexcept {
-        if (mStats.SignatureChecked && !mStats.SignatureMatches) {
-            return false;
-        }
         // A verified build always updates: the native menu and minimap read
-        // their state here every guest frame.
+        // their state here every guest frame. Retries while code is unmapped.
         (void)config;
-        return true;
+        return mBuildLatch.ShouldUpdate();
     }
 
     [[nodiscard]] static constexpr uint8_t LowHealthThreshold(uint8_t maxHp) noexcept {
@@ -521,6 +518,7 @@ class AlbwRuntimeHooks {
         detail::MenuShared().Menu.Objective = {};
         detail::MenuShared().Menu.Objectives = {};
         detail::MenuShared().Menu.ObjectiveCount = 0U;
+        mBuildLatch.Reset();
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.Region = AlbwBuildRegion::Unknown;
@@ -2065,48 +2063,33 @@ class AlbwRuntimeHooks {
 
     template <typename Memory>
     bool EnsureSignatureChecked(Memory& memory) noexcept {
-        if (mStats.SignatureChecked) {
-            return mStats.SignatureMatches;
+        bool settledNow = false;
+        const auto reader = [&memory](uint32_t addr, uint32_t& out) noexcept {
+            return ReadU32(memory, addr, out);
+        };
+        const bool matched = mBuildLatch.Probe(reader, kKnownBuilds, 0U, &settledNow);
+        mBuild = mBuildLatch.Build();
+        mStats.SignatureChecked = mBuildLatch.Checked();
+        mStats.SignatureMatches = mBuildLatch.Matched();
+        mStats.Region = (mBuild != nullptr) ? mBuild->Region : AlbwBuildRegion::Unknown;
+        if (settledNow) {
+            std::fprintf(stderr, "ALBW_BUILD_SIGNATURE matched=%d region=%s unreadable_retries=%u\n",
+                         matched ? 1 : 0, AlbwBuildRegionName(mStats.Region),
+                         mBuildLatch.UnreadableChecks());
         }
-        mStats.SignatureChecked = true;
-        for (const BuildInfo& build : kKnownBuilds) {
-            bool matched = true;
-            for (const auto& [addr, expected] : build.Words) {
-                uint32_t actual = 0U;
-                if (!ReadU32(memory, addr, actual) || actual != expected) {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched) {
-                mBuild = &build;
-                mStats.SignatureMatches = true;
-                mStats.Region = build.Region;
-                return true;
-            }
-        }
-        mBuild = nullptr;
-        mStats.SignatureMatches = false;
-        mStats.Region = AlbwBuildRegion::Unknown;
-        return false;
+        return matched;
     }
 
     template <typename Memory>
     void PatchSlotIfMatched(Memory& memory, uint32_t slotAddr, uint32_t origPc, uint32_t hookPc,
                             bool wantHook, bool& patchedFlag) noexcept {
-        uint32_t cur = 0U;
-        if (!ReadU32(memory, slotAddr, cur) || (cur != origPc && cur != hookPc)) {
+        if (!memory.IsMapped(slotAddr, 4U)) {
             patchedFlag = false;
             return;
         }
-        const uint32_t wanted = wantHook ? hookPc : origPc;
-        if (cur != wanted) {
-            if (!WriteHostU32(memory, slotAddr, wanted)) {
-                return;
-            }
-            ++mStats.PatchWrites;
-        }
-        patchedFlag = wantHook;
+        (void)StarboardCtr::SyncVtableSlot(
+            memory, StarboardCtr::VtableSlotSpec{slotAddr, origPc, hookPc},
+            wantHook, patchedFlag, &mStats.PatchWrites);
     }
 
     template <typename Memory>
@@ -4878,13 +4861,12 @@ class AlbwRuntimeHooks {
     template <typename Memory>
     static bool WriteHostU32(Memory& memory, uint32_t addr, uint32_t value) noexcept {
         if (!memory.IsMapped(addr, 4U)) return false;
-        std::array<uint8_t, 4> bytes{};
-        std::memcpy(bytes.data(), &value, sizeof(value));
-        return memory.WriteHostBytes(addr, bytes);
+        return StarboardCtr::WriteGuestU32Host(memory, addr, value);
     }
 
     TriggerRumbleFn mTriggerRumble = nullptr;
     RumbleEnabledFn mRumbleEnabled = nullptr;
+    StarboardCtr::BuildSignatureLatch<BuildInfo> mBuildLatch{};
     const BuildInfo* mBuild = nullptr;
     Stats mStats{};
 

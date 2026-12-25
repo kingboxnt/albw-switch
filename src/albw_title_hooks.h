@@ -880,8 +880,12 @@ inline void RegisterTitleHooks() noexcept {
         {0x004C5C7CU, 0x00008000U, 0x00010000U, 2U},
         {0x004C5AA4U, 0x00008000U, 0x00010000U, 2U},
     }};
+    static constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 1> kAlbwDefaultConfigFiles{{
+        {"post_tune", "look=neutral vib=0.12 cas=0.6 bloom=0.14 bloomth=0.65 gi=0.2 ao=0.5 aor=2.0\n"},
+    }};
     h.MinAppMemoryBytes = 96U << 20U;
     h.AotImm32Patches = kAlbwAotImm32Patches;
+    h.DefaultConfigFiles = kAlbwDefaultConfigFiles;
     StarboardCtr::SetTitleHooks(h);
 }
 

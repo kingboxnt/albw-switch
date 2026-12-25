@@ -4,6 +4,8 @@
 // manager pointers, and callee addresses for A Link Between Worlds (3DS).
 // Unknown builds fail 10-word signature verification and are left untouched.
 
+#include "starboard_build_signature.h"
+
 #include <array>
 #include <cstdint>
 
@@ -18,10 +20,34 @@ enum class AlbwBuildRegion : uint8_t {
     Taiwan = 5,
 };
 
+[[nodiscard]] constexpr const char* AlbwBuildRegionName(AlbwBuildRegion region) noexcept {
+    switch (region) {
+    case AlbwBuildRegion::Europe: return "EU";
+    case AlbwBuildRegion::NorthAmerica: return "NA";
+    case AlbwBuildRegion::Japan: return "JP";
+    case AlbwBuildRegion::Korea: return "KR";
+    case AlbwBuildRegion::Taiwan: return "TW";
+    case AlbwBuildRegion::Unknown:
+    default: return "Unknown";
+    }
+}
+
+inline constexpr StarboardCtr::CodeSegmentMap kAlbwEuNaKrTwSegments{
+    0x00100000U, 0x00593000U, // .text   [0x00100000 .. 0x00693000)
+    0x00693000U, 0x0006C000U, // .rodata [0x00693000 .. 0x006FF000)
+    0x006FF000U, 0x000B1000U, // .data   [0x006FF000 .. 0x007B0000)
+};
+
+inline constexpr StarboardCtr::CodeSegmentMap kAlbwJpSegments{
+    0x00100000U, 0x00595000U, // .text   [0x00100000 .. 0x00695000)
+    0x00695000U, 0x0006C000U, // .rodata [0x00695000 .. 0x00701000)
+    0x00701000U, 0x000B1000U, // .data   [0x00701000 .. 0x007B2000)
+};
 
 struct AlbwBuildInfo {
     AlbwBuildRegion Region = AlbwBuildRegion::Unknown;
-    std::array<std::array<uint32_t, 2>, 10> Words{};
+    StarboardCtr::CodeSegmentMap Segments{};
+    std::array<StarboardCtr::SignatureWord, 10> Words{};
 
     // RenderCameraStereo::vtable[6] (getCamera) + pre/post cull return PCs.
     uint32_t RenderCameraStereoGetCameraSlot = 0U;
@@ -86,17 +112,18 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     // Europe v0 (CTR-P-BZLP, 00040000000EC400)
     {
         AlbwBuildRegion::Europe,
+        kAlbwEuNaKrTwSegments,
         {{
             {0x001312BCU, 0xE92D4FF0U},
             {0x00131454U, 0xE12FFF32U},
             {0x00131490U, 0xEB0B2746U},
             {0x001317DCU, 0xE12FFF32U},
             {0x00132148U, 0xE12FFF32U},
+            {0x002D4028U, 0xE59005F8U},
+            {0x00351BCCU, 0xE5900184U},
             {0x003FB1B0U, 0xE92D40F0U},
             {0x0055A3A0U, 0xE3510000U},
             {0x006E634CU, 0x0055A388U},
-            {0x002D4028U, 0xE59005F8U},
-            {0x00351BCCU, 0xE5900184U},
         }},
         0x006E6344U, // RenderCameraStereo::vtable[6]
         0x0055A3A0U, // RenderCameraStereo::getCamera
@@ -146,17 +173,18 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     // North America v0 (CTR-P-BZLE, 00040000000EC300)
     {
         AlbwBuildRegion::NorthAmerica,
+        kAlbwEuNaKrTwSegments,
         {{
             {0x001312BCU, 0xE92D4FF0U},
             {0x00131454U, 0xE12FFF32U},
             {0x00131490U, 0xEB0B274EU},
             {0x001317DCU, 0xE12FFF32U},
             {0x00132148U, 0xE12FFF32U},
+            {0x002D404CU, 0xE59005F8U},
+            {0x00351BF0U, 0xE5900184U},
             {0x003FB1D0U, 0xE92D40F0U},
             {0x0055A3C8U, 0xE3510000U},
             {0x006E634CU, 0x0055A3B0U},
-            {0x002D404CU, 0xE59005F8U},
-            {0x00351BF0U, 0xE5900184U},
         }},
         0x006E6344U, // RenderCameraStereo::vtable[6]
         0x0055A3C8U, // RenderCameraStereo::getCamera
@@ -206,17 +234,18 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
     {
         AlbwBuildRegion::Japan,
+        kAlbwJpSegments,
         {{
             {0x00131544U, 0xE92D4FF0U},
             {0x001316DCU, 0xE12FFF32U},
             {0x00131718U, 0xEB0B2B98U},
             {0x00131A64U, 0xE12FFF32U},
             {0x001323D0U, 0xE12FFF32U},
+            {0x002D53ACU, 0xE59005F8U},
+            {0x00352F50U, 0xE5900184U},
             {0x003FC580U, 0xE92D40F0U},
             {0x0055BE98U, 0xE3510000U},
             {0x006E83B0U, 0x0055BE80U},
-            {0x002D53ACU, 0xE59005F8U},
-            {0x00352F50U, 0xE5900184U},
         }},
         0x006E83A8U, // RenderCameraStereo::vtable[6]
         0x0055BE98U, // RenderCameraStereo::getCamera
@@ -266,17 +295,18 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     // Korea v0 (CTR-P-BZLK, 0004000000115800)
     {
         AlbwBuildRegion::Korea,
+        kAlbwEuNaKrTwSegments,
         {{
             {0x001312E4U, 0xE92D4FF0U},
             {0x0013147CU, 0xE12FFF32U},
             {0x001314B8U, 0xEB0B27FCU},
             {0x00131804U, 0xE12FFF32U},
             {0x00132170U, 0xE12FFF32U},
+            {0x002D42A8U, 0xE59005F8U},
+            {0x00351E7CU, 0xE5900184U},
             {0x003FB4B0U, 0xE92D40F0U},
             {0x0055A76CU, 0xE3510000U},
             {0x006E634CU, 0x0055A754U},
-            {0x002D42A8U, 0xE59005F8U},
-            {0x00351E7CU, 0xE5900184U},
         }},
         0x006E6344U, // RenderCameraStereo::vtable[6]
         0x0055A76CU, // RenderCameraStereo::getCamera
@@ -326,17 +356,18 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     // Taiwan v0 (CTR-P-BZLZ, 0004000000115700)
     {
         AlbwBuildRegion::Taiwan,
+        kAlbwEuNaKrTwSegments,
         {{
             {0x001312E4U, 0xE92D4FF0U},
             {0x0013147CU, 0xE12FFF32U},
             {0x001314B8U, 0xEB0B278EU},
             {0x00131804U, 0xE12FFF32U},
             {0x00132170U, 0xE12FFF32U},
+            {0x002D416CU, 0xE59005F8U},
+            {0x00351D18U, 0xE5900184U},
             {0x003FB2F8U, 0xE92D40F0U},
             {0x0055A594U, 0xE3510000U},
             {0x006E634CU, 0x0055A57CU},
-            {0x002D416CU, 0xE59005F8U},
-            {0x00351D18U, 0xE5900184U},
         }},
         0x006E6344U, // RenderCameraStereo::vtable[6]
         0x0055A594U, // RenderCameraStereo::getCamera
@@ -385,5 +416,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
     },
 }};
 
+static_assert(StarboardCtr::ValidateBuildSignatureTable(kAlbwKnownBuilds, 6U, true),
+              "kAlbwKnownBuilds must have strictly ascending immutable .text/.rodata signatures with >=6 word separation");
 
 } // namespace StarboardTitle

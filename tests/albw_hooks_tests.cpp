@@ -3,6 +3,7 @@
 #include "albw_text_patches.h"
 #include "albw_texture_cosmetics.h"
 #include "albw_title_hooks.h"
+#include "starboard_config_defaults.h"
 
 #include <array>
 #include <bit>
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <span>
 #include <string>
@@ -253,6 +255,13 @@ struct SyntheticAlbw {
 
     explicit SyntheticAlbw(size_t buildIndex)
         : Build(AlbwRuntimeHooks::kKnownBuilds[buildIndex]) {
+        // Simulate contiguous mapped .text/.rodata across all candidate build
+        // probe addresses before writing this region's exact 10-word signature.
+        for (const auto& candidate : AlbwRuntimeHooks::kKnownBuilds) {
+            for (const auto& word : candidate.Words) {
+                Mem.PutU32(word.Address, 0xE1A00000U);
+            }
+        }
         // 10-word region signature.
         for (const auto& [addr, word] : Build.Words) {
             Mem.PutU32(addr, word);
@@ -349,6 +358,37 @@ struct SyntheticAlbw {
 };
 
 void TestSignaturesAndRegionDetection() {
+    for (const AlbwBuildInfo& b : kAlbwKnownBuilds) {
+        const auto& s = b.Segments;
+        Require(s.HasValidSegments() &&
+                    s.IsRodataAddress(b.RenderCameraStereoGetCameraSlot) &&
+                    s.IsRodataAddress(b.LookAtCameraDoUpdateMatrixSlot) &&
+                    s.IsRodataAddress(b.GameCameraVtable) &&
+                    s.IsRodataAddress(b.CameraQuakeVtable) &&
+                    s.IsRodataAddress(b.FieldMapVtable) &&
+                    s.IsRodataAddress(b.PauseMenuVtableSlot) &&
+                    s.IsRodataAddress(b.BorderPreloadTriggerVtableSlot) &&
+                    s.IsRodataAddress(b.DungeonMapVtable) &&
+                    s.IsRodataAddress(b.CullMgrVtable),
+                "all vtable addresses must lie inside CodeSegmentMap .rodata");
+        Require(s.IsTextAddress(b.RenderCameraStereoGetCameraOrigPc) &&
+                    s.IsTextAddress(b.LookAtCameraDoUpdateMatrixOrigPc) &&
+                    s.IsTextAddress(b.PauseMenuCalcOrigPc) &&
+                    s.IsTextAddress(b.BorderPreloadTriggerCalcOrigPc) &&
+                    s.IsTextAddress(b.SkipBtnChangeStatePc) &&
+                    (b.FieldMapCalcOrigPc == 0U || s.IsTextAddress(b.FieldMapCalcOrigPc)),
+                "all callee PCs must lie inside CodeSegmentMap .text");
+        Require(s.IsDataAddress(b.EventMgrStaticPtr) &&
+                    s.IsDataAddress(b.StageMgrStaticPtr) &&
+                    s.IsDataAddress(b.PlayerMgrStaticPtr) &&
+                    s.IsDataAddress(b.CameraMgrStaticPtr) &&
+                    s.IsDataAddress(b.UiMgrStaticPtr) &&
+                    s.IsDataAddress(b.GameMgrStaticPtr) &&
+                    s.IsDataAddress(b.SoundMgrStaticPtr) &&
+                    s.IsDataAddress(b.CullMgrStaticPtr),
+                "all manager static pointers must lie inside CodeSegmentMap .data");
+    }
+
     constexpr std::array<AlbwBuildRegion, 5> kExpectedRegions{
         AlbwBuildRegion::Europe,
         AlbwBuildRegion::NorthAmerica,
@@ -377,8 +417,8 @@ void TestSignaturesAndRegionDetection() {
         // Mutating any single signature word must reject the build cleanly.
         for (size_t w = 0U; w < sim.Build.Words.size(); ++w) {
             SyntheticAlbw badSim(idx);
-            const uint32_t addr = badSim.Build.Words[w][0];
-            const uint32_t origWord = badSim.Build.Words[w][1];
+            const uint32_t addr = badSim.Build.Words[w].Address;
+            const uint32_t origWord = badSim.Build.Words[w].Value;
             badSim.Mem.PutU32(addr, origWord ^ 0x00000001U);
 
             AlbwRuntimeHooks badHooks;
@@ -400,6 +440,96 @@ void TestSignaturesAndRegionDetection() {
             Require(!badHooks.ShouldUpdate(allOn),
                     "unknown build must stop requesting per-frame updates");
         }
+    }
+
+    // Early-boot unreadable/zeroed guest memory must retry cleanly instead of
+    // permanently latching SignatureChecked = true with SignatureMatches = false.
+    {
+        FakeMemory earlyMem;
+        AlbwRuntimeHooks earlyHooks;
+        AlbwRuntimeConfig cfg{};
+
+        // 1) Completely unmapped guest memory retries without latching.
+        earlyHooks.Update(earlyMem, cfg);
+        Require(!earlyHooks.GetStats().SignatureChecked && !earlyHooks.GetStats().SignatureMatches &&
+                    earlyHooks.GetStats().Region == AlbwBuildRegion::Unknown &&
+                    earlyHooks.ShouldUpdate(cfg) && earlyMem.Writes == 0U,
+                "unmapped early-boot memory must retry without latching mismatch");
+
+        // 2) Zero-filled guest code pages also retry without latching.
+        for (const auto& candidate : AlbwRuntimeHooks::kKnownBuilds) {
+            for (const auto& w : candidate.Words) {
+                earlyMem.PutU32(w.Address, 0U);
+            }
+        }
+        earlyHooks.Update(earlyMem, cfg);
+        Require(!earlyHooks.GetStats().SignatureChecked && !earlyHooks.GetStats().SignatureMatches &&
+                    earlyHooks.ShouldUpdate(cfg) && earlyMem.Writes == 0U,
+                "zero-initialized early-boot memory must retry without latching mismatch");
+
+        // 3) Once EU code.bin maps, the next Update() matches cleanly and patches vtable slots.
+        const auto& eu = AlbwRuntimeHooks::kKnownBuilds[0];
+        for (const auto& w : eu.Words) {
+            earlyMem.PutU32(w.Address, w.Value);
+        }
+        earlyMem.PutU32(eu.RenderCameraStereoGetCameraSlot, eu.RenderCameraStereoGetCameraOrigPc);
+        earlyMem.PutU32(eu.LookAtCameraDoUpdateMatrixSlot, eu.LookAtCameraDoUpdateMatrixOrigPc);
+        earlyHooks.Update(earlyMem, cfg);
+        Require(earlyHooks.GetStats().SignatureChecked && earlyHooks.GetStats().SignatureMatches &&
+                    earlyHooks.GetStats().Region == AlbwBuildRegion::Europe &&
+                    earlyMem.GetU32(eu.RenderCameraStereoGetCameraSlot) ==
+                        AlbwRuntimeHooks::kFrustumHookPc,
+                "retry after early-boot code mapping must match EU and patch frustum hook");
+    }
+
+    // Verify RegisterTitleHooks wires DefaultConfigFiles (post_tune) and seeds
+    // missing config files without overwriting existing user overrides.
+    {
+        RegisterTitleHooks();
+        const auto& defaults = StarboardCtr::GetTitleHooks().DefaultConfigFiles;
+        constexpr std::string_view kExpectedPostTune =
+            "look=neutral vib=0.12 cas=0.6 bloom=0.14 bloomth=0.65 gi=0.2 ao=0.5 aor=2.0\n";
+        Require(defaults.size() == 1U && defaults[0].Filename == "post_tune" &&
+                    defaults[0].Contents == kExpectedPostTune,
+                "RegisterTitleHooks must wire calibrated post_tune into DefaultConfigFiles");
+
+        const auto tmpDir = std::filesystem::temp_directory_path() / "albw_hooks_default_cfg_test";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir, ec);
+        Require(!ec, "temporary config directory created");
+
+        const auto firstSeed = StarboardCtr::SeedMissingConfigFiles(tmpDir, defaults);
+        Require(firstSeed.Written == 1U && firstSeed.SkippedExisting == 0U &&
+                    firstSeed.Failed == 0U && firstSeed.SkippedInvalid == 0U,
+                "first boot seeds missing config/post_tune");
+        {
+            std::ifstream in(tmpDir / "post_tune", std::ios::binary);
+            std::string seeded((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+            Require(seeded == kExpectedPostTune,
+                    "seeded config/post_tune matches exact ALBW calibration");
+        }
+
+        // Existing user override must never be overwritten.
+        constexpr std::string_view kUserOverride = "look=cinematic cas=0.2\n";
+        {
+            std::ofstream out(tmpDir / "post_tune", std::ios::binary | std::ios::trunc);
+            out.write(kUserOverride.data(), static_cast<std::streamsize>(kUserOverride.size()));
+        }
+        const auto secondSeed = StarboardCtr::SeedMissingConfigFiles(tmpDir, defaults);
+        Require(secondSeed.Written == 0U && secondSeed.SkippedExisting == 1U &&
+                    secondSeed.Failed == 0U,
+                "existing config/post_tune override is skipped");
+        {
+            std::ifstream in(tmpDir / "post_tune", std::ios::binary);
+            std::string kept((std::istreambuf_iterator<char>(in)),
+                             std::istreambuf_iterator<char>());
+            Require(kept == kUserOverride,
+                    "existing user post_tune override remains intact byte-for-byte");
+        }
+
+        std::filesystem::remove_all(tmpDir, ec);
     }
 }
 
