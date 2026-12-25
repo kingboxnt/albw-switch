@@ -512,9 +512,9 @@ inline void DrawItemsTab(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPal
                 canvas.StrokeCircle(x + 13.0F * s, y + 13.0F * s, 6.5F * s, palette.AccentEdge, 1.2F * s);
             }
             if (menu.ShownY == spec.Item) {
-                canvas.ButtonGlyph(B::Y, x + cellW - 16.0F * s, y + 16.0F * s, 26.0F * s);
+                canvas.ButtonGlyph(B::Y, x + cellW - 19.0F * s, y + 19.0F * s, 24.0F * s);
             } else if (menu.ShownX == spec.Item) {
-                canvas.ButtonGlyph(B::X, x + cellW - 16.0F * s, y + 16.0F * s, 26.0F * s);
+                canvas.ButtonGlyph(B::X, x + cellW - 19.0F * s, y + 19.0F * s, 24.0F * s);
             }
         }
         if (selected) {

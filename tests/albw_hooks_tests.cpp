@@ -2996,9 +2996,11 @@ void TestNativeMenuMapPointer() {
     in.Seconds = 30.14;
     (void)AlbwMenuHandleInput(shared, in);
     in.PointerDown = true;
-    // The Map page has no bottom ochre Close bar and maximizes MapRect height (>620px at 720p).
+    // The Map page has no bottom ochre Close bar and maximizes MapRect height
+    // (>570px at 720p while keeping TV-safe margins clear of the bottom-left FPS pill).
     const AlbwMenuLayout itemsLayout = AlbwComputeMenuLayout(1280.0F, 720.0F, 0, AlbwMenuTab::Items);
-    Require(!layout.Footer.Valid() && layout.MapRect.H >= 620.0F && itemsLayout.Footer.Valid() &&
+    Require(!layout.Footer.Valid() && layout.MapRect.H >= 570.0F &&
+                layout.MapRect.H > itemsLayout.Body.H + 40.0F && itemsLayout.Footer.Valid() &&
                 layout.ClosePill.Valid(),
             "Map page maximizes map height with no bottom Close bar; paused pages have compact footer");
     in.PointerX = (itemsLayout.ClosePill.X + itemsLayout.ClosePill.W * 0.5F) / 1280.0F;
@@ -8042,6 +8044,53 @@ int main() {
                     "Gameplay minimap must still clear host bottom-left toasts by 238px");
             Require(ApproxEqual(fpsResult.BottomLeftFpsAvoidWidth, 0.0F),
                     "Gameplay minimap must keep BottomLeftFpsAvoidWidth at 0 so FPS pill stays in its normal corner");
+
+            // Wave 7 check: Full Map, Items/Gear/System gold borders, circular
+            // minimap outer ring, and Kinsta prompt pill must all sit cleanly
+            // above the bottom-left FPS pill at both 720p and 1080p.
+            for (const auto [vw, vh] : std::array<std::pair<float, float>, 2>{{{1280.0F, 720.0F}, {1920.0F, 1080.0F}}}) {
+                const float s = vh / 720.0F;
+                const float fpsFont = std::max(14.0F, std::round(vh / 40.0F));
+                const float fpsPadY = std::round(fpsFont * 0.22F);
+                const float fpsMarginY = std::round(vh * 0.010F);
+                const float fpsTopY = std::round(vh - fpsMarginY - (fpsFont + fpsPadY * 2.0F));
+                const auto mapLay = AlbwComputeMenuLayout(vw, vh, 0, AlbwMenuTab::Map);
+                const auto itemsLay = AlbwComputeMenuLayout(vw, vh, 0, AlbwMenuTab::Items);
+                Require(mapLay.Panel.Y + mapLay.Panel.H + 1.5F * s + 4.0F * s <= fpsTopY,
+                        "Full Map gold panel border must clear the bottom-left FPS counter pill");
+                Require(itemsLay.Panel.Y + itemsLay.Panel.H + 1.5F * s + 4.0F * s <= fpsTopY,
+                        "Items/Gear/System gold panel border must clear the bottom-left FPS counter pill");
+                Require(mapLay.Minimap.Y + mapLay.Minimap.H + 5.0F * s + 4.0F * s <= fpsTopY,
+                        "Overworld circular minimap outer rim must clear the bottom-left FPS counter pill");
+                Require(mapLay.KinstaPromptPill.Y + mapLay.KinstaPromptPill.H + 4.0F * s <= fpsTopY,
+                        "Kinsta tutorial prompt pill must clear the bottom-left FPS counter pill");
+            }
+
+            // Wave 7 check: closing Full Map on the exact same frame (seconds == ClosedAt,
+            // flight == 1.0) must render the Full Map seamlessly instead of falling through
+            // to DrawMinimap for 1 frame before DrawMenuFlight begins.
+            AlbwMenuShared& closeShared = detail::MenuShared();
+            closeShared = {};
+            closeShared.Snapshot.PlayerValid = true;
+            closeShared.Snapshot.World = 0;
+            closeShared.Snapshot.Hp = 12U;
+            closeShared.Snapshot.MaxHp = 12U;
+            closeShared.Menu.MinimapEnabled = true;
+            closeShared.Menu.Open = false;
+            closeShared.Menu.Tab = AlbwMenuTab::Map;
+            closeShared.Menu.CloseToMinimap = true;
+            closeShared.Menu.ClosedAt = 10.0;
+            closeShared.Menu.MapOnLower = true;
+            closeShared.Menu.LowerHudPresent = true;
+            const auto closeProvider = MakeAlbwNativeOverlayProvider();
+            RecordingCanvas closeCanvas;
+            closeProvider.Draw(closeCanvas, 10.0);
+            const auto mapLay720 = AlbwComputeMenuLayout(1280.0F, 720.0F, 0, AlbwMenuTab::Map);
+            Require(!closeCanvas.Regions.empty() && !closeCanvas.Regions[0].Round &&
+                        std::fabs(closeCanvas.Regions[0].Target.W - mapLay720.MapRect.W) <= 1.0F &&
+                        std::fabs(closeCanvas.Regions[0].Target.H - mapLay720.MapRect.H) <= 1.0F,
+                    "Full Map close frame 0 (flight == 1.0) must draw Full Map with zero 1-frame minimap flash");
+            closeShared = {};
         }
 
         liveShared = {};

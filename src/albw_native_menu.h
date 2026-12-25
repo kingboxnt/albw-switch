@@ -225,7 +225,9 @@ struct AlbwMenuLayout {
     const bool isMap = (tab == AlbwMenuTab::Map);
     layout.Pad = (isMap ? 12.0F : 18.0F) * s;
     const float panelWidth = std::min(width - 40.0F * s, (isMap ? 1180.0F : 1200.0F) * s);
-    const float panelHeight = (isMap ? 704.0F : 696.0F) * s;
+    // Keep a symmetric TV-safe vertical margin (40 px at 720p / 60 px at 1080p)
+    // so the gold panel border clears the bottom-left FPS counter pill cleanly.
+    const float panelHeight = 640.0F * s;
     layout.Panel = {std::round((width - panelWidth) * 0.5F),
                     std::round((height - panelHeight) * 0.5F), panelWidth, panelHeight};
 
@@ -282,11 +284,12 @@ struct AlbwMenuLayout {
                       std::round(mapH)};
     const float diameter = std::round(176.0F * s);
     layout.Minimap = {std::round(width * 0.0375F),
-                      height - std::round(height * 0.0375F) - diameter - std::round(12.0F * s),
+                      height - std::round(height * 0.0375F) - diameter - std::round(18.0F * s),
                       diameter, diameter};
     const float promptW = std::round(146.0F * s);
     const float promptH = std::round(44.0F * s);
-    layout.KinstaPromptPill = {std::round(width * 0.0375F), height - std::round(height * 0.0375F) - promptH,
+    layout.KinstaPromptPill = {std::round(width * 0.0375F),
+                               height - std::round(height * 0.0375F) - promptH - std::round(18.0F * s),
                                promptW, promptH};
     return layout;
 }
@@ -1821,9 +1824,9 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
         if (AlbwDungeonKeysHudVisible(shared)) {
             detail::DrawDungeonKeysHud(canvas, shared);
         }
-        if (menu.Open && flight >= 1.0) {
+        if ((menu.Open || menu.CloseToMinimap) && flight >= 1.0) {
             detail::DrawMenu(canvas, shared, seconds);
-        } else if (menu.Open || (flight > 0.0 && flight < 1.0)) {
+        } else if (menu.Open || (menu.CloseToMinimap && flight > 0.0)) {
             detail::DrawMenuFlight(canvas, shared, seconds, static_cast<float>(std::clamp(flight, 0.0, 1.0)));
         } else {
             if (minimapUp) {
