@@ -255,6 +255,7 @@ struct SyntheticAlbw {
     static constexpr uint32_t kPlayerData = 0x090A0000U;
     static constexpr uint32_t kPlayerAction = 0x090B0000U;
     static constexpr uint32_t kEnergyGauge = 0x090C0000U;
+    static constexpr uint32_t kPlayerWallCtrl = 0x090D0000U;
 
     explicit SyntheticAlbw(size_t buildIndex)
         : Build(AlbwRuntimeHooks::kKnownBuilds[buildIndex]) {
@@ -317,10 +318,13 @@ struct SyntheticAlbw {
         Mem.PutU8(kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
         Mem.PutS32(kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 0);
 
-        // PlayerMgr -> PlayerData & PlayerAction & EnergyGauge.
+        // PlayerMgr -> PlayerData & PlayerAction & EnergyGauge & WallCtrl.
         Mem.PutU32(Build.PlayerMgrStaticPtr, kPlayerMgr);
         Mem.PutU32(kPlayerMgr + AlbwRuntimeHooks::kPlayerMgrDataOffset, kPlayerData);
         Mem.PutU32(kPlayerMgr + AlbwRuntimeHooks::kPlayerMgrActionOffset, kPlayerAction);
+        Mem.PutU32(kPlayerMgr + AlbwRuntimeHooks::kPlayerMgrWallCtrlOffset, kPlayerWallCtrl);
+        Mem.PutU32(kPlayerWallCtrl + AlbwRuntimeHooks::kWallCtrlScaleOffset,
+                   AlbwRuntimeHooks::kFloatOneBits);
         Mem.PutU16(kPlayerData + AlbwRuntimeHooks::kPlayerDataRupeesOffset, 123U);
         Mem.PutU8(kPlayerData + AlbwRuntimeHooks::kPlayerDataHpOffset, 24U);
         Mem.PutU8(kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
@@ -330,6 +334,26 @@ struct SyntheticAlbw {
         Mem.PutU8(kEnergyGauge + AlbwRuntimeHooks::kEnergyGaugeHasScrollOffset, 0U);
         Mem.PutS16(kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
         Mem.PutU8(kPlayerAction + AlbwRuntimeHooks::kPlayerActionInvincibleOffset, 0U);
+
+        // PlayerAction 178-entry descriptor table in .data: seed native bit 0x100
+        // on the exact 98 natively-invulnerable entries and distinct non-0x100 bits
+        // on every entry to prove Invincible toggles bit 0x100 cleanly.
+        if (Build.ActionTableAddr != 0U) {
+            Mem.MapRange(Build.ActionTableAddr,
+                         AlbwRuntimeHooks::kActionTableEntryCount *
+                             AlbwRuntimeHooks::kActionTableEntryStride);
+            for (uint32_t i = 0U; i < AlbwRuntimeHooks::kActionTableEntryCount; ++i) {
+                const uint32_t baseFlags = 0x000328A5U & ~AlbwRuntimeHooks::kActionFlagInvulnerable;
+                const uint32_t flags =
+                    AlbwRuntimeHooks::IsNativeInvulnerableAction(i)
+                        ? (baseFlags | AlbwRuntimeHooks::kActionFlagInvulnerable)
+                        : baseFlags;
+                Mem.PutU32(Build.ActionTableAddr +
+                               i * AlbwRuntimeHooks::kActionTableEntryStride +
+                               AlbwRuntimeHooks::kActionTableFlagsOffset,
+                           flags);
+            }
+        }
     }
 
     void SetCameraVectors(float px, float py, float pz, float ax, float ay, float az) {
@@ -957,26 +981,38 @@ void TestCameraZoomAndAutoReset() {
         }
         sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
 
-        // 4c. True 2D wall-merge (category 15: 103..106 PaintOut, category 21:
-        //     145..151 active wall-merge, plus PaintIn 166..167) must preserve
-        //     the proportional camera distance and suppress top-down overworld
-        //     edge clamping (FOV zoom keeps LookAtCamera::Pos at exact vanilla
-        //     depth with no 2x zoom whiplash and never pushes the wall off-screen).
-        for (int16_t mergeId : {int16_t{103}, int16_t{104}, int16_t{105}, int16_t{106},
-                                int16_t{145}, int16_t{146}, int16_t{151},
-                                int16_t{166}, int16_t{167}}) {
+        // 4c. True 2D wall-merge (category 15: 103..106 State_PreWallIn/Out, plus
+        //     native PlayerMgr::isWall() flatten scale < 1.0f) must preserve
+        //     proportional camera distance and suppress top-down overworld edge
+        //     clamping. Talk/Event/Cutscene actions (145..151) and fruit actions
+        //     (166..167) MUST NOT be misclassified as wall-merge!
+        for (int16_t mergeId : {int16_t{103}, int16_t{104}, int16_t{105}, int16_t{106}}) {
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            mergeId);
             runCameraTicks(50);
             Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
-                    "PlayerAction wall-merge (103..106, 145..151, 166..167) must preserve Very far scale");
+                    "PlayerAction wall-merge (103..106) must preserve Very far scale");
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction +
                                AlbwRuntimeHooks::kPlayerActionIdOffset,
                            0);
             runCameraTicks(50);
             Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
                     "exiting PlayerAction wall-merge stays at Very far scale");
+        }
+        // Native PlayerMgr::isWall() active wall-merge (scale < 1.0f) also preserves scale.
+        sim.Mem.PutF32(SyntheticAlbw::kPlayerWallCtrl + AlbwRuntimeHooks::kWallCtrlScaleOffset,
+                       0.05F);
+        runCameraTicks(50);
+        Require(ApproxEqual(hooks.SmoothDistScale(), kVeryFarScale, 1e-4F),
+                "PlayerMgr::isWall() active wall-merge must preserve Very far scale");
+        sim.Mem.PutU32(SyntheticAlbw::kPlayerWallCtrl + AlbwRuntimeHooks::kWallCtrlScaleOffset,
+                       AlbwRuntimeHooks::kFloatOneBits);
+        runCameraTicks(10);
+        for (int16_t nonMergeId : {int16_t{145}, int16_t{146}, int16_t{150}, int16_t{151},
+                                   int16_t{166}, int16_t{167}}) {
+            Require(!AlbwRuntimeHooks::IsWallMergeActionId(nonMergeId),
+                    "Talk/Event/Cutscene (145..151) and Fruit (166..167) must NOT match IsWallMergeActionId");
         }
 
         // Switching back to Normal (index 2) keeps vtable[4] patched until smoothDistScale settles to 1.0x,
@@ -1319,7 +1355,9 @@ void TestCheatsAndGuards() {
                 kAlbwCheatRows[2].Category == "Cheats",
             "kAlbwCheatRows metadata must match specification");
 
-    for (size_t idx = 0U; idx < 3U; ++idx) {
+    // Verify all 5 regions (EU, NA, JP, KR, TW) have valid ActionTable addresses
+    // and exact silent non-blinking Invincibility (Issue #76).
+    for (size_t idx = 0U; idx < AlbwRuntimeHooks::kKnownBuilds.size(); ++idx) {
         SyntheticAlbw sim(idx);
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig cfg{};
@@ -1327,6 +1365,29 @@ void TestCheatsAndGuards() {
         cfg.InfiniteEnergy = true;
         cfg.MaxRupees = true;
         cfg.Invincible = true;
+
+        const uint32_t actionTable = sim.Build.ActionTableAddr;
+        Require(actionTable == ((sim.Build.Region == AlbwBuildRegion::Japan) ? 0x007131B0U
+                                                                              : 0x007111A8U),
+                "ActionTableAddr must match verified regional .data address across all 5 regions");
+
+        const auto countInvulnFlags = [&]() -> std::pair<uint32_t, uint32_t> {
+            uint32_t natSet = 0U;
+            uint32_t vulnSet = 0U;
+            for (uint32_t i = 0U; i < AlbwRuntimeHooks::kActionTableEntryCount; ++i) {
+                const uint32_t fl = sim.Mem.GetU32(
+                    actionTable + i * AlbwRuntimeHooks::kActionTableEntryStride +
+                    AlbwRuntimeHooks::kActionTableFlagsOffset);
+                if ((fl & AlbwRuntimeHooks::kActionFlagInvulnerable) != 0U) {
+                    if (AlbwRuntimeHooks::IsNativeInvulnerableAction(i)) {
+                        ++natSet;
+                    } else {
+                        ++vulnSet;
+                    }
+                }
+            }
+            return {natSet, vulnSet};
+        };
 
         // Title-screen / file-select guard: maxHp out of [12, 80] must perform ZERO cheat writes.
         for (uint8_t badMaxHp : {uint8_t{0U}, uint8_t{8U}, uint8_t{11U}, uint8_t{81U}, uint8_t{255U}}) {
@@ -1340,22 +1401,29 @@ void TestCheatsAndGuards() {
                               AlbwRuntimeHooks::kPlayerActionInvincibleOffset,
                           0U);
             hooks.Update(sim.Mem, cfg);
+            const auto [natSet, vulnSet] = countInvulnFlags();
             Require(sim.Mem.GetU16(SyntheticAlbw::kPlayerData +
                                    AlbwRuntimeHooks::kPlayerDataRupeesOffset) == 77U &&
                         ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kEnergyGauge +
                                                    AlbwRuntimeHooks::kEnergyGaugeValueOffset),
                                     100.0F) &&
                         sim.Mem.GetU8(SyntheticAlbw::kPlayerAction +
-                                      AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 0U,
-                    "title-screen guard (invalid maxHp) must block all cheat writes");
+                                      AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 0U &&
+                        natSet == 98U && vulnSet == 0U,
+                    "title-screen guard (invalid maxHp) must block all cheat and ActionTable writes");
         }
 
         // Valid in-game state (6 hearts = 24 HP, without Stamina Scroll).
+        // Seed legacy +0xB0 == 1 (as if loading a v0.2.0 savestate) to verify
+        // silent invincibility clears it back to 0 (no blinking / no beeping!).
         sim.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
         sim.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataHpOffset, 16U);
         sim.Mem.PutU8(SyntheticAlbw::kEnergyGauge + AlbwRuntimeHooks::kEnergyGaugeHasScrollOffset, 0U);
         sim.Mem.PutF32(SyntheticAlbw::kEnergyGauge + AlbwRuntimeHooks::kEnergyGaugeValueOffset, 120.0F);
         sim.Mem.PutU32(SyntheticAlbw::kEnergyGauge + AlbwRuntimeHooks::kEnergyGaugeDelayOffset, 45U);
+        sim.Mem.PutU8(SyntheticAlbw::kPlayerAction +
+                          AlbwRuntimeHooks::kPlayerActionInvincibleOffset,
+                      1U);
         hooks.Update(sim.Mem, cfg);
 
         Require(ApproxEqual(sim.Mem.GetF32(SyntheticAlbw::kEnergyGauge +
@@ -1368,12 +1436,22 @@ void TestCheatsAndGuards() {
         Require(sim.Mem.GetU16(SyntheticAlbw::kPlayerData +
                                AlbwRuntimeHooks::kPlayerDataRupeesOffset) == 9999U,
                 "Max Rupees must write 9999");
+        {
+            const auto [natSet, vulnSet] = countInvulnFlags();
+            Require(natSet == 98U && vulnSet == 80U && hooks.GetStats().InvincibleWrites == 1U,
+                    "Silent Invincible must set ActionTable bit 0x100 on all 80 vulnerable actions while keeping 98 native entries");
+        }
         Require(sim.Mem.GetU8(SyntheticAlbw::kPlayerAction +
-                              AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 1U,
-                "Invincible must write 1 to playerAction + 0xB0");
+                              AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 0U,
+                "Silent Invincible must NEVER set Yellow Potion +0xB0 and must clear legacy +0xB0=1 back to 0");
         Require(sim.Mem.GetU8(SyntheticAlbw::kPlayerData +
                               AlbwRuntimeHooks::kPlayerDataHpOffset) == 24U,
                 "Invincible must clamp pitfall HP drop (16 -> 24) back to maxHp");
+
+        // Steady-state frame with Invincible ON performs zero redundant ActionTable writes.
+        hooks.Update(sim.Mem, cfg);
+        Require(hooks.GetStats().InvincibleWrites == 1U,
+                "Steady-state Invincible ON performs zero redundant ActionTable writes");
 
         // With Stamina Scroll (+0x38 != 0): refills to 900.0F.
         sim.Mem.PutU8(SyntheticAlbw::kEnergyGauge + AlbwRuntimeHooks::kEnergyGaugeHasScrollOffset, 1U);
@@ -1394,14 +1472,21 @@ void TestCheatsAndGuards() {
                               AlbwRuntimeHooks::kPlayerDataHpOffset) == 0U,
                 "Invincible must not resurrect hp == 0");
 
-        // Disable-edge cleanup: turning Invincible OFF clears playerAction + 0xB0 to 0 once,
-        // and does not clobber subsequent game writes.
+        // Disable-edge cleanup: turning Invincible OFF clears bit 0x100 from all 80
+        // vulnerable entries while preserving the 98 native entries and all other bits,
+        // and leaves subsequent game-driven +0xB0 writes (manual Yellow Potion) untouched.
         cfg.Invincible = false;
         hooks.Update(sim.Mem, cfg);
-        Require(sim.Mem.GetU8(SyntheticAlbw::kPlayerAction +
-                              AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 0U &&
-                    hooks.GetStats().InvincibleClears == 1U,
-                "disabling Invincible must clear playerAction + 0xB0 back to 0");
+        {
+            const auto [natSet, vulnSet] = countInvulnFlags();
+            Require(natSet == 98U && vulnSet == 0U && hooks.GetStats().InvincibleClears == 1U,
+                    "disabling Invincible must clear ActionTable bit 0x100 on all 80 vulnerable entries and keep 98 native entries");
+            // Verify non-0x100 flag bits remained completely intact on action 0.
+            const uint32_t act0Flags = sim.Mem.GetU32(
+                actionTable + AlbwRuntimeHooks::kActionTableFlagsOffset);
+            Require(act0Flags == (0x000328A5U & ~AlbwRuntimeHooks::kActionFlagInvulnerable),
+                    "toggling Invincible must preserve all non-0x100 ActionTable flag bits");
+        }
 
         sim.Mem.PutU8(SyntheticAlbw::kPlayerAction +
                           AlbwRuntimeHooks::kPlayerActionInvincibleOffset,
@@ -1410,7 +1495,23 @@ void TestCheatsAndGuards() {
         Require(sim.Mem.GetU8(SyntheticAlbw::kPlayerAction +
                               AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 1U &&
                     hooks.GetStats().InvincibleClears == 1U,
-                "after disable-edge clear, game-driven +0xB0 writes must remain untouched");
+                "after disable-edge clear, game-driven Yellow Potion +0xB0 writes must remain untouched");
+
+        // Savestate-restore reconciliation: loading a savestate captured while Invincible
+        // was ON (stale bit 0x100 on vulnerable entries) when Invincible is now OFF
+        // must automatically clear all 80 stale entries on Update().
+        for (uint32_t i = 0U; i < AlbwRuntimeHooks::kActionTableEntryCount; ++i) {
+            const uint32_t addr = actionTable + i * AlbwRuntimeHooks::kActionTableEntryStride +
+                                  AlbwRuntimeHooks::kActionTableFlagsOffset;
+            sim.Mem.PutU32(addr, sim.Mem.GetU32(addr) | AlbwRuntimeHooks::kActionFlagInvulnerable);
+        }
+        hooks.NoteStateRestored();
+        hooks.Update(sim.Mem, cfg);
+        {
+            const auto [natSet, vulnSet] = countInvulnFlags();
+            Require(natSet == 98U && vulnSet == 0U && hooks.GetStats().InvincibleClears == 2U,
+                    "NoteStateRestored with Invincible OFF must reconcile stale ActionTable 0x100 bits from savestate");
+        }
     }
 }
 
@@ -1602,26 +1703,38 @@ void TestHybridHdRumble() {
         Require(RumbleRecorder::Events.empty(),
                 "Pegasus Boots ActionId 69 must not emit wall-merge WarpShimmer");
 
-        // Entering true wall-merge (0 -> 103..106 / 166..167) fires WarpShimmer once;
-        // transitioning within wall-merge states does NOT re-fire!
+        // Talk/Event/Cutscene (145..151) and Fruit (166..167) must NOT emit WarpShimmer.
         triggerAction(0);
+        triggerAction(145);
+        Require(RumbleRecorder::Events.empty(),
+                "Cutscene/Talk ActionId 145 must not emit wall-merge WarpShimmer");
+        triggerAction(151);
+        Require(RumbleRecorder::Events.empty(),
+                "Cutscene FlowRailMove ActionId 151 must not emit wall-merge WarpShimmer");
         triggerAction(166);
-        Require(RumbleRecorder::Events.size() == 1U &&
-                    RumbleRecorder::Events[0].Preset == HdRumblePreset::WarpShimmer &&
-                    ApproxEqual(RumbleRecorder::Events[0].Left, 0.70F),
-                "entering wall-merge (0 -> 166) must emit WarpShimmer at 0.70");
-        triggerAction(104);
         Require(RumbleRecorder::Events.empty(),
-                "transitioning 166 -> 104 while already wall-merged must not re-emit WarpShimmer");
-        triggerAction(105);
-        Require(RumbleRecorder::Events.empty(),
-                "transitioning 104 -> 105 while already wall-merged must not re-emit WarpShimmer");
+                "Fruit ActionId 166 must not emit wall-merge WarpShimmer");
+
+        // Entering true wall-merge (0 -> 103..106) fires WarpShimmer once;
+        // transitioning within wall-merge states does NOT re-fire!
         triggerAction(0);
         triggerAction(103);
         Require(RumbleRecorder::Events.size() == 1U &&
                     RumbleRecorder::Events[0].Preset == HdRumblePreset::WarpShimmer &&
                     ApproxEqual(RumbleRecorder::Events[0].Left, 0.70F),
-                "re-entering wall-merge (0 -> 103) must emit WarpShimmer at 0.70");
+                "entering wall-merge (0 -> 103 State_PreWallIn) must emit WarpShimmer at 0.70");
+        triggerAction(104);
+        Require(RumbleRecorder::Events.empty(),
+                "transitioning 103 -> 104 while already wall-merged must not re-emit WarpShimmer");
+        triggerAction(105);
+        Require(RumbleRecorder::Events.empty(),
+                "transitioning 104 -> 105 while already wall-merged must not re-emit WarpShimmer");
+        triggerAction(0);
+        triggerAction(106);
+        Require(RumbleRecorder::Events.size() == 1U &&
+                    RumbleRecorder::Events[0].Preset == HdRumblePreset::WarpShimmer &&
+                    ApproxEqual(RumbleRecorder::Events[0].Left, 0.70F),
+                "re-entering wall-merge (0 -> 106) must emit WarpShimmer at 0.70");
 
         // Global Rumble disabled -> zero rumble events even on action/HP changes.
         RumbleRecorder::Reset(false);
@@ -1801,9 +1914,12 @@ void TestProviderBridge() {
                     AlbwRuntimeHooks::kCameraZoomHookPc &&
                 sim.Mem.GetU16(SyntheticAlbw::kPlayerData +
                                AlbwRuntimeHooks::kPlayerDataRupeesOffset) == 9999U &&
+                (sim.Mem.GetU32(sim.Build.ActionTableAddr +
+                                AlbwRuntimeHooks::kActionTableFlagsOffset) &
+                 AlbwRuntimeHooks::kActionFlagInvulnerable) != 0U &&
                 sim.Mem.GetU8(SyntheticAlbw::kPlayerAction +
-                              AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 1U,
-            "provider.Update must apply frustum, camera zoom, and cheats via TitleCheatMemory");
+                              AlbwRuntimeHooks::kPlayerActionInvincibleOffset) == 0U,
+            "provider.Update must apply frustum, camera zoom, and silent ActionTable invincibility via TitleCheatMemory");
 
     std::array<uint32_t, 16> regs{};
     regs[0] = SyntheticAlbw::kRenderCamStereo;
@@ -6933,9 +7049,9 @@ int main() {
                     "Link's House 32x32 interior keeps exact constant Very far (0.70x) zoom and centers cleanly with skirt");
             //   2. Eastern Palace (A19) outer East cliff wall-merge:
             //      Standing at X=127 clamps rigidly west; once wall-merged
-            //      (actionId 145 cat 21) or camera rotates 90 deg CCW facing
-            //      East (+X), rigid shift decays cleanly to 0 and Very far
-            //      FOV zoom is preserved instead of pushing the wall off-screen.
+            //      (PlayerMgr::isWall() flatten scale < 1.0f) or camera rotates
+            //      90 deg CCW facing East (+X), rigid shift decays cleanly to 0
+            //      and zoom stays capped at native 3DS framing.
             sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 19); // Eastern Palace A19
             sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
             for (int i = 0; i < 40; ++i) {
@@ -6952,8 +7068,8 @@ int main() {
             Require(hooks.SmoothEdgeShiftX() < -1.5F && hooks.SmoothEdgeShiftX() > -6.5F &&
                         sim.Mem.GetF32(gameCamera + 0xB8U) < expectedTan24 - 0.010F,
                     "Eastern Palace standing at outer East cliff combines gentle soft clamp with mild zoom");
-            // Active wall-merge (actionId=145, camera rotated 90 deg CCW facing +X):
-            sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 145);
+            // Active wall-merge via PlayerMgr::isWall() (scale=0.05f, camera rotated 90 deg CCW facing +X):
+            sim.Mem.PutF32(SyntheticAlbw::kPlayerWallCtrl + AlbwRuntimeHooks::kWallCtrlScaleOffset, 0.05F);
             for (int i = 0; i < 60; ++i) {
                 sim.Mem.PutF32(lookAt + 0x34U, 115.5F);
                 sim.Mem.PutF32(lookAt + 0x38U, 22.0F);
@@ -6970,10 +7086,11 @@ int main() {
             Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F &&
                         wallMergeTan >= native3dsTan24 - 0.003F &&
                         wallMergeTan <= expectedTan24 + 0.003F,
-                    "Eastern Palace wall-merge (cat 21 actionId 145) zeroes rigid shift and caps zoom at native 3DS framing");
-            // Even if actionId returns to 0 while camera is still rotated 90 deg CCW facing East,
+                    "Eastern Palace wall-merge (PlayerMgr::isWall) zeroes rigid shift and caps zoom at native 3DS framing");
+            // Even after PlayerMgr::isWall() returns to 1.0f while camera is still rotated 90 deg CCW facing East,
             // orientation guard still suppresses top-down rigid shift.
-            sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+            sim.Mem.PutU32(SyntheticAlbw::kPlayerWallCtrl + AlbwRuntimeHooks::kWallCtrlScaleOffset,
+                           AlbwRuntimeHooks::kFloatOneBits);
             for (int i = 0; i < 20; ++i) {
                 sim.Mem.PutF32(lookAt + 0x34U, 115.5F);
                 sim.Mem.PutF32(lookAt + 0x38U, 22.0F);
@@ -6987,6 +7104,171 @@ int main() {
             }
             Require(std::fabs(hooks.SmoothEdgeShiftX()) < 0.01F,
                     "Rotated East-facing camera suppresses top-down overworld rigid shift");
+
+            //   3. Opening New Game Gulley cutscene regression (Bug 1):
+            //      a) During FieldLight_A26 (Link's House) cutscene with actionId=145/150/151
+            //         (category 21 Talk/EventFlow), camera follows Gulley west to X=5.52 and
+            //         pulls back to (8.30, 4.00, 50.00) at Normal (1.028x), Far (0.84x), and
+            //         Very Far (0.70x) with 100% constant zoom (zero zoom pumping, zero
+            //         Stage-2 jump, and zero frame-15 hard snap).
+            //      b) Resuming from real wall-merge (103..106 / PlayerMgr::isWall) near an
+            //         area border converges smoothly with zero frame-15 snap.
+            //      c) Hard scripted camera cut (>6u jump across adjacent areas) snaps
+            //         cleanly without starting a walking border pan or bleeding old shift.
+            {
+                const std::array<int, 3> kPresets{2, 3, 4}; // Normal, Far, Very far
+                for (const int distIdx : kPresets) {
+                    AlbwRuntimeHooks introHooks;
+                    AlbwRuntimeConfig introCfg{};
+                    introCfg.WidescreenFrustumEnabled = true;
+                    introCfg.CameraDistanceIndex = distIdx;
+                    const float wantZoom = introCfg.TargetCameraZoom();
+                    const float wantScale = 1.0F / wantZoom;
+                    sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                    sim.Mem.PutF32(gameCamera + 0xE8U, 20.0F);
+                    sim.Mem.PutF32(gameCamera + 0xACU, 20.0F * 3.14159265358979323846F / 180.0F);
+                    sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(10.0F * 3.14159265358979323846F / 180.0F));
+                    sim.Mem.PutF32(gameCamera + 0xB4U, std::cos(10.0F * 3.14159265358979323846F / 180.0F));
+                    sim.Mem.PutF32(gameCamera + 0xB8U, nativeTan);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 2.0F);
+                    sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+                    introHooks.Update(sim.Mem, introCfg);
+
+                    auto runIntroTick = [&](float ax, float ay, float az, int16_t actId) -> float {
+                        sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, actId);
+                        // Real ALBW Link's House outside camera vector: fwd ~ (0, -0.991, -0.131), dist ~ 22..28
+                        sim.SetCameraVectors(ax, ay + 25.0F, az + 3.3F, ax, ay, az);
+                        FakeState ist{};
+                        ist.r[0] = lookAt;
+                        ist.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                        uint32_t inext = 0U;
+                        Require(introHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, ist, sim.Mem, &inext),
+                                "intro cutscene camera hook executes");
+                        const float outAtX = sim.Mem.GetF32(lookAt + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                        introHooks.Update(sim.Mem, introCfg);
+                        return outAtX;
+                    };
+
+                    // Start outside Link's house -> enter cutscene (action 145) -> ease in (ay 4.5 -> 3.0) -> chase Gulley west to X=5.52 -> pullback to X=8.30 -> exit cutscene (action 0).
+                    (void)runIntroTick(12.0F, 4.5F, 50.5F, 0);
+                    float prevAtX = runIntroTick(12.0F, 4.5F, 50.5F, 145);
+                    for (int step = 0; step < 30; ++step) {
+                        const float u = static_cast<float>(step) / 29.0F;
+                        const float ay = 4.5F - 1.5F * u;
+                        const float curAtX = runIntroTick(12.0F, ay, 50.5F, 145);
+                        Require(ApproxEqual(introHooks.SmoothDistScale(), wantScale, 2e-3F),
+                                "Gulley intro zoom-in holds exact constant zoom");
+                        Require(std::fabs(curAtX - prevAtX) < 0.35F,
+                                "Gulley intro zoom-in has zero camera jolt/snap");
+                        prevAtX = curAtX;
+                    }
+                    for (int step = 0; step < 30; ++step) {
+                        const float ax = 12.0F - (6.48F * static_cast<float>(step) / 29.0F);
+                        const float curAtX = runIntroTick(ax, 3.0F, 50.5F, 151);
+                        Require(ApproxEqual(introHooks.SmoothDistScale(), wantScale, 2e-3F),
+                                "Gulley chase cutscene holds exact constant zoom with zero pumping");
+                        Require(std::fabs(curAtX - prevAtX) < 0.35F,
+                                "Gulley chase cutscene has zero camera jolt/snap");
+                        prevAtX = curAtX;
+                    }
+                    for (int step = 0; step < 30; ++step) {
+                        const float ax = 7.5F + (0.8F * static_cast<float>(step) / 29.0F);
+                        const float ay = 3.0F + (1.0F * static_cast<float>(step) / 29.0F);
+                        const float curAtX = runIntroTick(ax, ay, 50.0F, 145);
+                        Require(ApproxEqual(introHooks.SmoothDistScale(), wantScale, 2e-3F),
+                                "Gulley pullback holds exact constant zoom");
+                        prevAtX = curAtX;
+                    }
+                    // Cutscene ends (actionId 145 -> 0): zero Stage-2 jump and zero frame-15 snap!
+                    for (int step = 0; step < 30; ++step) {
+                        const float curAtX = runIntroTick(8.3F, 4.0F, 50.0F, 0);
+                        Require(ApproxEqual(introHooks.SmoothDistScale(), wantScale, 2e-3F) &&
+                                    std::fabs(curAtX - prevAtX) < 0.05F,
+                                "Cutscene end (145 -> 0) transitions seamlessly with zero Stage-2 jump or frame-15 snap");
+                        prevAtX = curAtX;
+                    }
+                }
+
+                // Real wall-merge exit near Link's House west border (Far 0.84x):
+                // verify convergence-gated smooth resume has monotonically decreasing
+                // steps and ZERO frame-15 hard snap!
+                {
+                    AlbwRuntimeHooks wmHooks;
+                    AlbwRuntimeConfig wmCfg{};
+                    wmCfg.WidescreenFrustumEnabled = true;
+                    wmCfg.CameraDistanceIndex = 3; // Far (0.84x)
+                    sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                    sim.Mem.PutF32(gameCamera + 0xE8U, 24.0F);
+                    sim.Mem.PutF32(gameCamera + 0xACU, 24.0F * 3.14159265358979323846F / 180.0F);
+                    sim.Mem.PutF32(gameCamera + 0xB0U, std::sin(12.0F * 3.14159265358979323846F / 180.0F));
+                    sim.Mem.PutF32(gameCamera + 0xB4U, std::cos(12.0F * 3.14159265358979323846F / 180.0F));
+                    sim.Mem.PutF32(gameCamera + 0xB8U, realTan24);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+                    sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 103);
+                    wmHooks.Update(sim.Mem, wmCfg);
+                    for (int i = 0; i < 30; ++i) {
+                        sim.SetCameraVectors(6.0F, 22.0F, 59.5F, 6.0F, 0.0F, 48.0F);
+                        FakeState wst{};
+                        wst.r[0] = lookAt;
+                        wst.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                        uint32_t wnext = 0U;
+                        (void)wmHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, wst, sim.Mem, &wnext);
+                        wmHooks.Update(sim.Mem, wmCfg);
+                    }
+                    Require(std::fabs(wmHooks.SmoothEdgeShiftX()) < 0.01F,
+                            "Active wall-merge (103) holds edge shift at 0");
+                    // Exit wall-merge -> smooth blend must never jump on frame 15!
+                    sim.Mem.PutS16(SyntheticAlbw::kPlayerAction + AlbwRuntimeHooks::kPlayerActionIdOffset, 0);
+                    float prevShift = wmHooks.SmoothEdgeShiftX();
+                    float maxLateStep = 0.0F;
+                    for (int f = 0; f < 40; ++f) {
+                        sim.SetCameraVectors(6.0F, 22.0F, 59.5F, 6.0F, 0.0F, 48.0F);
+                        FakeState wst{};
+                        wst.r[0] = lookAt;
+                        wst.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                        uint32_t wnext = 0U;
+                        (void)wmHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, wst, sim.Mem, &wnext);
+                        const float curShift = wmHooks.SmoothEdgeShiftX();
+                        const float d = std::fabs(curShift - prevShift);
+                        if (f >= 12) {
+                            maxLateStep = std::max(maxLateStep, d);
+                        }
+                        prevShift = curShift;
+                        wmHooks.Update(sim.Mem, wmCfg);
+                    }
+                    Require(prevShift > 1.0F && maxLateStep < 0.16F,
+                            "Wall-merge resume converges smoothly to clamped shift with zero frame-15 hard snap");
+                }
+
+                // Hard camera cut (>6u jump from A26 to adjacent A25) must NOT trigger
+                // walking border pan or carry A26's edge shift into A25.
+                {
+                    AlbwRuntimeHooks cutHooks;
+                    AlbwRuntimeConfig cutCfg{};
+                    cutCfg.WidescreenFrustumEnabled = true;
+                    cutCfg.CameraDistanceIndex = 4; // Very far
+                    sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                    cutHooks.Update(sim.Mem, cutCfg);
+                    sim.SetCameraVectors(4.0F, 22.0F, 59.5F, 4.0F, 0.0F, 48.0F);
+                    FakeState cst{};
+                    cst.r[0] = lookAt;
+                    cst.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                    uint32_t cnext = 0U;
+                    (void)cutHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, cst, sim.Mem, &cnext);
+                    cutHooks.Update(sim.Mem, cutCfg);
+                    Require(cutHooks.SmoothEdgeShiftX() > 4.0F, "A26 west edge clamps East before cut");
+                    // Instantaneous scripted camera cut across seam to A25 center (-16, 48):
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 25);
+                    sim.SetCameraVectors(-16.0F, 22.0F, 59.5F, -16.0F, 0.0F, 48.0F);
+                    (void)cutHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, cst, sim.Mem, &cnext);
+                    const float cutAtX = sim.Mem.GetF32(lookAt + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                    Require(std::fabs(cutAtX - (-16.0F)) < 1.0F && std::fabs(cutHooks.SmoothEdgeShiftX()) < 1.0F,
+                            "Hard camera cut across adjacent areas snaps cleanly without border-pan bleed");
+                }
+            }
             // Restore test camera geometry (fovy=20, dy=25, dz=3).
             sim.Mem.PutF32(gameCamera + 0xE8U, 20.0F);
             sim.Mem.PutF32(gameCamera + 0xACU, 20.0F * 3.14159265358979323846F / 180.0F);

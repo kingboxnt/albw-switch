@@ -106,6 +106,9 @@ struct AlbwBuildInfo {
     // FieldMap::vtable[3] (FieldMap::calc) original PC for savestate-safe
     // post-base::calc pan tracking before FieldMap::updatePan updates panes.
     uint32_t FieldMapCalcOrigPc = 0U;
+    // PlayerAction 178-entry descriptor table in .data (16-byte stride,
+    // +0x04 flags bit 0x100 = native silent invulnerability, all 5 regions).
+    uint32_t ActionTableAddr = 0U;
 };
 
 inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
@@ -169,6 +172,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
         0x0044B23CU, // FieldMap::calc (vtable[3])
+        0x007111A8U, // PlayerAction descriptor table (178 entries, .data)
     },
     // North America v0 (CTR-P-BZLE, 00040000000EC300)
     {
@@ -230,6 +234,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
         0x0044B264U, // FieldMap::calc (vtable[3])
+        0x007111A8U, // PlayerAction descriptor table (178 entries, .data)
     },
     // Japan v0 (CTR-P-BZLJ, 00040000000EC200)
     {
@@ -291,6 +296,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x0070D928U, // g_CullMgr
         0x006F16E0U, // CullMgr vtable
         0x0044C814U, // FieldMap::calc (vtable[3])
+        0x007131B0U, // PlayerAction descriptor table (178 entries, .data)
     },
     // Korea v0 (CTR-P-BZLK, 0004000000115800)
     {
@@ -352,6 +358,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
         0x00000000U, // FieldMap::calc (resolved dynamically from FieldMapVtable+0x0C)
+        0x007111A8U, // PlayerAction descriptor table (178 entries, .data)
     },
     // Taiwan v0 (CTR-P-BZLZ, 0004000000115700)
     {
@@ -413,6 +420,7 @@ inline constexpr std::array<AlbwBuildInfo, 5> kAlbwKnownBuilds{{
         0x0070B928U, // g_CullMgr
         0x006EF67CU, // CullMgr vtable
         0x00000000U, // FieldMap::calc (resolved dynamically from FieldMapVtable+0x0C)
+        0x007111A8U, // PlayerAction descriptor table (178 entries, .data)
     },
 }};
 

@@ -378,6 +378,35 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kSlotRequestMaxAttempts = 180U;
     static constexpr uint32_t kPlayerActionIdOffset = 0x42U;
     static constexpr uint32_t kPlayerActionInvincibleOffset = 0xB0U;
+    static constexpr uint32_t kPlayerMgrWallCtrlOffset = 0x28U;
+    static constexpr uint32_t kWallCtrlScaleOffset = 0x04U;
+    static constexpr uint32_t kFloatOneBits = 0x3F800000U;
+
+    // PlayerAction 178-entry descriptor table in .data (identical across all
+    // 5 regions: EU/NA/JP/KR/TW). Bit 0x100 is ALBW's native silent
+    // invulnerability flag (checked at all 9 damage/knockback/grab/hazard
+    // intake sites with zero blink animation, zero SE_PL_INVINCIBILITY beep,
+    // and zero energy drain).
+    static constexpr uint32_t kActionTableEntryCount = 178U;
+    static constexpr uint32_t kActionTableEntryStride = 0x10U;
+    static constexpr uint32_t kActionTableFlagsOffset = 0x04U;
+    static constexpr uint32_t kActionFlagInvulnerable = 0x100U;
+    // Exact 178-bit mask of the 98 entries that natively have bit 0x100 set
+    // (cutscenes, warps, chests, wall-merge, etc.); the remaining 80 entries
+    // are toggled cleanly by the Invincible cheat and restored on disable.
+    static constexpr std::array<uint64_t, 3> kNativeInvulnerableActionMask{{
+        0x0001837DFF3FF870ULL, // actions 0..63
+        0x3F0407FFFF0040C4ULL, // actions 64..127
+        0x000003DFCF3FBFFFULL, // actions 128..177
+    }};
+
+    [[nodiscard]] static constexpr bool IsNativeInvulnerableAction(uint32_t actionIdx) noexcept {
+        if (actionIdx >= kActionTableEntryCount) {
+            return true;
+        }
+        return (kNativeInvulnerableActionMask[actionIdx >> 6U] &
+                (uint64_t{1U} << (actionIdx & 63U))) != 0ULL;
+    }
 
     static constexpr uint8_t kMinValidMaxHp = 12U; // 3 hearts
     static constexpr uint8_t kMaxValidMaxHp = 80U; // 20 hearts
@@ -401,12 +430,17 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kHeartbeatPeriodTicks = 72U;
     static constexpr uint32_t kHeartbeatDubOffsetTicks = 8U;
 
-    // PlayerAction IDs used for camera auto-reset and tactile cues.
-    // Verified identical across EU/NA/JP PlayerAction table:
-    //   category  8 (63..67): Swimming (Link_Swim*)
-    //   category  9 (68..73): Pegasus Boots (Link_PDash*)
-    //   category 15 (103..106, PaintOut) + category 21 (145..151, active
-    //   wall-merged idle/move/corner) + 166..167 (Link_PaintIn): 2D wall-merge.
+    // PlayerAction IDs used for wall-merge detection and tactile cues.
+    // Verified identical across EU/NA/JP/KR/TW PlayerAction state table:
+    //   category  8 (63..67): Swimming (State_Swim*)
+    //   category  9 (68..73): Pegasus Boots (State_Dash*)
+    //   category 15 (103..106): 2D wall-merge transitions (State_PreWallIn,
+    //     State_PreWallOut, State_PreWallOutForce, State_PreWallOutForceDamege).
+    // Active wall-merged mode is checked natively via PlayerMgr::isWall()
+    // ([[PlayerMgr + 0x28] + 0x04] != 1.0f). Category 21 (145..151: State_Talk,
+    // State_Read, State_Look, State_Check, State_Touch, State_AnmFromFlow,
+    // State_FlowRailMove) is dialogue/cutscene flow and MUST NOT be treated as
+    // wall-merge; 166..167 (State_UseFruitDoron/Dahlian) are fruit items.
     static constexpr int16_t kActionShock = 21;
     static constexpr int16_t kActionBurn = 22;
     static constexpr int16_t kActionFreeze = 23;
@@ -414,15 +448,9 @@ class AlbwRuntimeHooks {
     static constexpr int16_t kActionWallRecoilB = 32;
     static constexpr int16_t kActionWallMergeMin = 103;
     static constexpr int16_t kActionWallMergeMax = 106;
-    static constexpr int16_t kActionWallMergeActiveMin = 145;
-    static constexpr int16_t kActionWallMergeActiveMax = 151;
-    static constexpr int16_t kActionWallMergePaintInA = 166;
-    static constexpr int16_t kActionWallMergePaintInB = 167;
 
     [[nodiscard]] static constexpr bool IsWallMergeActionId(int16_t actionId) noexcept {
-        return (actionId >= kActionWallMergeMin && actionId <= kActionWallMergeMax) ||
-               (actionId >= kActionWallMergeActiveMin && actionId <= kActionWallMergeActiveMax) ||
-               actionId == kActionWallMergePaintInA || actionId == kActionWallMergePaintInB;
+        return actionId >= kActionWallMergeMin && actionId <= kActionWallMergeMax;
     }
 
     using BuildInfo = AlbwBuildInfo;
@@ -570,7 +598,10 @@ class AlbwRuntimeHooks {
         mHasLastFinalCamAt = false;
         mLastFinalCamAtX = 0.0F;
         mLastFinalCamAtZ = 0.0F;
-        mWallMergeResumeFrames = 0U;
+        mHasLastOrigCamAt = false;
+        mLastOrigCamAtX = 0.0F;
+        mLastOrigCamAtZ = 0.0F;
+        mEdgeShiftBlending = false;
         mWasWallMergeActive = false;
         mWasTitleOverworld = false;
         mTitleLastWorld = -1;
@@ -578,6 +609,7 @@ class AlbwRuntimeHooks {
         mCameraZoomSnapNextGameplay = true;
         mCameraFovModified = false;
         mInvincibleWasApplied = false;
+        mInvincibleTableReconciled = false;
         ResetRumbleState();
     }
 
@@ -635,6 +667,21 @@ class AlbwRuntimeHooks {
                            true, mStats.PreloadHookPatched);
         PatchFieldMapCalcHook(memory);
         ++mPreloadTick;
+
+        // Reconcile stale ActionTable bit 0x100 flags whenever Invincible is
+        // disabled (covers both live disable-edge and loading a savestate saved
+        // while Invincible was enabled).
+        if (!config.Invincible && (mInvincibleWasApplied || !mInvincibleTableReconciled)) {
+            bool allReadable = false;
+            const uint32_t cleared = SyncInvincibleActionTable(memory, false, allReadable);
+            if (cleared > 0U) {
+                ++mStats.InvincibleClears;
+            }
+            if (allReadable) {
+                mInvincibleTableReconciled = true;
+            }
+            mInvincibleWasApplied = false;
+        }
 
         const bool rumbleOn = IsRumbleEnabled();
         const bool needPlayerCtx =
@@ -3434,15 +3481,32 @@ class AlbwRuntimeHooks {
     template <typename Memory>
     [[nodiscard]] bool IsWallMergeActive(Memory& memory, uint32_t /*camera*/) const noexcept {
         // Matches ALBW's native wall-merge state helpers (verified identical
-        // across EU/NA/JP): PlayerAction category 15 (103..106) and PaintIn
-        // transitions (166..167). Swimming (63..67) and Pegasus Boots (68..73)
-        // stay false so they keep the player's chosen camera distance.
+        // across EU/NA/JP/KR/TW):
+        //   1. PlayerMgr::isWall(): [[PlayerMgr + 0x28] + 0x04] != 1.0f
+        //      (active 2D wall-merged flatten scale in [0.0, 1.0)).
+        //   2. PlayerAction category 15 (103..106: State_PreWallIn /
+        //      State_PreWallOut / Force / ForceDamege).
+        // Swimming (63..67), Pegasus Boots (68..73), and Talk/Event/Cutscene
+        // actions (145..151) stay false so they keep normal camera clamping.
         uint32_t playerMgr = 0U;
+        if (!ReadU32(memory, mBuild->PlayerMgrStaticPtr, playerMgr) ||
+            !IsValidHeapPtr(playerMgr)) {
+            return false;
+        }
+        uint32_t wallCtrl = 0U;
+        uint32_t wallScaleBits = 0U;
+        if (ReadU32(memory, playerMgr + kPlayerMgrWallCtrlOffset, wallCtrl) &&
+            IsValidHeapPtr(wallCtrl) &&
+            ReadU32(memory, wallCtrl + kWallCtrlScaleOffset, wallScaleBits) &&
+            wallScaleBits != kFloatOneBits) {
+            const float wallScale = std::bit_cast<float>(wallScaleBits);
+            if (std::isfinite(wallScale) && wallScale >= 0.0F && wallScale < 1.0F) {
+                return true;
+            }
+        }
         uint32_t playerAction = 0U;
         int16_t actionId = 0;
-        if (ReadU32(memory, mBuild->PlayerMgrStaticPtr, playerMgr) &&
-            IsValidHeapPtr(playerMgr) &&
-            ReadU32(memory, playerMgr + kPlayerMgrActionOffset, playerAction) &&
+        if (ReadU32(memory, playerMgr + kPlayerMgrActionOffset, playerAction) &&
             IsValidHeapPtr(playerAction) &&
             ReadS16(memory, playerAction + kPlayerActionIdOffset, actionId) &&
             IsWallMergeActionId(actionId)) {
@@ -3709,11 +3773,27 @@ class AlbwRuntimeHooks {
                             }
                         }
 
+                        // Detect instantaneous scripted camera cuts (e.g. cutscene
+                        // shot switching across actors/areas) so we never start a
+                        // walking border pan or bleed the prior shot's edge shift
+                        // into the new camera cut.
+                        constexpr float kHardCamCutThreshold = 6.0F;
+                        const bool hardCamCut =
+                            mHasLastOrigCamAt &&
+                            (std::hypot(camAt[0] - mLastOrigCamAtX, camAt[2] - mLastOrigCamAtZ) >
+                             kHardCamCutThreshold);
+                        if (hardCamCut) {
+                            mBorderPan.Active = false;
+                            mEdgeShiftBlending = false;
+                            mWasWallMergeActive = false;
+                            mHasSmoothInteriorGroundY = false;
+                        }
+
                         // Detect adjacent walking border crossings and start a
                         // C0/C1-continuous cross-border glide driven directly by
                         // ALBW's native GameCamera pan state.
                         mWasTitleOverworld = false;
-                        if (allowRigidShift && mHasLastFinalCamAt &&
+                        if (allowRigidShift && mHasLastFinalCamAt && !hardCamCut &&
                             mActiveOverworldWorld == overworldWorld &&
                             mActiveOverworldArea >= 0 &&
                             mActiveOverworldArea != resolvedArea &&
@@ -4075,11 +4155,11 @@ class AlbwRuntimeHooks {
 
                         if (nonStandardOverworldCam) {
                             mWasWallMergeActive = true;
-                            mWallMergeResumeFrames = 0U;
+                            mEdgeShiftBlending = false;
                             mBorderPan.Active = false;
                         } else if (mWasWallMergeActive) {
                             mWasWallMergeActive = false;
-                            mWallMergeResumeFrames = 14U;
+                            mEdgeShiftBlending = true;
                         }
 
                         // Compute the rendered zoom for this frame (smooth when
@@ -4211,12 +4291,33 @@ class AlbwRuntimeHooks {
                             appliedFinalAtX = curClampedX;
                             appliedFinalAtZ = curClampedZ;
                             haveAppliedFinalAt = allowRigidShift;
-                            if (allowRigidShift && mWallMergeResumeFrames == 0U) {
+                            if (hardCamCut) {
+                                // On an instantaneous camera cut, snap shift cleanly
+                                // to the new shot's target (0 if non-standard) so the
+                                // old shot's shift never decays across the new cut.
                                 directShiftApply = true;
+                                mEdgeShiftBlending = false;
+                            } else if (allowRigidShift) {
+                                if (mEdgeShiftBlending) {
+                                    // Stay on smooth exponential blend until both edge
+                                    // shift and zoom have converged to sub-pixel delta,
+                                    // avoiding any fixed-frame-count hard snap!
+                                    constexpr float kBlendDoneShiftEps = 0.015F;
+                                    constexpr float kBlendDoneZoomEps = 0.002F;
+                                    const float shiftErr =
+                                        std::hypot(targetShiftX - mSmoothEdgeShiftX,
+                                                   targetShiftZ - mSmoothEdgeShiftZ);
+                                    const float zoomErr =
+                                        std::fabs(targetDistScalePreview - mSmoothDistScale);
+                                    if (shiftErr <= kBlendDoneShiftEps &&
+                                        zoomErr <= kBlendDoneZoomEps) {
+                                        mEdgeShiftBlending = false;
+                                        directShiftApply = true;
+                                    }
+                                } else {
+                                    directShiftApply = true;
+                                }
                             }
-                        }
-                        if (mWallMergeResumeFrames > 0U) {
-                            --mWallMergeResumeFrames;
                         }
                         // Bypass pre-step input-frame-delay sleep when approaching or
                         // crossing an interior overworld seam so region-load swaps get
@@ -4279,7 +4380,10 @@ class AlbwRuntimeHooks {
             mRegionGlideFrames = 0U;
             mBorderPan.Active = false;
             mHasLastFinalCamAt = false;
+            mHasLastOrigCamAt = false;
             mHasSmoothInteriorGroundY = false;
+            mEdgeShiftBlending = false;
+            mWasWallMergeActive = false;
             mCrossingDelaySuppressFrames = 0U;
             mSuppressInputFrameDelay.store(false, std::memory_order_relaxed);
             mActiveOverworldWorld = -1;
@@ -4313,6 +4417,7 @@ class AlbwRuntimeHooks {
             mSmoothDistScale = targetDistScale;
             mSmoothEdgeShiftX = allowRigidShift ? targetShiftX : 0.0F;
             mSmoothEdgeShiftZ = allowRigidShift ? targetShiftZ : 0.0F;
+            mEdgeShiftBlending = false;
             if (!inTitleOrMenu) {
                 mCameraZoomSnapNextGameplay = false;
             }
@@ -4360,6 +4465,9 @@ class AlbwRuntimeHooks {
             mLastFinalCamAtX = haveAppliedFinalAt ? appliedFinalAtX : (origCamAt[0] + mSmoothEdgeShiftX);
             mLastFinalCamAtZ = haveAppliedFinalAt ? appliedFinalAtZ : (origCamAt[2] + mSmoothEdgeShiftZ);
             mHasLastFinalCamAt = true;
+            mLastOrigCamAtX = origCamAt[0];
+            mLastOrigCamAtZ = origCamAt[2];
+            mHasLastOrigCamAt = true;
         }
 
         // Apply the exact same rigid (mSmoothEdgeShiftX, 0, mSmoothEdgeShiftZ)
@@ -4582,6 +4690,38 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    uint32_t SyncInvincibleActionTable(Memory& memory, bool enable,
+                                       bool& allReadable) const noexcept {
+        allReadable = false;
+        if (mBuild == nullptr || mBuild->ActionTableAddr == 0U) {
+            return 0U;
+        }
+        uint32_t changed = 0U;
+        uint32_t readable = 0U;
+        uint32_t targetCount = 0U;
+        for (uint32_t i = 0U; i < kActionTableEntryCount; ++i) {
+            if (IsNativeInvulnerableAction(i)) {
+                continue;
+            }
+            ++targetCount;
+            const uint32_t flagsAddr =
+                mBuild->ActionTableAddr + i * kActionTableEntryStride + kActionTableFlagsOffset;
+            uint32_t flags = 0U;
+            if (!ReadU32(memory, flagsAddr, flags)) {
+                continue;
+            }
+            ++readable;
+            const uint32_t desired =
+                enable ? (flags | kActionFlagInvulnerable) : (flags & ~kActionFlagInvulnerable);
+            if (flags != desired && WriteHostU32(memory, flagsAddr, desired)) {
+                ++changed;
+            }
+        }
+        allReadable = (readable == targetCount && targetCount > 0U);
+        return changed;
+    }
+
+    template <typename Memory>
     void ApplyCheats(Memory& memory, const AlbwRuntimeConfig& config,
                      PlayerContext& ctx) noexcept {
         // Row 1: Infinite energy
@@ -4625,14 +4765,27 @@ class AlbwRuntimeHooks {
             }
         }
 
-        // Row 3: Invincible (with clean disable-edge teardown)
+        // Row 3: Silent, non-blinking Invincibility (ActionTable bit 0x100).
+        // Sets bit 0x100 on the 80 natively-vulnerable PlayerAction table
+        // entries instead of writing the Yellow Potion flag (PlayerAction+0xB0)
+        // which triggers SE_PL_INVINCIBILITY beeping, PlayerModel blink, and
+        // energy drain. Clears any legacy +0xB0 flag left in old savestates.
         if (config.Invincible) {
-            uint8_t curInv = 0U;
-            if (ReadU8(memory, ctx.PlayerAction + kPlayerActionInvincibleOffset, curInv)) {
-                if (curInv != 1U) {
-                    if (WriteHostU8(memory, ctx.PlayerAction + kPlayerActionInvincibleOffset, 1U)) {
-                        ++mStats.InvincibleWrites;
-                    }
+            if (!mInvincibleWasApplied || !mInvincibleTableReconciled) {
+                bool allReadable = false;
+                const uint32_t applied = SyncInvincibleActionTable(memory, true, allReadable);
+                if (applied > 0U) {
+                    ++mStats.InvincibleWrites;
+                }
+                uint8_t curPotionInv = 0U;
+                if (ReadU8(memory, ctx.PlayerAction + kPlayerActionInvincibleOffset,
+                           curPotionInv) &&
+                    curPotionInv != 0U) {
+                    (void)WriteHostU8(memory, ctx.PlayerAction + kPlayerActionInvincibleOffset,
+                                      0U);
+                }
+                if (allReadable) {
+                    mInvincibleTableReconciled = true;
                 }
                 mInvincibleWasApplied = true;
             }
@@ -4642,11 +4795,6 @@ class AlbwRuntimeHooks {
                     ++mStats.InvincibleHpClamps;
                 }
             }
-        } else if (mInvincibleWasApplied) {
-            if (WriteHostU8(memory, ctx.PlayerAction + kPlayerActionInvincibleOffset, 0U)) {
-                ++mStats.InvincibleClears;
-            }
-            mInvincibleWasApplied = false;
         }
     }
 
@@ -4994,12 +5142,16 @@ class AlbwRuntimeHooks {
     bool mHasLastFinalCamAt = false;
     float mLastFinalCamAtX = 0.0F;
     float mLastFinalCamAtZ = 0.0F;
-    uint32_t mWallMergeResumeFrames = 0U;
+    bool mHasLastOrigCamAt = false;
+    float mLastOrigCamAtX = 0.0F;
+    float mLastOrigCamAtZ = 0.0F;
+    bool mEdgeShiftBlending = false;
     bool mWasWallMergeActive = false;
     bool mWasTitleOverworld = false;
     int8_t mTitleLastWorld = -1;
     int32_t mTitleLastArea = -1;
     bool mInvincibleWasApplied = false;
+    bool mInvincibleTableReconciled = false;
 
     std::array<QuakeSlotState, kCameraQuakeSlotCount> mQuakeSlots{};
     bool mHasPrevPlayer = false;
