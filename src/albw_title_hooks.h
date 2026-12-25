@@ -565,7 +565,10 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     p.PopupTransform.ClampTop = 6.0F;
     p.PopupTransform.ClampRight = 248.0F;
     p.PopupTransform.ClampBottom = 200.0F;
-    p.PopupTransform.ActiveOnlyDuringCompose = true;
+    // Full Map sets HideHud=true (pausing lower-HUD compose so gameplay HUD
+    // never ghosts behind the side wings), while SuppressLowerPopupTransform
+    // strictly gates PopupTransform to active PinMenuWindow frames only.
+    p.PopupTransform.ActiveOnlyDuringCompose = false;
 
     // What the lower screen's map shows, for the native menu and minimap (in
     // the order of kAlbwProbeMapPicture / Pin / Objective / LowerShade): the

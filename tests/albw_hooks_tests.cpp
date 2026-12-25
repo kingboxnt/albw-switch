@@ -3525,9 +3525,15 @@ std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::st
     pixels.Rgba8.assign(32U * 32U * 4U, 0xFFU);
     return pixels;
 }
+#ifdef STARBOARD_CTR_HAS_TITLE_FONT_GLYPH_MATCH_SCALE
+std::optional<TitleOverlayPixels> ReadTitleFontGlyph(std::string_view, std::string_view, uint32_t, uint32_t, bool) {
+    return std::nullopt;
+}
+#else
 std::optional<TitleOverlayPixels> ReadTitleFontGlyph(std::string_view, std::string_view, uint32_t, uint32_t) {
     return std::nullopt;
 }
+#endif
 void ReleaseTitleLayoutArchive() {}
 } // namespace StarboardCtr
 
@@ -4935,8 +4941,8 @@ void TestMsbtParserAndWave1Extras() {
                     "Dungeon Keys HUD is visible in dungeons when holding small keys");
             dk.Menu.Open = true;
             dk.Menu.Tab = AlbwMenuTab::Map;
-            Require(AlbwDungeonKeysHudVisible(dk),
-                    "Dungeon Keys HUD remains visible while Full Map is open in a dungeon");
+            Require(!AlbwDungeonKeysHudVisible(dk),
+                    "Dungeon Keys HUD hides while Full Map is open so gameplay HUD never ghosts behind side wings");
             dk.Menu.Tab = AlbwMenuTab::Items;
             Require(!AlbwDungeonKeysHudVisible(dk),
                     "Dungeon Keys HUD hides when paused Items/Gear/System menu is open");
@@ -7578,6 +7584,38 @@ int main() {
                 Require(AlbwWarpDialogHidden(ss) && !AlbwOverlayVisible(ss),
                         "Confirmed Fast Travel stays hidden on the landing frame before HandleInput runs");
             }
+            // Full Map & Fast Travel hide gameplay HUD (zero HUD ghosting behind side wings)
+            // without suppressing lower-HUD detection, and keep Pin Edit PopupTransform active
+            // even while lower-HUD compose is paused.
+            {
+                const auto prof = StarboardTitle::SelectProfile(std::nullopt);
+                Require(!prof.PopupTransform.ActiveOnlyDuringCompose,
+                        "Pin Edit PopupTransform remains enabled when Full Map pauses lower-HUD compose via HideHud");
+                AlbwMenuShared fm{};
+                fm.Snapshot.PlayerValid = true;
+                fm.Snapshot.World = 0;
+                fm.Menu.Open = true;
+                fm.Menu.Tab = AlbwMenuTab::Map;
+                StarboardCtr::TitleOverlayInput fmi{};
+                fmi.Seconds = 50.0;
+                fmi.LowerHudPresent = true;
+                const auto mapRes = AlbwMenuHandleInput(fm, fmi);
+                Require(!mapRes.SuppressLowerHud && mapRes.HideHud,
+                        "Full Map sets HideHud without SuppressLowerHud so gameplay HUD never ghosts behind side wings");
+                fm.Snapshot.WarpActive = true;
+                fm.Snapshot.WarpMapState = 1U;
+                fmi.Seconds = 50.05;
+                const auto warpRes = AlbwMenuHandleInput(fm, fmi);
+                Require(!warpRes.SuppressLowerHud && warpRes.HideHud,
+                        "Fast Travel keeps HideHud set while selecting a Weather Vane");
+                fm.Menu.WarpConfirmedLatched = true;
+                fm.Snapshot.WarpTopUiActive = false;
+                fm.Menu.WarpTopUiTailFrames = 0U;
+                fmi.Seconds = 50.1;
+                const auto flightRes = AlbwMenuHandleInput(fm, fmi);
+                Require(!flightRes.HideHud,
+                        "Confirmed Fast Travel flight releases HideHud once the map overlay hides");
+            }
             // Switch to Pause Menu (Items): HideHud hides protruding Y/X/Rupees & upper Rupees
             // without suppressing lower-HUD matching (so AutoModal dark rim never opens).
             ft.Menu.Tab = AlbwMenuTab::Items;
@@ -7811,6 +7849,139 @@ int main() {
                                            AlbwRuntimeHooks::kCullMgrBufStride + 0x7CU;
             Require(cg.Mem.GetU8(buf1ReadyAddr) == 1U,
                     "wholeModelBuf.ready (+0x7C) stays intact after camera-cut clear");
+        }
+
+        // 9. FieldMap::calc post-base hook insets N_BtnScope_00 cleanly inside the
+        //    Switch Full Map border (preventing magnifying-glass drop-shadow clipping
+        //    at x=0 / y=2) while leaving OutBtnScope off-screen, KinstaMap, and Warp untouched.
+        {
+            SyntheticAlbw sg(0U);
+            const auto& sb = AlbwRuntimeHooks::kKnownBuilds[0];
+            constexpr uint32_t kFieldMap = 0x0A350000U;
+            constexpr uint32_t kLayout = 0x0A351000U;
+            constexpr uint32_t kRootPane = 0x0A352000U;
+            constexpr uint32_t kNRootPane = 0x0A352200U;
+            constexpr uint32_t kMapPane = 0x0A352400U;
+            constexpr uint32_t kOtherPane = 0x0A352600U;
+            constexpr uint32_t kScopePane = 0x0A352800U;
+            sg.Mem.MapRange(kFieldMap, 0x3000U);
+
+            // Install a valid FieldMap::calc prologue so PatchFieldMapCalcHook patches vtable[3].
+            const uint32_t calcPc = sb.FieldMapCalcOrigPc;
+            sg.Mem.MapRange(calcPc & ~0xFFFU, 0x1000U);
+            sg.Mem.PutU32(sb.FieldMapVtable + 0x0CU, calcPc);
+            sg.Mem.PutU32(calcPc + 0U, 0xE92D4010U);
+            sg.Mem.PutU32(calcPc + 4U, 0xE1A04000U);
+            sg.Mem.PutU32(calcPc + 8U, 0xEB000010U);
+            sg.Mem.PutU32(calcPc + 12U, 0xEDD42A98U);
+
+            // Build NW4C pane hierarchy: RootPane -> {N_Root_00 -> N_FieldMap_00, B_BtnScope_00, N_BtnScope_00}.
+            sg.Mem.PutU32(kFieldMap, sb.FieldMapVtable);
+            sg.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapLayoutOffset, kLayout);
+            sg.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanPaneOffset, kMapPane);
+            sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                         AlbwRuntimeHooks::kFieldMapZoomOutState);
+            sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapNeedCalcMtxOffset, 0U);
+            sg.Mem.PutU8(kLayout + AlbwRuntimeHooks::kLayoutFlagOffset, 0U);
+
+            sg.Mem.PutU32(kMapPane + AlbwRuntimeHooks::kPaneParentOffset, kNRootPane);
+            sg.Mem.PutU32(kNRootPane + AlbwRuntimeHooks::kPaneParentOffset, kRootPane);
+            sg.Mem.PutU32(kRootPane + AlbwRuntimeHooks::kPaneParentOffset, 0U);
+            sg.Mem.PutU32(kRootPane + AlbwRuntimeHooks::kPaneChildCountOffset, 3U);
+            const uint32_t sentinel = kRootPane + AlbwRuntimeHooks::kPaneChildFirstOffset;
+            sg.Mem.PutU32(sentinel, kNRootPane + AlbwRuntimeHooks::kPaneLinkNextOffset);
+            sg.Mem.PutU32(kNRootPane + AlbwRuntimeHooks::kPaneLinkNextOffset,
+                          kOtherPane + AlbwRuntimeHooks::kPaneLinkNextOffset);
+            sg.Mem.PutU32(kOtherPane + AlbwRuntimeHooks::kPaneLinkNextOffset,
+                          kScopePane + AlbwRuntimeHooks::kPaneLinkNextOffset);
+            sg.Mem.PutU32(kScopePane + AlbwRuntimeHooks::kPaneLinkNextOffset, sentinel);
+            auto writeName = [&](uint32_t pane, const char* name) {
+                for (uint32_t i = 0U; i < 16U; ++i) {
+                    const uint8_t ch = static_cast<uint8_t>(name[i]);
+                    sg.Mem.PutU8(pane + AlbwRuntimeHooks::kPaneNameOffset + i, ch);
+                    if (ch == 0U) break;
+                }
+            };
+            writeName(kNRootPane, "N_Root_00");
+            writeName(kOtherPane, "B_BtnScope_00");
+            writeName(kScopePane, "N_BtnScope_00");
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset, -162.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset + 4U, 122.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset, 1.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 1.0F);
+            sg.Mem.PutU8(kScopePane + AlbwRuntimeHooks::kPaneFlagOffset, 0x01U);
+
+            AlbwRuntimeHooks sh;
+            AlbwRuntimeConfig scfg{};
+            sh.Update(sg.Mem, scfg);
+            Require(sh.GetStats().FieldMapCalcHookPatched,
+                    "FieldMap::calc hook patches vtable[3] for scope inset verification");
+
+            StarboardCtr::TitleCheatGuestState sst{};
+            std::array<uint32_t, 16> sregs{};
+            sst.r = sregs.data();
+            sregs[4] = kFieldMap;
+            uint32_t snext = 0U;
+            liveShared = {};
+            liveShared.Menu.Open = true;
+            liveShared.Menu.Tab = AlbwMenuTab::Map;
+
+            // 1. Resting (-162, +122), scale (1, 1) -> cleanly inset (-153.5, +113.5), scale (0.78, 0.78) + dirty flags.
+            Require(sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext) &&
+                        snext == calcPc + 12U,
+                    "ExecuteFieldMapCalcPostBase resumes FieldMap::calc cleanly");
+            Require(ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset),
+                                AlbwRuntimeHooks::kFieldMapScopeInsetPosX, 0.001F) &&
+                        ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset + 4U),
+                                    AlbwRuntimeHooks::kFieldMapScopeInsetPosY, 0.001F) &&
+                        ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset),
+                                    AlbwRuntimeHooks::kFieldMapScopeInsetScale, 0.001F) &&
+                        ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset + 4U),
+                                    AlbwRuntimeHooks::kFieldMapScopeInsetScale, 0.001F),
+                    "N_BtnScope_00 resting transform is inset cleanly inside the Full Map left/top border");
+            Require((sg.Mem.GetU8(kScopePane + AlbwRuntimeHooks::kPaneFlagOffset) &
+                     AlbwRuntimeHooks::kPaneDirtyMtxBit) != 0U &&
+                        (sg.Mem.GetU8(kLayout + AlbwRuntimeHooks::kLayoutFlagOffset) &
+                         AlbwRuntimeHooks::kLayoutDirtyMtxBit) != 0U &&
+                        sg.Mem.GetU8(kFieldMap + AlbwRuntimeHooks::kFieldMapNeedCalcMtxOffset) == 1U,
+                    "Inset transform marks NW4C pane, layout, and FieldMap dirty flags");
+
+            // 2. Idempotent: second call when already inset does not re-dirty flags.
+            sg.Mem.PutU8(kScopePane + AlbwRuntimeHooks::kPaneFlagOffset, 0x01U);
+            sg.Mem.PutU8(kLayout + AlbwRuntimeHooks::kLayoutFlagOffset, 0U);
+            sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapNeedCalcMtxOffset, 0U);
+            (void)sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext);
+            Require((sg.Mem.GetU8(kScopePane + AlbwRuntimeHooks::kPaneFlagOffset) &
+                     AlbwRuntimeHooks::kPaneDirtyMtxBit) == 0U &&
+                        sg.Mem.GetU8(kFieldMap + AlbwRuntimeHooks::kFieldMapNeedCalcMtxOffset) == 0U,
+                    "Already-inset N_BtnScope_00 is idempotent with zero redundant dirty writes");
+
+            // 3. Off-screen OutBtnScope position (-208, +168) stays untouched.
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset, -208.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset + 4U, 168.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset, 0.80F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 0.80F);
+            (void)sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext);
+            Require(ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset), -208.0F, 0.001F) &&
+                        ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset + 4U), 168.0F, 0.001F),
+                    "Off-screen OutBtnScope slide position is preserved untouched");
+
+            // 4. KinstaMap state and WarpActive skip scope inset so native transitions run freely.
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset, -162.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset + 4U, 122.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset, 1.0F);
+            sg.Mem.PutF32(kScopePane + AlbwRuntimeHooks::kPaneScaleOffset + 4U, 1.0F);
+            sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                         AlbwRuntimeHooks::kFieldMapKinstaState);
+            (void)sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext);
+            Require(ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset), -162.0F, 0.001F),
+                    "KinstaMap state leaves N_BtnScope_00 untouched");
+            sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
+                         AlbwRuntimeHooks::kFieldMapZoomOutState);
+            liveShared.Snapshot.WarpActive = true;
+            (void)sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext);
+            Require(ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset), -162.0F, 0.001F),
+                    "WarpActive leaves N_BtnScope_00 untouched for Fast Travel OutBtnScope animation");
         }
 
         liveShared = {};

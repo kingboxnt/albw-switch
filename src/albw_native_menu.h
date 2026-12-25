@@ -615,6 +615,12 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     return !shared.Menu.Open && shared.Snapshot.CutsceneSkipWaiting && !shared.Menu.LowerScreenShown;
 }
 
+[[nodiscard]] inline bool AlbwWarpDialogHidden(const AlbwMenuShared& shared) noexcept {
+    const AlbwMenuState& menu = shared.Menu;
+    const bool warpTopStillVisible = shared.Snapshot.WarpTopUiActive || menu.WarpTopUiTailFrames > 0U;
+    return menu.Open && menu.Tab == AlbwMenuTab::Map && menu.WarpConfirmedLatched && !warpTopStillVisible;
+}
+
 // One host frame of menu input. Pure: everything it reads and writes is in `shared`.
 [[nodiscard]] inline StarboardCtr::TitleOverlayInputResult AlbwMenuHandleInputImpl(
     AlbwMenuShared& shared, const StarboardCtr::TitleOverlayInput& input) noexcept {
@@ -855,7 +861,7 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     result.SuppressLowerPopupTransform = true;
     const bool dead = snapshot.PlayerValid && snapshot.MaxHp > 0U && snapshot.Hp == 0U;
     result.SuppressLowerHud = dead;
-    result.HideHud = menu.Open && menu.Tab != AlbwMenuTab::Map;
+    result.HideHud = menu.Open && !AlbwWarpDialogHidden(shared);
     result.SuppressAutoModal = dead;
     result.SuppressSubtitleStrip = snapshot.CutsceneSkipActive;
     if (!dead && !menu.Open && !input.HideHud &&
@@ -1749,21 +1755,13 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     const AlbwMenuState& menu = shared.Menu;
     const AlbwGuestSnapshot& snapshot = shared.Snapshot;
     const bool alive = snapshot.MaxHp == 0U || snapshot.Hp > 0U;
-    const bool warpMode = (menu.Tab == AlbwMenuTab::Map) && (snapshot.WarpActive || menu.WarpPending);
-    const bool mapOverlayOk = menu.Open && menu.Tab == AlbwMenuTab::Map && !warpMode;
     // Match the lifted Rupee counter's visibility rules exactly: stay visible
-    // through dungeon events and dialogue, hiding only when Rupees hides (or
-    // when a non-Map pause menu / lower screen is open).
-    return (!menu.Open || mapOverlayOk) && !menu.HideHud && snapshot.PlayerValid && alive &&
+    // through dungeon events and dialogue, hiding whenever the native Full Map,
+    // Fast Travel, or Pause Menu (or another lower screen) is open.
+    return !menu.Open && !menu.HideHud && snapshot.PlayerValid && alive &&
            !snapshot.PauseMenuActive && !menu.LowerScreenShown && !menu.LowerShaded &&
            (menu.LowerHudPresent || menu.LowerHudDebounced) && snapshot.World >= 4 &&
            (snapshot.SmallKeys > 0U || snapshot.HasBossKey);
-}
-
-[[nodiscard]] inline bool AlbwWarpDialogHidden(const AlbwMenuShared& shared) noexcept {
-    const AlbwMenuState& menu = shared.Menu;
-    const bool warpTopStillVisible = shared.Snapshot.WarpTopUiActive || menu.WarpTopUiTailFrames > 0U;
-    return menu.Open && menu.Tab == AlbwMenuTab::Map && menu.WarpConfirmedLatched && !warpTopStillVisible;
 }
 
 [[nodiscard]] inline bool AlbwOverlayVisible(const AlbwMenuShared& shared) noexcept {

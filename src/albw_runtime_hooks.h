@@ -313,9 +313,23 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kSoundMgrMenuDuckedOffset = 0x7AU;
     static constexpr uint32_t kUiMgrDynWidgetTypeOffset = 0x58U;
     static constexpr uint8_t kMainSystemStateItemMenu = 4U;
+    static constexpr uint32_t kFieldMapLayoutOffset = 0x1CU;
     static constexpr uint32_t kFieldMapKinstaTutorialFlagOffset = 0x293U;
+    static constexpr uint32_t kFieldMapNeedCalcMtxOffset = 0x295U;
+    static constexpr uint32_t kLayoutFlagOffset = 0x70U;
+    static constexpr uint8_t kLayoutDirtyMtxBit = 0x02U;
+    static constexpr uint32_t kPaneLinkNextOffset = 0x04U;
+    static constexpr uint32_t kPaneParentOffset = 0x0CU;
+    static constexpr uint32_t kPaneChildCountOffset = 0x10U;
+    static constexpr uint32_t kPaneChildFirstOffset = 0x14U;
     static constexpr uint32_t kPanePosOffset = 0x1CU;
     static constexpr uint32_t kPaneScaleOffset = 0x34U;
+    static constexpr uint32_t kPaneFlagOffset = 0x44U;
+    static constexpr uint8_t kPaneDirtyMtxBit = 0x10U;
+    static constexpr uint32_t kPaneNameOffset = 0x80U;
+    static constexpr float kFieldMapScopeInsetPosX = -153.5F;
+    static constexpr float kFieldMapScopeInsetPosY = 113.5F;
+    static constexpr float kFieldMapScopeInsetScale = 0.78F;
     static constexpr uint8_t kFieldMapZoomOutState = 0U;
     static constexpr uint8_t kFieldMapZoomingInState = 1U;
     static constexpr uint8_t kFieldMapZoomedState = 2U;
@@ -2970,6 +2984,112 @@ class AlbwRuntimeHooks {
         (void)WriteHostU32(memory, fieldMap + kFieldMapVelYOffset, zeroBits);
     }
 
+    // Insets Gm_FieldMap's top-left zoom magnifying-glass pane (N_BtnScope_00)
+    // cleanly inside the Switch Full Map border so its circular drop-shadow
+    // halo (P_BtnExtensionS_00 / P_BtnExtension_00) never clips at x=0 or y=2.
+    template <typename Memory>
+    void ApplyFieldMapScopeInsetTo(Memory& memory, uint32_t fieldMap) const noexcept {
+        uint8_t zoomCur = 0xFFU;
+        if (!ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
+            zoomCur > kFieldMapZoomingOutState) {
+            return;
+        }
+        uint32_t mapPane = 0U;
+        uint32_t rootParent = 0U;
+        uint32_t rootPane = 0U;
+        if (!ReadU32(memory, fieldMap + kFieldMapPanPaneOffset, mapPane) || !IsValidHeapPtr(mapPane) ||
+            !ReadU32(memory, mapPane + kPaneParentOffset, rootParent) || !IsValidHeapPtr(rootParent) ||
+            !ReadU32(memory, rootParent + kPaneParentOffset, rootPane) || !IsValidHeapPtr(rootPane)) {
+            return;
+        }
+        uint32_t childCount = 0U;
+        uint32_t curLink = 0U;
+        if (!ReadU32(memory, rootPane + kPaneChildCountOffset, childCount) ||
+            childCount == 0U || childCount > 32U ||
+            !ReadU32(memory, rootPane + kPaneChildFirstOffset, curLink)) {
+            return;
+        }
+        const uint32_t sentinel = rootPane + kPaneChildFirstOffset;
+        constexpr char kTargetName[] = "N_BtnScope_00";
+        uint32_t scopePane = 0U;
+        for (uint32_t i = 0U; i < childCount && curLink != 0U && curLink != sentinel; ++i) {
+            if (curLink < kPaneLinkNextOffset) {
+                break;
+            }
+            const uint32_t pane = curLink - kPaneLinkNextOffset;
+            if (!IsValidHeapPtr(pane)) {
+                break;
+            }
+            bool matched = true;
+            for (uint32_t ci = 0U; ci < sizeof(kTargetName); ++ci) {
+                uint8_t ch = 0U;
+                if (!ReadU8(memory, pane + kPaneNameOffset + ci, ch) ||
+                    ch != static_cast<uint8_t>(kTargetName[ci])) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                scopePane = pane;
+                break;
+            }
+            uint32_t nextLink = 0U;
+            if (!ReadU32(memory, pane + kPaneLinkNextOffset, nextLink) || nextLink == curLink) {
+                break;
+            }
+            curLink = nextLink;
+        }
+        if (scopePane == 0U) {
+            return;
+        }
+        uint32_t pxBits = 0U;
+        uint32_t pyBits = 0U;
+        uint32_t sxBits = 0U;
+        uint32_t syBits = 0U;
+        if (!ReadU32(memory, scopePane + kPanePosOffset, pxBits) ||
+            !ReadU32(memory, scopePane + kPanePosOffset + 4U, pyBits) ||
+            !ReadU32(memory, scopePane + kPaneScaleOffset, sxBits) ||
+            !ReadU32(memory, scopePane + kPaneScaleOffset + 4U, syBits)) {
+            return;
+        }
+        const float px = std::bit_cast<float>(pxBits);
+        const float py = std::bit_cast<float>(pyBits);
+        const float sx = std::bit_cast<float>(sxBits);
+        const float sy = std::bit_cast<float>(syBits);
+        if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(sx) || !std::isfinite(sy)) {
+            return;
+        }
+        // Only adjust when N_BtnScope_00 is in its on-screen resting window so
+        // OutBtnScope off-screen slide animations (-208, +168) stay untouched.
+        if (px < -163.5F || px > -150.0F || py < 110.0F || py > 123.5F ||
+            sx < 0.72F || sx > 1.15F || sy < 0.72F || sy > 1.15F) {
+            return;
+        }
+        if (std::fabs(px - kFieldMapScopeInsetPosX) <= 0.01F &&
+            std::fabs(py - kFieldMapScopeInsetPosY) <= 0.01F &&
+            std::fabs(sx - kFieldMapScopeInsetScale) <= 0.01F &&
+            std::fabs(sy - kFieldMapScopeInsetScale) <= 0.01F) {
+            return;
+        }
+        (void)WriteHostU32(memory, scopePane + kPanePosOffset, std::bit_cast<uint32_t>(kFieldMapScopeInsetPosX));
+        (void)WriteHostU32(memory, scopePane + kPanePosOffset + 4U, std::bit_cast<uint32_t>(kFieldMapScopeInsetPosY));
+        (void)WriteHostU32(memory, scopePane + kPaneScaleOffset, std::bit_cast<uint32_t>(kFieldMapScopeInsetScale));
+        (void)WriteHostU32(memory, scopePane + kPaneScaleOffset + 4U, std::bit_cast<uint32_t>(kFieldMapScopeInsetScale));
+        uint8_t paneFlag = 0U;
+        if (ReadU8(memory, scopePane + kPaneFlagOffset, paneFlag)) {
+            (void)WriteHostU8(memory, scopePane + kPaneFlagOffset,
+                              static_cast<uint8_t>(paneFlag | kPaneDirtyMtxBit));
+        }
+        uint32_t layout = 0U;
+        uint8_t layoutFlag = 0U;
+        if (ReadU32(memory, fieldMap + kFieldMapLayoutOffset, layout) && IsValidHeapPtr(layout) &&
+            ReadU8(memory, layout + kLayoutFlagOffset, layoutFlag)) {
+            (void)WriteHostU8(memory, layout + kLayoutFlagOffset,
+                              static_cast<uint8_t>(layoutFlag | kLayoutDirtyMtxBit));
+        }
+        (void)WriteHostU8(memory, fieldMap + kFieldMapNeedCalcMtxOffset, 1U);
+    }
+
     template <typename Memory>
     void UpdateZoomedFieldMapFollow(Memory& memory, AlbwGuestSnapshot& snapshot,
                                     const AlbwMenuShared& shared) const noexcept {
@@ -3069,24 +3189,29 @@ class AlbwRuntimeHooks {
         }
         const uint32_t fieldMap = state.r[4];
         const AlbwMenuShared& shared = detail::MenuShared();
-        if (!shared.Menu.Open && !IsNonMainGameTask(memory) && IsValidHeapPtr(fieldMap)) {
+        if (!IsNonMainGameTask(memory) && IsValidHeapPtr(fieldMap)) {
             uint32_t vtable = 0U;
-            uint32_t stageMgr = 0U;
-            uint8_t worldRaw = 0xFFU;
-            PlayerContext ctx{};
-            if (ReadU32(memory, fieldMap, vtable) && vtable == mBuild->FieldMapVtable &&
-                ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
-                ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldRaw) &&
-                AlbwIsOverworld(static_cast<int8_t>(worldRaw)) &&
-                ReadValidPlayerContext(memory, ctx)) {
-                uint32_t pxBits = 0U;
-                uint32_t pzBits = 0U;
-                if (ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset, pxBits) &&
-                    ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + 8U, pzBits)) {
-                    const float px = std::bit_cast<float>(pxBits);
-                    const float pz = std::bit_cast<float>(pzBits);
-                    if (std::isfinite(px) && std::isfinite(pz)) {
-                        ApplyZoomedFieldMapFollowTo(memory, fieldMap, px, pz);
+            if (ReadU32(memory, fieldMap, vtable) && vtable == mBuild->FieldMapVtable) {
+                if (!shared.Snapshot.WarpActive) {
+                    ApplyFieldMapScopeInsetTo(memory, fieldMap);
+                }
+                uint32_t stageMgr = 0U;
+                uint8_t worldRaw = 0xFFU;
+                PlayerContext ctx{};
+                if (!shared.Menu.Open &&
+                    ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
+                    ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldRaw) &&
+                    AlbwIsOverworld(static_cast<int8_t>(worldRaw)) &&
+                    ReadValidPlayerContext(memory, ctx)) {
+                    uint32_t pxBits = 0U;
+                    uint32_t pzBits = 0U;
+                    if (ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset, pxBits) &&
+                        ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + 8U, pzBits)) {
+                        const float px = std::bit_cast<float>(pxBits);
+                        const float pz = std::bit_cast<float>(pzBits);
+                        if (std::isfinite(px) && std::isfinite(pz)) {
+                            ApplyZoomedFieldMapFollowTo(memory, fieldMap, px, pz);
+                        }
                     }
                 }
             }

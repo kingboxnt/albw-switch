@@ -306,8 +306,8 @@ namespace detail {
 // description cards inspired by Gm_MainSystemItemTutorialT / CollectTutorialT.
 struct MenuPalette {
     uint32_t Dim = Rgba(6, 10, 8, 138);
-    uint32_t Panel = Rgba(64, 40, 20, 248);
-    uint32_t PanelInner = Rgba(50, 31, 15, 248);
+    uint32_t Panel = Rgba(64, 40, 20, 255);
+    uint32_t PanelInner = Rgba(50, 31, 15, 255);
     uint32_t PanelEdge = Rgba(230, 190, 92, 248);
     uint32_t PanelEdgeSoft = Rgba(212, 172, 82, 130);
     uint32_t PanelShade = Rgba(28, 16, 8, 224);
@@ -1035,8 +1035,8 @@ inline void DrawMapPointer(StarboardCtr::TitleOverlayCanvas& canvas, const MenuP
     };
     const bool warpMode = shared.Snapshot.WarpActive || menu.WarpPending;
     if (!warpMode && !AlbwIsDungeon(shared.Snapshot.World)) {
-        const float zoomX = static_cast<float>(kAlbwMapZoomX) + 17.0F;
-        const float zoomY = static_cast<float>(kAlbwMapZoomY) + 15.0F;
+        const float zoomX = static_cast<float>(kAlbwMapZoomX) + 15.5F;
+        const float zoomY = static_cast<float>(kAlbwMapZoomY) + 15.5F;
         const float kinstaX = static_cast<float>(kAlbwMapKinstaX) + 17.0F;
         const float kinstaY = static_cast<float>(kAlbwMapKinstaY) + 15.0F;
         const float pinX = static_cast<float>(kAlbwMapPinHolderX) - 12.0F;
