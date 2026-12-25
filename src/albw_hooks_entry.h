@@ -18,6 +18,7 @@ void OnAlbwSettingChanged(std::string_view key, int valueIndex) noexcept;
 [[nodiscard]] StarboardCtr::TitleSettingsProvider MakeAlbwSettingsProvider() noexcept;
 [[nodiscard]] StarboardCtr::TitleCheatsProvider MakeAlbwCheatsProviderOutOfLine() noexcept;
 [[nodiscard]] StarboardCtr::TitleNativeOverlayProvider MakeAlbwNativeOverlayProviderOutOfLine() noexcept;
+[[nodiscard]] StarboardCtr::CutsceneSkipProvider MakeAlbwCutsceneSkipProviderOutOfLine() noexcept;
 [[nodiscard]] StarboardCtr::TextureColorTransformHooks MakeAlbwTextureColorTransformHooksOutOfLine() noexcept;
 [[nodiscard]] std::span<const StarboardCtr::TextureHashAlias> AlbwTextureHashAliasesOutOfLine() noexcept;
 bool AlbwPatchMessageTextOutOfLine(std::span<uint8_t> data) noexcept;

@@ -4539,8 +4539,10 @@ void TestMsbtParserAndWave1Extras() {
                     hooksReg.BootPrewarmTextures.size() == 64U &&
                     hooksReg.MenuTheme.UseGameTitleFont &&
                     !hooksReg.MenuTheme.UseGameOverlayTitleFont &&
-                    !hooksReg.MenuTheme.PreferGameBodyFont,
-                "TitleHooks configure triggers, button labels, 64 boot prewarm seeds, and Settings-only game title font");
+                    !hooksReg.MenuTheme.PreferGameBodyFont &&
+                    hooksReg.CutsceneSkip.Enabled() &&
+                    hooksReg.CutsceneSkip.ConsumePlusWhileActive,
+                "TitleHooks configure triggers, button labels, 64 boot prewarm seeds, shared CutsceneSkip, and Settings-only game title font");
 
         // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
         //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
@@ -7128,9 +7130,9 @@ int main() {
             "en", "de", "fr", "es", "it", "nl", "pt", "ru", "ja", "ko", "zh-Hans", "zh-Hant"};
         for (const char* lang : kLangs) {
             const auto& labels = AlbwChromeLabelsForLanguage(lang);
-            Require(!labels.Maiamai.empty() && !labels.Skip.empty() &&
+            Require(!labels.Maiamai.empty() &&
                         !labels.Hyrule.empty() && !labels.Lorule.empty(),
-                    "AlbwChromeLabelsForLanguage has non-empty Maiamai, Skip, Hyrule, and Lorule labels");
+                    "AlbwChromeLabelsForLanguage has non-empty Maiamai, Hyrule, and Lorule labels");
         }
 
         // 3. Mother Maiamai cave tutorial input flow (CaveLight World == 2,
@@ -7389,7 +7391,7 @@ int main() {
                     knext == kb.PauseMenuCalcOrigPc,
                 "Lamp equip tutorial resume returns cleanly to PauseMenu::calc");
 
-        // 6. Native Cutscene Skip (Cm_SkipB):
+        // 6. Native Cutscene Skip (Cm_SkipB) routed through shared TitleHooks::CutsceneSkip:
         //    Works both during gameplay and when PlayerValid == false (scene 8 / 38).
         constexpr uint32_t kSkipBtn = 0x0A280000U;
         kinstaGame.Mem.MapRange(kSkipBtn, 0x100U);
@@ -7399,26 +7401,58 @@ int main() {
         // Drop PlayerValid (maxHp = 0) to prove ReadCutsceneSkipState still runs in scenes 8/38.
         kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 0U);
         kh.Update(kinstaGame.Mem, kcfg);
+        const auto cutsceneProvider = MakeAlbwCutsceneSkipProvider();
+        const auto skipStatus = cutsceneProvider.QueryStatus(cutsceneProvider.UserData);
         Require(!liveShared.Snapshot.PlayerValid && liveShared.Snapshot.CutsceneSkipWaiting &&
-                    AlbwCutsceneSkipOverlayVisible(liveShared) && AlbwOverlayVisible(liveShared),
-                "CutsceneSkipWaiting is detected and overlay becomes visible even when PlayerValid is false");
+                    skipStatus.Active && skipStatus.Waiting &&
+                    skipStatus.Mode == StarboardCtr::CutsceneSkipTriggerMode::PressPlus &&
+                    cutsceneProvider.ConsumePlusWhileActive && !AlbwOverlayVisible(liveShared),
+                "CutsceneSkipWaiting is exposed to shared TitleHooks::CutsceneSkip even when PlayerValid is false");
 
-        // Pressing A does NOT accidentally skip; pressing (+) queues ConfirmCutsceneSkip.
+        // Opening ALBW's native menu or showing the lower screen hides shared cutscene skip status.
+        liveShared.Menu.Open = true;
+        Require(!cutsceneProvider.QueryStatus(cutsceneProvider.UserData).Active,
+                "Shared CutsceneSkip status is suppressed while ALBW native menu is open");
+        liveShared.Menu.Open = false;
+        liveShared.Menu.LowerScreenShown = true;
+        Require(!cutsceneProvider.QueryStatus(cutsceneProvider.UserData).Active,
+                "Shared CutsceneSkip status is suppressed while lower screen is shown");
+        liveShared.Menu.LowerScreenShown = false;
+
+        // Pressing A does NOT accidentally skip; AlbwMenuHandleInput suppresses duplicate SubtitleStrip
+        // and leaves (+) unswallowed so the shared CutsceneSkipController consumes it cleanly.
         StarboardCtr::TitleOverlayInput skipIn{};
         skipIn.Seconds = 20.0;
         skipIn.Pressed = B::A;
         skipIn.Held = B::A;
-        (void)AlbwMenuHandleInput(liveShared, skipIn);
-        Require(!liveShared.Action.Pending,
-                "Pressing A while CutsceneSkipWaiting does not accidentally skip cutscene");
+        const auto aRes = AlbwMenuHandleInput(liveShared, skipIn);
+        Require(aRes.SuppressSubtitleStrip && !liveShared.Action.Pending,
+                "Pressing A while CutsceneSkipWaiting suppresses SubtitleStrip and does not skip");
+
+        StarboardCtr::CutsceneSkipController skipController{};
+        StarboardCtr::CutsceneSkipFrameInput ctrlIn{};
+        ctrlIn.Seconds = 20.0;
+        ctrlIn.PlusHeld = false;
+        (void)skipController.Step(cutsceneProvider, ctrlIn);
+        ctrlIn.Seconds = 20.06;
+        (void)skipController.Step(cutsceneProvider, ctrlIn);
+
         skipIn.Seconds = 20.1;
         skipIn.Pressed = B::Plus;
         skipIn.Held = B::Plus;
-        const auto skipRes = AlbwMenuHandleInput(liveShared, skipIn);
-        Require((skipRes.SwallowButtons & B::Plus) != 0U && skipRes.SuppressSubtitleStrip &&
+        const auto plusOverlayRes = AlbwMenuHandleInput(liveShared, skipIn);
+        Require((plusOverlayRes.SwallowButtons & B::Plus) == 0U && plusOverlayRes.SuppressSubtitleStrip &&
+                    !liveShared.Menu.Open && !liveShared.Action.Pending,
+                "AlbwMenuHandleInput leaves (+) for shared CutsceneSkipController without opening pause menu");
+
+        ctrlIn.Seconds = 20.1;
+        ctrlIn.PlusHeld = true;
+        const auto ctrlRes = skipController.Step(cutsceneProvider, ctrlIn);
+        Require(ctrlRes.Visible && ctrlRes.ConsumePlus && ctrlRes.TriggeredThisFrame &&
+                    ctrlRes.TriggerAcceptedThisFrame && ctrlRes.Skipping &&
                     liveShared.Action.Pending &&
                     liveShared.Action.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip,
-                "Pressing (+) while CutsceneSkipWaiting queues ConfirmCutsceneSkip and suppresses duplicate SubtitleStrip");
+                "Shared CutsceneSkipController queues ConfirmCutsceneSkip on (+) press and consumes (+)");
         Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                     knext == kb.SkipBtnChangeStatePc &&
                     kregs[0] == kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateMgrOffset &&

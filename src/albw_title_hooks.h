@@ -848,6 +848,7 @@ inline void RegisterTitleHooks() noexcept {
     h.Settings = MakeAlbwSettingsProvider();
     h.Cheats = MakeAlbwCheatsProviderOutOfLine();
     h.NativeOverlay = MakeAlbwNativeOverlayProviderOutOfLine();
+    h.CutsceneSkip = MakeAlbwCutsceneSkipProviderOutOfLine();
     h.DspHaptics = kAlbwDspHaptics;
     h.TextureHashAliases = AlbwTextureHashAliasesOutOfLine();
     h.BootPrewarmTextures = kAlbwBootPrewarmTextures;

@@ -498,6 +498,10 @@ StarboardCtr::TitleNativeOverlayProvider MakeAlbwNativeOverlayProviderOutOfLine(
     return MakeAlbwNativeOverlayProvider();
 }
 
+StarboardCtr::CutsceneSkipProvider MakeAlbwCutsceneSkipProviderOutOfLine() noexcept {
+    return MakeAlbwCutsceneSkipProvider();
+}
+
 StarboardCtr::TextureColorTransformHooks MakeAlbwTextureColorTransformHooksOutOfLine() noexcept {
     return MakeAlbwTextureColorTransformHooks();
 }
