@@ -1212,6 +1212,271 @@ void TestCameraZoomAndAutoReset() {
                         "rem=0/1 post-pan settle frame advances halfway to doneZ instead of snapping back to startZ");
             }
 
+            // Regression (Task 1A + 1B + 2): FieldLight_A26 -> FieldLight_A25 border pan
+            // preempted right after rem=0/1 settleHalfStep by the 64-frame Gulley cutscene
+            // pan (-8.39, 4.50, 49.11) -> (-22.50, 0.00, 37.00) and 64-frame return while
+            // Link stands on the southern cliff (playerY = 3.00):
+            //   1A: zero 1-frame teleport to (-22.50, 37.00) or whip-back on preemption
+            //       (including mid-pan timer restart and EventMgr preemption);
+            //   1B: smooth single-diagonal S-curve on both entry and return without hitting
+            //       a 13-frame East-border X-wall stall, while unclamped curved pans stay exact;
+            //   2:  top and left 16:9 frustum rays projected onto the lower clearing plane
+            //       Y = 0.00 stay strictly inside FieldLight_A25 (X >= -32, Z >= 32) on every
+            //       frame at both Far (0.84x) and Very Far (0.70x) (zero sky-blue void sliver).
+            for (const uint8_t distIdx : std::array<uint8_t, 2>{3U, 4U}) {
+                AlbwRuntimeHooks gulleyHooks;
+                AlbwRuntimeConfig gCfg{};
+                gCfg.CameraDistanceIndex = distIdx;
+                gCfg.WidescreenFrustumEnabled = true;
+
+                sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, 2.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 3.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 49.5F);
+                gulleyHooks.Update(sim.Mem, gCfg);
+
+                struct CamOut {
+                    float PosX = 0.0F, PosY = 0.0F, PosZ = 0.0F;
+                    float AtX = 0.0F, AtY = 0.0F, AtZ = 0.0F;
+                };
+                auto stepGulley = [&](float ax, float ay, float az) -> CamOut {
+                    sim.SetCameraVectors(ax, ay + 22.0F, az + 11.5F, ax, ay, az);
+                    FakeState st{};
+                    st.r[0] = SyntheticAlbw::kLookAtCamera;
+                    st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                    uint32_t next = 0U;
+                    Require(gulleyHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                            "Gulley cutscene camera hook executes");
+                    CamOut out{};
+                    out.PosX = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtPosOffset + 0U);
+                    out.PosY = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtPosOffset + 4U);
+                    out.PosZ = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtPosOffset + 8U);
+                    out.AtX = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                    out.AtY = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 4U);
+                    out.AtZ = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 8U);
+                    gulleyHooks.Update(sim.Mem, gCfg);
+                    return out;
+                };
+
+                auto checkNoA25Void = [&](const CamOut& c, const char* label) {
+                    const float fx = c.AtX - c.PosX;
+                    const float fy = c.AtY - c.PosY;
+                    const float fz = c.AtZ - c.PosZ;
+                    const float fLen = std::sqrt(fx * fx + fy * fy + fz * fz);
+                    const float fux = fx / fLen, fuy = fy / fLen, fuz = fz / fLen;
+                    // Right = normalize(forward x (0,1,0))
+                    const float rxRaw = -fuz, rzRaw = fux;
+                    const float rLen = std::hypot(rxRaw, rzRaw);
+                    const float rux = rxRaw / rLen, ruz = rzRaw / rLen;
+                    // Up = right x forward
+                    const float uux = -ruz * fuy;
+                    const float uuy = ruz * fux - rux * fuz;
+                    const float uuz = rux * fuy;
+                    const float tanHalfY = std::tan(24.0F * 0.5F * 3.14159265F / 180.0F);
+                    const float tanHalfX = tanHalfY * (16.0F / 9.0F);
+                    float minX = 1e9F, minZ = 1e9F;
+                    for (float sx : std::array<float, 2>{-1.0F, 1.0F}) {
+                        for (float sy : std::array<float, 2>{-1.0F, 1.0F}) {
+                            const float dx = fux + sx * tanHalfX * rux + sy * tanHalfY * uux;
+                            const float dy = fuy + sy * tanHalfY * uuy;
+                            const float dz = fuz + sx * tanHalfX * ruz + sy * tanHalfY * uuz;
+                            if (dy < -1e-4F) {
+                                const float t = (0.0F - c.PosY) / dy; // lower clearing plane Y = 0.00
+                                minX = std::min(minX, c.PosX + t * dx);
+                                minZ = std::min(minZ, c.PosZ + t * dz);
+                            }
+                        }
+                    }
+                    Require(minX >= -32.02F && minZ >= 31.98F, label);
+                };
+
+                // Frame 0 in A26 before crossing West into A25.
+                (void)stepGulley(2.0F, 4.5F, 49.5F);
+
+                // Cross West into A25 (X=[-32, 0], Z=[32, 64]) with 34-frame border pan + rem=0/1 settle.
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 25);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -1.2F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 3.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 49.11F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -8.39F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 4.50F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 49.11F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 34);
+
+                CamOut prev{};
+                for (int32_t rem = 33; rem >= 0; --rem) {
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, rem);
+                    const float u = static_cast<float>(34 - rem) / 34.0F;
+                    prev = stepGulley(2.0F + (-8.39F - 2.0F) * u, 4.50F, 49.5F + (49.11F - 49.5F) * u);
+                }
+                // 1-frame settleHalfStep (rem=0/1) leaves mBorderPan.Active == true.
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 0);
+                prev = stepGulley(-8.39F, 4.50F, 49.11F);
+
+                // Critical preemption frame: Gulley 64-frame cutscene starts immediately (rem=63/64,
+                // targetAt=(-22.50, 0.00, 37.00)) while EventMgr is still 0.
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -22.50F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 0.00F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 37.00F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 64);
+
+                auto smoothStep = [](float t) -> float {
+                    const float c = std::clamp(t, 0.0F, 1.0F);
+                    return c * c * (3.0F - 2.0F * c);
+                };
+
+                float maxJumpOnStart = 0.0F;
+                for (int f = 0; f < 64; ++f) {
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset,
+                                   63 - f);
+                    const float s = smoothStep(static_cast<float>(f) / 64.0F);
+                    const float rawX = -8.39F + (-22.50F - (-8.39F)) * s;
+                    const float rawY = 4.50F + (0.00F - 4.50F) * s;
+                    const float rawZ = 49.11F + (37.00F - 49.11F) * s;
+                    const CamOut cur = stepGulley(rawX, rawY, rawZ);
+                    const float stepDist = std::hypot(cur.AtX - prev.AtX, cur.AtZ - prev.AtZ);
+                    if (f <= 2) {
+                        maxJumpOnStart = std::max(maxJumpOnStart, stepDist);
+                    }
+                    // Every frame must keep lower clearing Y=0.00 inside X>=-32, Z>=32 (zero blue void).
+                    checkNoA25Void(cur, "Gulley cutscene entry keeps clearing Y=0.00 inside A25 bounds (zero blue void)");
+                    prev = cur;
+                }
+                Require(maxJumpOnStart < 1.2F,
+                        "Cutscene pan preempting border pan after rem=0/1 never teleports 1 frame to distant target");
+
+                // Hold at Gulley for 3 frames with rem=-1.
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                for (int h = 0; h < 3; ++h) {
+                    prev = stepGulley(-22.50F, 0.00F, 37.00F);
+                    checkNoA25Void(prev, "Gulley clearing hold stays free of top/left sky-blue void");
+                }
+
+                // 64-frame return from Gulley (-22.50, 0.00, 37.00) -> Link (-8.39, 4.50, 48.16):
+                // verify smooth diagonal X+Z motion all the way through late frames (zero 13-frame East-wall stall)
+                // AND zero departure blue void as camAt.Y rises back above 0.00.
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -8.39F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 4.50F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 48.16F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 64);
+
+                std::vector<CamOut> retFrames;
+                retFrames.reserve(65U);
+                for (int f = 0; f < 64; ++f) {
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset,
+                                   63 - f);
+                    const float s = smoothStep(static_cast<float>(f) / 64.0F);
+                    const float rawX = -22.50F + (-8.39F - (-22.50F)) * s;
+                    const float rawY = 0.00F + (4.50F - 0.00F) * s;
+                    const float rawZ = 37.00F + (48.16F - 37.00F) * s;
+                    const CamOut cur = stepGulley(rawX, rawY, rawZ);
+                    checkNoA25Void(cur, "Gulley return departure stays free of top/left sky-blue void");
+                    retFrames.push_back(cur);
+                }
+                // Check late frames f=48..58 keep moving smoothly without wall stall:
+                // At Far (0.84x), A25 has horizontal room so BOTH X and Z advance smoothly on
+                // a single diagonal (no 13-frame East-border wall stall); at Very Far (0.70x),
+                // A25's 32u width is nearly full-screen so Z advances smoothly with monotonic X.
+                for (size_t f = 48U; f <= 58U; ++f) {
+                    const float dx = retFrames[f].AtX - retFrames[f - 1U].AtX;
+                    const float dz = retFrames[f].AtZ - retFrames[f - 1U].AtZ;
+                    if (distIdx == 3U) {
+                        Require(dx > 0.015F && dz > 0.015F,
+                                "Gulley return at Far moves smoothly along single diagonal without East-border wall stall");
+                    } else {
+                        Require(dx >= -1e-4F && dz > 0.015F,
+                                "Gulley return at Very Far moves smoothly with monotonic X and Z");
+                    }
+                }
+                // Post-return gameplay frame (rem=-1) hands off with <0.05u error.
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                const CamOut postRet = stepGulley(-8.39F, 4.50F, 48.16F);
+                Require(std::hypot(postRet.AtX - retFrames.back().AtX,
+                                   postRet.AtZ - retFrames.back().AtZ) < 0.08F,
+                        "Gulley return hands off smoothly into gameplay with zero end snap");
+            }
+
+            // Regression (Task 1A mid-pan preemption + 1B unclamped open-field pan preservation):
+            //   - Mid-pan EventMgr activation or same-total timer restart aborts mBorderPan cleanly;
+            //   - Unclamped curved pan inside a spacious 64x64 area (A15) is NOT linearized.
+            {
+                AlbwRuntimeHooks miscHooks;
+                AlbwRuntimeConfig mCfg{};
+                mCfg.CameraDistanceIndex = 3U; // Far
+                mCfg.WidescreenFrustumEnabled = true;
+                sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+                sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -96.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
+                miscHooks.Update(sim.Mem, mCfg);
+
+                auto stepPair = [&](float ax, float az) -> std::pair<float, float> {
+                    sim.SetCameraVectors(ax, 22.0F, az + 11.5F, ax, 0.0F, az);
+                    FakeState st{};
+                    st.r[0] = SyntheticAlbw::kLookAtCamera;
+                    st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                    uint32_t next = 0U;
+                    Require(miscHooks.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                            "unclamped pan hook executes");
+                    const float outX = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                    const float outZ = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 8U);
+                    miscHooks.Update(sim.Mem, mCfg);
+                    return {outX, outZ};
+                };
+
+                // Open-field curved pan in center of A15 (X=[-128,-64], Z=[-32,32]):
+                // neither start (-100, -4) nor end (-90, +4) is border-clamped -> arc preserved exactly!
+                (void)stepPair(-100.0F, -4.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -90.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 0.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 4.0F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 20);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 19);
+                (void)stepPair(-100.0F, -4.0F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 10);
+                // Midpoint curves off the straight line by +3.0u in Z.
+                const auto midArc = stepPair(-95.0F, 3.0F);
+                Require(ApproxEqual(midArc.first, -95.0F, 1e-3F) && ApproxEqual(midArc.second, 3.0F, 1e-3F),
+                        "Unclamped open-field curved pan preserves native camera arc untouched");
+
+                // Mid-pan timer restart preemption during A26 -> A25 border pan:
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, 2.0F);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 48.0F);
+                (void)stepPair(2.0F, 48.0F);
+
+                sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 25);
+                sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -1.5F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -8.5F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 48.0F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 34);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 33);
+                (void)stepPair(1.0F, 48.0F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 20);
+                const auto beforeRestart = stepPair(-3.0F, 48.0F);
+                // Sudden same-total timer restart (rem jumps 20 -> 33) + distant target (-22.5, 37.0):
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -22.5F);
+                sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 37.0F);
+                sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 33);
+                const auto afterRestart = stepPair(-3.2F, 47.9F);
+                Require(std::hypot(afterRestart.first - beforeRestart.first,
+                                   afterRestart.second - beforeRestart.second) < 1.5F,
+                        "Mid-pan timer restart + target jump preempts mBorderPan cleanly with zero teleport");
+            }
+
             // 5b. Outer-perimeter soft clamping (South perimeter A35/A36 and West Kakariko A15):
             //     Regular flat/cliff-walled world perimeters hold Very Far zoom without
             //     2x over-zooming or stepped-cliff bounce, while keeping Link comfortably
@@ -8349,6 +8614,56 @@ int main() {
                                            AlbwRuntimeHooks::kCullMgrBufStride + 0x7CU;
             Require(cg.Mem.GetU8(buf1ReadyAddr) == 1U,
                     "wholeModelBuf.ready (+0x7C) stays intact after camera-cut clear");
+
+            // 8b. CullMgr async-resume stale back-buffer guard (c4 f482 fix):
+            //     After a border pan / camera cut (useAsync == 0, curIdx == 0,
+            //     curStamp > otherStamp), if buf[1 - curIdx] still holds an
+            //     unprocessed pending job (ready=0, pending=1) with a stale
+            //     pre-crossing frustum, Path 2 Pre-Cull with r8 == 1 must cancel
+            //     pending and mark ready=1 before CullMgr::beginFrame flips
+            //     mUseAsync back to 1 (even with widescreen frustum disabled).
+            const uint32_t sub0 = kCullMgr + AlbwRuntimeHooks::kCullMgrSubBufOffset;
+            const uint32_t sub1 = sub0 + AlbwRuntimeHooks::kCullMgrBufStride;
+            const uint32_t whole1 = kCullMgr + AlbwRuntimeHooks::kCullMgrWholeBufOffset +
+                                    AlbwRuntimeHooks::kCullMgrBufStride;
+            cg.Mem.PutU8(kCullMgr + AlbwRuntimeHooks::kCullMgrCurIdxOffset, 0U);
+            cg.Mem.PutU8(kCullMgr + AlbwRuntimeHooks::kCullMgrUseAsyncOffset, 0U);
+            cg.Mem.PutU32(sub0 + AlbwRuntimeHooks::kCullBufFrameStampOffset, 118641U);
+            cg.Mem.PutU32(sub1 + AlbwRuntimeHooks::kCullBufFrameStampOffset, 118605U);
+            cg.Mem.PutU8(sub1 + AlbwRuntimeHooks::kCullBufReadyOffset, 0U);
+            cg.Mem.PutU8(sub1 + AlbwRuntimeHooks::kCullBufPendingOffset, 1U);
+            cg.Mem.PutU8(whole1 + AlbwRuntimeHooks::kCullBufReadyOffset, 0U);
+            cg.Mem.PutU8(whole1 + AlbwRuntimeHooks::kCullBufPendingOffset, 1U);
+
+            cregs[8] = 1U;
+            cregs[14] = cb.FrustumPath2PreLr;
+            Require(ch.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, cst, cg.Mem, &cnext) &&
+                        cnext == cb.RenderCameraStereoGetCameraOrigPc &&
+                        ch.GetStats().CullAsyncResumeClears == 1U,
+                    "Path 2 Pre-Cull r8==1 clears stale pending async back-buffer when resuming from useAsync==0");
+            Require(cg.Mem.GetU8(sub1 + AlbwRuntimeHooks::kCullBufPendingOffset) == 0U &&
+                        cg.Mem.GetU8(sub1 + AlbwRuntimeHooks::kCullBufReadyOffset) == 1U &&
+                        cg.Mem.GetU8(whole1 + AlbwRuntimeHooks::kCullBufPendingOffset) == 0U &&
+                        cg.Mem.GetU8(whole1 + AlbwRuntimeHooks::kCullBufReadyOffset) == 1U,
+                    "Stale async back-buffer clears pending=0 and sets ready=1 for both subMeshBuf and wholeModelBuf");
+
+            // No-op guards: steady-state async (useAsync==1), non-stale stamp
+            // (curStamp <= otherStamp), and already-ready buffers stay untouched.
+            cg.Mem.PutU8(sub1 + AlbwRuntimeHooks::kCullBufReadyOffset, 0U);
+            cg.Mem.PutU8(sub1 + AlbwRuntimeHooks::kCullBufPendingOffset, 1U);
+            cg.Mem.PutU8(kCullMgr + AlbwRuntimeHooks::kCullMgrUseAsyncOffset, 1U);
+            Require(ch.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, cst, cg.Mem, &cnext) &&
+                        cg.Mem.GetU8(sub1 + AlbwRuntimeHooks::kCullBufReadyOffset) == 0U &&
+                        cg.Mem.GetU8(sub1 + AlbwRuntimeHooks::kCullBufPendingOffset) == 1U &&
+                        ch.GetStats().CullAsyncResumeClears == 1U,
+                    "Steady-state async (useAsync==1) leaves active worker back-buffer untouched");
+
+            cg.Mem.PutU8(kCullMgr + AlbwRuntimeHooks::kCullMgrUseAsyncOffset, 0U);
+            cg.Mem.PutU32(sub0 + AlbwRuntimeHooks::kCullBufFrameStampOffset, 118605U);
+            Require(ch.ExecuteHook(AlbwRuntimeHooks::kFrustumHookPc, cst, cg.Mem, &cnext) &&
+                        cg.Mem.GetU8(sub1 + AlbwRuntimeHooks::kCullBufReadyOffset) == 0U &&
+                        ch.GetStats().CullAsyncResumeClears == 1U,
+                    "Non-stale back-buffer (curStamp <= otherStamp) is never cleared");
         }
 
         // 9. FieldMap::calc post-base hook insets N_BtnScope_00 cleanly inside the

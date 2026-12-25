@@ -129,10 +129,15 @@ class AlbwRuntimeHooks {
     static constexpr uint32_t kCamProjLM01Offset = 0x648U;
     static constexpr uint32_t kRenderCamMgrCullFarOffset = 0x2C14U;
 
-    // CullMgr double-buffered wholeModelBuf layout (identical across all 5 regions).
+    // CullMgr double-buffered subMeshBuf / wholeModelBuf layout (identical across all 5 regions).
+    static constexpr uint32_t kCullMgrSubBufOffset = 0x10U;
     static constexpr uint32_t kCullMgrBufStride = 0x5C1CU;
     static constexpr uint32_t kCullMgrWholeBufOffset = 0x159CU;
+    static constexpr uint32_t kCullBufReadyOffset = 0x7CU;
+    static constexpr uint32_t kCullBufPendingOffset = 0x7DU;
+    static constexpr uint32_t kCullBufFrameStampOffset = 0x5C18U;
     static constexpr uint32_t kCullMgrCurIdxOffset = 0xB848U;
+    static constexpr uint32_t kCullMgrUseAsyncOffset = 0xB904U;
     static constexpr uint32_t kCullWholeBufCountOffset = 0x80U;
     static constexpr uint32_t kCullWholeBufEntriesPtrOffset = 0x88U;
     static constexpr uint32_t kCullWholeBufMaxEntries = 320U;
@@ -471,6 +476,7 @@ class AlbwRuntimeHooks {
         uint64_t FrustumStaleCleanups = 0;
         uint64_t FrustumPassthroughCalls = 0;
         uint64_t CullCutClears = 0;
+        uint64_t CullAsyncResumeClears = 0;
         uint64_t CameraZoomAppliedCalls = 0;
         uint64_t CameraZoomAutoResetCalls = 0;
         uint64_t CameraZoomPassthroughCalls = 0;
@@ -595,6 +601,7 @@ class AlbwRuntimeHooks {
         mPrevOverworldArea = -1;
         mRegionGlideFrames = 0U;
         mBorderPan = {};
+        mNativePan = {};
         mHasLastFinalCamAt = false;
         mLastFinalCamAtX = 0.0F;
         mLastFinalCamAtZ = 0.0F;
@@ -2264,8 +2271,18 @@ class AlbwRuntimeHooks {
         // buf[curIdx].wholeModelBuf, leaving actors outside the prior camera's
         // frustum culled for 1 frame. Clear only entry[i].culled (+0x35) on the
         // main-thread-exclusive buf[curIdx] (never valid/+0x34 or ready/+0x7C).
-        if (lr == mBuild->FrustumPath2PreLr && state.r[8] == 0U) {
-            ClearStaleWholeModelCullOnCameraCut(memory);
+        // Conversely, when r8 transitions 0 -> 1 after a border pan or camera cut
+        // (CullMgr::mUseAsync == 0), the inactive async buffer buf[1 - curIdx]
+        // may still hold an unprocessed pending job (ready=0, pending=1) with a
+        // stale pre-crossing frustum; cancel that stale pending job before
+        // CullMgr::beginFrame flips mUseAsync back to 1 so the worker culls the
+        // current frustum instead of poisoning the next frame with old culling.
+        if (lr == mBuild->FrustumPath2PreLr) {
+            if (state.r[8] == 0U) {
+                ClearStaleWholeModelCullOnCameraCut(memory);
+            } else {
+                ClearStaleAsyncCullBufferOnResume(memory);
+            }
         }
         if (!mWidescreenFrustumEnabled) {
             ++mStats.FrustumPassthroughCalls;
@@ -3784,16 +3801,20 @@ class AlbwRuntimeHooks {
                              kHardCamCutThreshold);
                         if (hardCamCut) {
                             mBorderPan.Active = false;
+                            mNativePan.Active = false;
                             mEdgeShiftBlending = false;
                             mWasWallMergeActive = false;
                             mHasSmoothInteriorGroundY = false;
                         }
+
+                        const bool cutsceneEventActive = IsCutsceneOrEventActive(memory);
 
                         // Detect adjacent walking border crossings and start a
                         // C0/C1-continuous cross-border glide driven directly by
                         // ALBW's native GameCamera pan state.
                         mWasTitleOverworld = false;
                         if (allowRigidShift && mHasLastFinalCamAt && !hardCamCut &&
+                            !cutsceneEventActive &&
                             mActiveOverworldWorld == overworldWorld &&
                             mActiveOverworldArea >= 0 &&
                             mActiveOverworldArea != resolvedArea &&
@@ -3822,6 +3843,7 @@ class AlbwRuntimeHooks {
                                  std::fabs(camAt[2] - zone.MaxZ) <= kMaxCamFromSeam);
 
                             if (adjacentCrossing) {
+                                mNativePan.Active = false;
                                 mBorderPan.Active = true;
                                 mBorderPan.World = overworldWorld;
                                 mBorderPan.PrevArea = mActiveOverworldArea;
@@ -3831,6 +3853,15 @@ class AlbwRuntimeHooks {
                                     nativeTargetAtOk;
                                 mBorderPan.NativeTotal =
                                     mBorderPan.UsingNativeTimer ? nativePanTotal : 0;
+                                mBorderPan.LastRemAfter =
+                                    mBorderPan.UsingNativeTimer ? nativePanRemAfter : -1;
+                                mBorderPan.SawSettleHalfStep = false;
+                                mBorderPan.HasNativeTarget =
+                                    mBorderPan.UsingNativeTimer && nativeTargetAtOk;
+                                mBorderPan.NativeTargetX =
+                                    mBorderPan.HasNativeTarget ? nativeTargetAt[0] : 0.0F;
+                                mBorderPan.NativeTargetZ =
+                                    mBorderPan.HasNativeTarget ? nativeTargetAt[2] : 0.0F;
                                 mBorderPan.MaxU = 0.0F;
                                 mBorderPan.StartFinalX = mLastFinalCamAtX;
                                 mBorderPan.StartFinalZ = mLastFinalCamAtZ;
@@ -3844,6 +3875,9 @@ class AlbwRuntimeHooks {
                             }
                         } else if (mActiveOverworldWorld != overworldWorld || !allowRigidShift) {
                             mBorderPan.Active = false;
+                            mNativePan.Active = false;
+                        } else if (mActiveOverworldArea != resolvedArea) {
+                            mNativePan.Active = false;
                         }
                         mActiveOverworldWorld = overworldWorld;
                         mActiveOverworldArea = resolvedArea;
@@ -3886,19 +3920,38 @@ class AlbwRuntimeHooks {
                                 }
                             }
                         }
-                        const float rawGroundY =
-                            havePlayerY ? std::min(camAt[1], playerY) : (camAt[1] - 1.0F);
+                        // Normally playerY <= camAt[1] gives the true ground
+                        // plane under Link. When Link stands on an upper cliff
+                        // while a cutscene camera pans down into a lower basin
+                        // (e.g. FieldLight_A25 Gulley cutscene: playerY=3.0
+                        // while the northern clearing is at Y=0.0), playerY >
+                        // camAt[1] must smoothly drop below camAt[1] instead of
+                        // clamping up to camAt[1]. Track downward immediately so
+                        // descending pans never lag above lower ground and leak
+                        // top-edge sky-blue slivers.
+                        float rawGroundY = camAt[1] - 1.0F;
+                        if (havePlayerY) {
+                            if (playerY <= camAt[1]) {
+                                rawGroundY = playerY;
+                            } else {
+                                const float aboveFrac =
+                                    std::clamp((playerY - camAt[1]) / 0.65F, 0.0F, 1.0F);
+                                rawGroundY = camAt[1] - 0.65F * aboveFrac;
+                            }
+                        }
                         const float targetGroundY =
                             std::clamp(rawGroundY, camAt[1] - 1.8F, camAt[1]);
                         if (!mHasSmoothInteriorGroundY || mCameraZoomSnapNextGameplay ||
                             !mHasLastFinalCamAt) {
                             mSmoothInteriorGroundY = targetGroundY;
                             mHasSmoothInteriorGroundY = true;
+                        } else if (targetGroundY < mSmoothInteriorGroundY) {
+                            mSmoothInteriorGroundY = targetGroundY;
                         } else {
                             mSmoothInteriorGroundY +=
-                                (targetGroundY - mSmoothInteriorGroundY) * 0.20F;
+                                (targetGroundY - mSmoothInteriorGroundY) * 0.12F;
                         }
-                        const float interiorYLow = mSmoothInteriorGroundY - 0.12F;
+                        const float interiorYLow = mSmoothInteriorGroundY - 0.18F;
                         const float interiorYHigh = camAt[1] + 0.15F;
 
                         // Unified per-side footprint (identical for BOTH rigid
@@ -4157,6 +4210,7 @@ class AlbwRuntimeHooks {
                             mWasWallMergeActive = true;
                             mEdgeShiftBlending = false;
                             mBorderPan.Active = false;
+                            mNativePan.Active = false;
                         } else if (mWasWallMergeActive) {
                             mWasWallMergeActive = false;
                             mEdgeShiftBlending = true;
@@ -4190,13 +4244,66 @@ class AlbwRuntimeHooks {
                         const float curClampedX = camAt[0] + clampedSx;
                         const float curClampedZ = camAt[2] + clampedSz;
 
+                        // Guard against a scripted cutscene camera pan (e.g.
+                        // FieldLight_A25 Gulley or FieldLight_A20 Blacksmith
+                        // triggers sitting 0.5-1.0u inside a region seam)
+                        // preempting an in-flight overworld border pan: abort
+                        // mBorderPan BEFORE computing appliedFinalAt so we never
+                        // fall through with u=1.0 and teleport 1 frame to the
+                        // cutscene's distant nativeTargetAt.
+                        bool borderPanPreempted = false;
                         if (allowRigidShift && mBorderPan.Active &&
                             mBorderPan.World == overworldWorld &&
                             mBorderPan.CurArea == resolvedArea) {
-                            if (!mBorderPan.UsingNativeTimer && nativePanTimerRunning &&
-                                nativePanTotal >= 4 && nativeTargetAtOk) {
+                            if (cutsceneEventActive) {
+                                borderPanPreempted = true;
+                            } else if (mBorderPan.UsingNativeTimer) {
+                                const bool sameNativePan =
+                                    (mBorderPan.NativeTotal > 0 &&
+                                     nativePanTotal == mBorderPan.NativeTotal);
+                                const bool settleHalfStep =
+                                    (!sameNativePan && nativePanTotal == 1 &&
+                                     nativePanRemAfter == 0);
+                                const bool settleFinish =
+                                    (!sameNativePan && mBorderPan.SawSettleHalfStep &&
+                                     nativePanTotal == 1 && nativePanRemAfter == -1);
+                                const bool timerRestarted =
+                                    (sameNativePan && mBorderPan.LastRemAfter >= 0 &&
+                                     nativePanRemAfter > mBorderPan.LastRemAfter);
+                                constexpr float kMaxBorderTargetJump = 4.0F;
+                                const bool targetJumped =
+                                    mBorderPan.HasNativeTarget && nativeTargetAtOk &&
+                                    (std::hypot(nativeTargetAt[0] - mBorderPan.NativeTargetX,
+                                                nativeTargetAt[2] - mBorderPan.NativeTargetZ) >
+                                     kMaxBorderTargetJump);
+                                if ((!sameNativePan && !settleHalfStep && !settleFinish) ||
+                                    timerRestarted || targetJumped) {
+                                    borderPanPreempted = true;
+                                }
+                            }
+                        }
+                        if (borderPanPreempted) {
+                            mBorderPan.Active = false;
+                            if (!hardCamCut && mHasLastFinalCamAt) {
+                                mSmoothEdgeShiftX = mLastFinalCamAtX - camAt[0];
+                                mSmoothEdgeShiftZ = mLastFinalCamAtZ - camAt[2];
+                                mEdgeShiftBlending = true;
+                            }
+                        }
+
+                        if (allowRigidShift && mBorderPan.Active &&
+                            mBorderPan.World == overworldWorld &&
+                            mBorderPan.CurArea == resolvedArea) {
+                            if (!mBorderPan.UsingNativeTimer && mBorderPan.FramesElapsed <= 4U &&
+                                nativePanTimerRunning && nativePanTotal >= 4 &&
+                                nativeTargetAtOk) {
                                 mBorderPan.UsingNativeTimer = true;
                                 mBorderPan.NativeTotal = nativePanTotal;
+                                mBorderPan.LastRemAfter = nativePanRemAfter;
+                                mBorderPan.SawSettleHalfStep = false;
+                                mBorderPan.HasNativeTarget = true;
+                                mBorderPan.NativeTargetX = nativeTargetAt[0];
+                                mBorderPan.NativeTargetZ = nativeTargetAt[2];
                                 mBorderPan.MaxU = 0.0F;
                                 mBorderPan.StartFinalX = mBorderPan.CurFinalX;
                                 mBorderPan.StartFinalZ = mBorderPan.CurFinalZ;
@@ -4210,6 +4317,9 @@ class AlbwRuntimeHooks {
                                 const bool settleHalfStep =
                                     (!sameNativePan && nativePanTotal == 1 &&
                                      nativePanRemAfter == 0);
+                                const bool settleFinish =
+                                    (!sameNativePan && mBorderPan.SawSettleHalfStep &&
+                                     nativePanTotal == 1 && nativePanRemAfter == -1);
                                 float u = 1.0F;
                                 if (sameNativePan &&
                                     (nativePanTimerRunning || nativePanTimerFinishing)) {
@@ -4218,12 +4328,21 @@ class AlbwRuntimeHooks {
                                         1.0F - static_cast<float>(remBefore) /
                                                    static_cast<float>(nativePanTotal),
                                         0.0F, 1.0F);
+                                    mBorderPan.LastRemAfter = nativePanRemAfter;
                                 } else if (settleHalfStep) {
                                     // ALBW finishes its 34-frame overworld border pan with a
                                     // 1-frame settle timer (rem=0/1) that halves the final
                                     // step into targetAt. Advance monotonically instead of
                                     // letting remBefore/1 reset u back to 0.0.
                                     u = 0.5F * (mBorderPan.MaxU + 1.0F);
+                                    mBorderPan.SawSettleHalfStep = true;
+                                } else if (settleFinish) {
+                                    u = 1.0F;
+                                }
+                                if (nativeTargetAtOk) {
+                                    mBorderPan.HasNativeTarget = true;
+                                    mBorderPan.NativeTargetX = nativeTargetAt[0];
+                                    mBorderPan.NativeTargetZ = nativeTargetAt[2];
                                 }
                                 u = std::max(u, mBorderPan.MaxU);
                                 mBorderPan.MaxU = u;
@@ -4286,36 +4405,159 @@ class AlbwRuntimeHooks {
                             regionGlideActive = true;
                         } else {
                             mBorderPan.Active = false;
-                            targetShiftX = clampedSx;
-                            targetShiftZ = clampedSz;
-                            appliedFinalAtX = curClampedX;
-                            appliedFinalAtZ = curClampedZ;
-                            haveAppliedFinalAt = allowRigidShift;
-                            if (hardCamCut) {
-                                // On an instantaneous camera cut, snap shift cleanly
-                                // to the new shot's target (0 if non-standard) so the
-                                // old shot's shift never decays across the new cut.
-                                directShiftApply = true;
-                                mEdgeShiftBlending = false;
-                            } else if (allowRigidShift) {
-                                if (mEdgeShiftBlending) {
-                                    // Stay on smooth exponential blend until both edge
-                                    // shift and zoom have converged to sub-pixel delta,
-                                    // avoiding any fixed-frame-count hard snap!
-                                    constexpr float kBlendDoneShiftEps = 0.015F;
-                                    constexpr float kBlendDoneZoomEps = 0.002F;
-                                    const float shiftErr =
-                                        std::hypot(targetShiftX - mSmoothEdgeShiftX,
-                                                   targetShiftZ - mSmoothEdgeShiftZ);
-                                    const float zoomErr =
-                                        std::fabs(targetDistScalePreview - mSmoothDistScale);
-                                    if (shiftErr <= kBlendDoneShiftEps &&
-                                        zoomErr <= kBlendDoneZoomEps) {
+                            // Smooth path-space remapping for same-area scripted/cutscene
+                            // camera pans (e.g. FieldLight_A25 Gulley entry & return,
+                            // FieldLight_A20 Blacksmith): when either endpoint is clamped
+                            // against a region border, interpolate directly between the
+                            // clamped start and clamped destination along ALBW's native
+                            // eased progress `p` instead of colliding perpendicularly
+                            // into the clamp wall and sliding along one axis.
+                            bool remappedNativePan = false;
+                            if (allowRigidShift && !hardCamCut && !zone.HasExcludeRect &&
+                                !elevatedZoneActive && !mCameraZoomSnapNextGameplay) {
+                                if (mNativePan.Active) {
+                                    const bool samePan =
+                                        (mNativePan.World == overworldWorld &&
+                                         mNativePan.Area == resolvedArea &&
+                                         nativePanTotal == mNativePan.NativeTotal &&
+                                         (nativePanTimerRunning || nativePanTimerFinishing) &&
+                                         nativePanRemAfter <= mNativePan.LastRemAfter &&
+                                         nativeTargetAtOk);
+                                    if (!samePan) {
+                                        mNativePan.Active = false;
+                                        if (mHasLastFinalCamAt &&
+                                            std::hypot(mLastFinalCamAtX - curClampedX,
+                                                       mLastFinalCamAtZ - curClampedZ) > 0.05F) {
+                                            mSmoothEdgeShiftX = mLastFinalCamAtX - camAt[0];
+                                            mSmoothEdgeShiftZ = mLastFinalCamAtZ - camAt[2];
+                                            mEdgeShiftBlending = true;
+                                        }
+                                    }
+                                }
+                                if (!mNativePan.Active && nativePanTimerRunning &&
+                                    nativePanTotal >= 12 &&
+                                    nativePanRemAfter >= (nativePanTotal - 3) &&
+                                    nativeTargetAtOk) {
+                                    mNativePan.Active = true;
+                                    mNativePan.World = overworldWorld;
+                                    mNativePan.Area = resolvedArea;
+                                    mNativePan.NativeTotal = nativePanTotal;
+                                    mNativePan.LastRemAfter = nativePanRemAfter;
+                                    mNativePan.StartRawX = camAt[0];
+                                    mNativePan.StartRawZ = camAt[2];
+                                    mNativePan.StartFinalX =
+                                        mHasLastFinalCamAt ? mLastFinalCamAtX : curClampedX;
+                                    mNativePan.StartFinalZ =
+                                        mHasLastFinalCamAt ? mLastFinalCamAtZ : curClampedZ;
+                                    mNativePan.MaxP = 0.0F;
+                                    mEdgeShiftBlending = false;
+                                }
+                                if (mNativePan.Active) {
+                                    float endClampedX = nativeTargetAt[0];
+                                    float endClampedZ = nativeTargetAt[2];
+                                    clampPointToZone(nativeTargetAt[0], nativeTargetAt[2],
+                                                     frameZoom, endClampedX, endClampedZ);
+                                    const bool startClamped =
+                                        std::hypot(mNativePan.StartFinalX - mNativePan.StartRawX,
+                                                   mNativePan.StartFinalZ - mNativePan.StartRawZ) >
+                                        0.05F;
+                                    const bool endClamped =
+                                        std::hypot(endClampedX - nativeTargetAt[0],
+                                                   endClampedZ - nativeTargetAt[2]) > 0.05F;
+                                    const float vx = nativeTargetAt[0] - mNativePan.StartRawX;
+                                    const float vz = nativeTargetAt[2] - mNativePan.StartRawZ;
+                                    const float lenSq = vx * vx + vz * vz;
+                                    if ((startClamped || endClamped) &&
+                                        lenSq >= 4.0F && lenSq <= 45.0F * 45.0F) {
+                                        float p =
+                                            (nativePanTimerFinishing || nativePanRemAfter < 0)
+                                                ? 1.0F
+                                                : std::clamp(
+                                                      ((camAt[0] - mNativePan.StartRawX) * vx +
+                                                       (camAt[2] - mNativePan.StartRawZ) * vz) /
+                                                          lenSq,
+                                                      0.0F, 1.0F);
+                                        p = std::max(p, mNativePan.MaxP);
+                                        mNativePan.MaxP = p;
+                                        float rx = mNativePan.StartFinalX +
+                                                   (endClampedX - mNativePan.StartFinalX) * p;
+                                        float rz = mNativePan.StartFinalZ +
+                                                   (endClampedZ - mNativePan.StartFinalZ) * p;
+                                        float safeRx = rx;
+                                        float safeRz = rz;
+                                        clampPointToZone(rx, rz, frameZoom, safeRx, safeRz);
+                                        float safeStartX = mNativePan.StartFinalX;
+                                        float safeStartZ = mNativePan.StartFinalZ;
+                                        clampPointToZone(mNativePan.StartFinalX, mNativePan.StartFinalZ,
+                                                         frameZoom, safeStartX, safeStartZ);
+                                        const float seamSlackX =
+                                            (1.0F - p) * (mNativePan.StartFinalX - safeStartX);
+                                        const float seamSlackZ =
+                                            (1.0F - p) * (mNativePan.StartFinalZ - safeStartZ);
+                                        if (seamSlackX > 1e-4F && rx > safeRx) {
+                                            rx = std::min(rx, safeRx + seamSlackX);
+                                        } else if (seamSlackX < -1e-4F && rx < safeRx) {
+                                            rx = std::max(rx, safeRx + seamSlackX);
+                                        } else {
+                                            rx = safeRx;
+                                        }
+                                        if (seamSlackZ > 1e-4F && rz > safeRz) {
+                                            rz = std::min(rz, safeRz + seamSlackZ);
+                                        } else if (seamSlackZ < -1e-4F && rz < safeRz) {
+                                            rz = std::max(rz, safeRz + seamSlackZ);
+                                        } else {
+                                            rz = safeRz;
+                                        }
+                                        appliedFinalAtX = rx;
+                                        appliedFinalAtZ = rz;
+                                        targetShiftX = rx - camAt[0];
+                                        targetShiftZ = rz - camAt[2];
+                                        haveAppliedFinalAt = true;
+                                        directShiftApply = true;
                                         mEdgeShiftBlending = false;
+                                        remappedNativePan = true;
+                                    }
+                                    mNativePan.LastRemAfter = nativePanRemAfter;
+                                    if (nativePanTimerFinishing || nativePanRemAfter < 0 ||
+                                        mNativePan.MaxP >= 0.999F) {
+                                        mNativePan.Active = false;
+                                    }
+                                }
+                            } else {
+                                mNativePan.Active = false;
+                            }
+                            if (!remappedNativePan) {
+                                targetShiftX = clampedSx;
+                                targetShiftZ = clampedSz;
+                                appliedFinalAtX = curClampedX;
+                                appliedFinalAtZ = curClampedZ;
+                                haveAppliedFinalAt = allowRigidShift;
+                                if (hardCamCut) {
+                                    // On an instantaneous camera cut, snap shift cleanly
+                                    // to the new shot's target (0 if non-standard) so the
+                                    // old shot's shift never decays across the new cut.
+                                    directShiftApply = true;
+                                    mEdgeShiftBlending = false;
+                                } else if (allowRigidShift) {
+                                    if (mEdgeShiftBlending) {
+                                        // Stay on smooth exponential blend until both edge
+                                        // shift and zoom have converged to sub-pixel delta,
+                                        // avoiding any fixed-frame-count hard snap!
+                                        constexpr float kBlendDoneShiftEps = 0.015F;
+                                        constexpr float kBlendDoneZoomEps = 0.002F;
+                                        const float shiftErr =
+                                            std::hypot(targetShiftX - mSmoothEdgeShiftX,
+                                                       targetShiftZ - mSmoothEdgeShiftZ);
+                                        const float zoomErr =
+                                            std::fabs(targetDistScalePreview - mSmoothDistScale);
+                                        if (shiftErr <= kBlendDoneShiftEps &&
+                                            zoomErr <= kBlendDoneZoomEps) {
+                                            mEdgeShiftBlending = false;
+                                            directShiftApply = true;
+                                        }
+                                    } else {
                                         directShiftApply = true;
                                     }
-                                } else {
-                                    directShiftApply = true;
                                 }
                             }
                         }
@@ -4379,6 +4621,7 @@ class AlbwRuntimeHooks {
         if (!isOverworldStage || autoResetToNormal) {
             mRegionGlideFrames = 0U;
             mBorderPan.Active = false;
+            mNativePan.Active = false;
             mHasLastFinalCamAt = false;
             mHasLastOrigCamAt = false;
             mHasSmoothInteriorGroundY = false;
@@ -5034,6 +5277,75 @@ class AlbwRuntimeHooks {
     }
 
     template <typename Memory>
+    void ClearStaleAsyncCullBufferOnResume(Memory& memory) noexcept {
+        if (mBuild == nullptr || mBuild->CullMgrStaticPtr == 0U) {
+            return;
+        }
+        uint32_t cullMgr = 0U;
+        if (!ReadU32(memory, mBuild->CullMgrStaticPtr, cullMgr) || !IsValidHeapPtr(cullMgr)) {
+            return;
+        }
+        if (mBuild->CullMgrVtable != 0U) {
+            uint32_t vtable = 0U;
+            if (!ReadU32(memory, cullMgr, vtable) || vtable != mBuild->CullMgrVtable) {
+                return;
+            }
+        }
+        uint8_t useAsync = 1U;
+        uint8_t curIdx = 0U;
+        if (!ReadU8(memory, cullMgr + kCullMgrUseAsyncOffset, useAsync) || useAsync != 0U ||
+            !ReadU8(memory, cullMgr + kCullMgrCurIdxOffset, curIdx) || curIdx > 1U) {
+            return;
+        }
+        const uint32_t otherIdx = 1U - static_cast<uint32_t>(curIdx);
+        uint32_t curStamp = 0U;
+        uint32_t otherStamp = 0U;
+        const uint32_t curSubBuf =
+            cullMgr + kCullMgrSubBufOffset + static_cast<uint32_t>(curIdx) * kCullMgrBufStride;
+        const uint32_t otherSubBuf =
+            cullMgr + kCullMgrSubBufOffset + otherIdx * kCullMgrBufStride;
+        const uint32_t otherWholeBuf =
+            cullMgr + kCullMgrWholeBufOffset + otherIdx * kCullMgrBufStride;
+        if (!ReadU32(memory, curSubBuf + kCullBufFrameStampOffset, curStamp) ||
+            !ReadU32(memory, otherSubBuf + kCullBufFrameStampOffset, otherStamp) ||
+            curStamp <= otherStamp) {
+            return;
+        }
+        uint8_t subReady = 1U;
+        uint8_t subPending = 0U;
+        uint8_t wholeReady = 1U;
+        uint8_t wholePending = 0U;
+        if (!ReadU8(memory, otherSubBuf + kCullBufReadyOffset, subReady) ||
+            !ReadU8(memory, otherSubBuf + kCullBufPendingOffset, subPending) ||
+            !ReadU8(memory, otherWholeBuf + kCullBufReadyOffset, wholeReady) ||
+            !ReadU8(memory, otherWholeBuf + kCullBufPendingOffset, wholePending)) {
+            return;
+        }
+        if (subReady != 0U && subPending == 0U && wholeReady != 0U && wholePending == 0U) {
+            return;
+        }
+        // Clear pending first, then mark ready=1 (matching CullMgr::reset) so
+        // CullMgr::beginFrame overwrites buf[otherIdx] with the current frustum
+        // instead of letting the resumed worker execute a stale pre-crossing job.
+        bool ok = true;
+        if (subPending != 0U) {
+            ok = WriteU8(memory, otherSubBuf + kCullBufPendingOffset, 0U) && ok;
+        }
+        if (wholePending != 0U) {
+            ok = WriteU8(memory, otherWholeBuf + kCullBufPendingOffset, 0U) && ok;
+        }
+        if (subReady == 0U) {
+            ok = WriteU8(memory, otherSubBuf + kCullBufReadyOffset, 1U) && ok;
+        }
+        if (wholeReady == 0U) {
+            ok = WriteU8(memory, otherWholeBuf + kCullBufReadyOffset, 1U) && ok;
+        }
+        if (ok) {
+            ++mStats.CullAsyncResumeClears;
+        }
+    }
+
+    template <typename Memory>
     static bool WriteU8(Memory& memory, uint32_t addr, uint8_t value) noexcept {
         if (!memory.IsMapped(addr, 1U)) return false;
         return memory.Write8(addr, value);
@@ -5124,6 +5436,11 @@ class AlbwRuntimeHooks {
         int32_t CurArea = -1;
         bool UsingNativeTimer = false;
         int32_t NativeTotal = 0;
+        int32_t LastRemAfter = -1;
+        bool SawSettleHalfStep = false;
+        bool HasNativeTarget = false;
+        float NativeTargetX = 0.0F;
+        float NativeTargetZ = 0.0F;
         float MaxU = 0.0F;
         float StartFinalX = 0.0F;
         float StartFinalZ = 0.0F;
@@ -5133,12 +5450,26 @@ class AlbwRuntimeHooks {
         uint32_t FramesElapsed = 0U;
     };
 
+    struct OverworldNativePanState {
+        bool Active = false;
+        int8_t World = -1;
+        int32_t Area = -1;
+        int32_t NativeTotal = 0;
+        int32_t LastRemAfter = -1;
+        float StartRawX = 0.0F;
+        float StartRawZ = 0.0F;
+        float StartFinalX = 0.0F;
+        float StartFinalZ = 0.0F;
+        float MaxP = 0.0F;
+    };
+
     int8_t mActiveOverworldWorld = -1;
     int32_t mActiveOverworldArea = -1;
     int8_t mPrevOverworldWorld = -1;
     int32_t mPrevOverworldArea = -1;
     uint32_t mRegionGlideFrames = 0U;
     OverworldBorderPanState mBorderPan{};
+    OverworldNativePanState mNativePan{};
     bool mHasLastFinalCamAt = false;
     float mLastFinalCamAtX = 0.0F;
     float mLastFinalCamAtZ = 0.0F;
