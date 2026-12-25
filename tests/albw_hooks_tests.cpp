@@ -8090,6 +8090,155 @@ int main() {
                         std::fabs(closeCanvas.Regions[0].Target.W - mapLay720.MapRect.W) <= 1.0F &&
                         std::fabs(closeCanvas.Regions[0].Target.H - mapLay720.MapRect.H) <= 1.0F,
                     "Full Map close frame 0 (flight == 1.0) must draw Full Map with zero 1-frame minimap flash");
+
+            // Wave 8 checks:
+            // 1) Closing Items/Gear/System releases HideHud immediately on the close
+            //    frame (zero stale HideHud frame) while PauseCloseHoldFrames holds the
+            //    menu visually across the 1-frame GX pipeline handoff, then drops cleanly.
+            {
+                AlbwMenuShared& ps = detail::MenuShared();
+                ps = {};
+                ps.Snapshot.PlayerValid = true;
+                ps.Snapshot.World = 9;
+                ps.Snapshot.Hp = 12U;
+                ps.Snapshot.MaxHp = 12U;
+                ps.Snapshot.Rupees = 581U;
+                ps.Snapshot.SmallKeys = 2U;
+                ps.Menu.MinimapEnabled = true;
+                ps.Menu.Open = true;
+                ps.Menu.Tab = AlbwMenuTab::Items;
+                ps.Menu.MapOnLower = true;
+                ps.Menu.LowerHudPresent = true;
+                StarboardCtr::TitleOverlayInput pi{};
+                pi.Seconds = 20.0;
+                pi.LowerHudPresent = true;
+                pi.Pressed = StarboardCtr::TitleOverlayButton::B;
+                const auto closeRes = AlbwMenuHandleInput(ps, pi);
+                Require(!ps.Menu.Open && !closeRes.HideHud && !ps.WantWorldPause &&
+                            ps.Menu.PauseCloseHoldFrames == 1U && AlbwOverlayVisible(ps) &&
+                            !AlbwDungeonKeysHudVisible(ps),
+                        "Closing Items releases HideHud immediately and holds the panel visually for 1 pipeline frame");
+                RecordingCanvas holdCanvas;
+                closeProvider.Draw(holdCanvas, 20.0);
+                bool sawPaddedRupees = false;
+                for (const auto& t : holdCanvas.Strings) {
+                    if (t == "0581") {
+                        sawPaddedRupees = true;
+                    }
+                }
+                Require(sawPaddedRupees,
+                        "Items sidebar draws 4-digit zero-padded rupees matching gameplay HUD during pause & close hold");
+                pi.Seconds = 20.017;
+                pi.Pressed = 0U;
+                (void)AlbwMenuHandleInput(ps, pi);
+                Require(ps.Menu.PauseCloseHoldFrames == 0U && AlbwDungeonKeysHudVisible(ps),
+                        "PauseCloseHoldFrames expires cleanly on the next frame once fresh HUD frame presents");
+                ps = {};
+            }
+
+            // 2) Opening Full Map from corner minimap keeps HideHud false during the
+            //    initial bare-gameplay liftoff (<35% of kAlbwMapOpenSeconds), then sets
+            //    HideHud true once the dark map panel sweeps in.
+            {
+                AlbwMenuShared ms{};
+                ms.Snapshot.PlayerValid = true;
+                ms.Snapshot.World = 0;
+                ms.Snapshot.Hp = 12U;
+                ms.Snapshot.MaxHp = 12U;
+                ms.Menu.MinimapEnabled = true;
+                ms.Menu.MapOnLower = true;
+                ms.Menu.LowerHudPresent = true;
+                StarboardCtr::TitleOverlayInput mi{};
+                mi.Seconds = 30.0;
+                mi.LowerHudPresent = true;
+                mi.Pressed = StarboardCtr::TitleOverlayButton::Minus;
+                const auto openRes = AlbwMenuHandleInput(ms, mi);
+                Require(ms.Menu.Open && ms.Menu.OpenFromMinimap && !openRes.HideHud,
+                        "Map open liftoff keeps gameplay HUD visible while minimap is still tiny");
+                mi.Pressed = 0U;
+                mi.Seconds = 30.0 + kAlbwMapOpenSeconds * 0.40;
+                const auto midRes = AlbwMenuHandleInput(ms, mi);
+                Require(midRes.HideHud,
+                        "Map open hides gameplay HUD once flight passes initial liftoff");
+            }
+
+            // 3) Fast Travel confirm: live WarpConfirmActive keeps the selected CTA banner
+            //    ("Fly Here") active on the 1-frame handoff before HandleInput latches
+            //    WarpConfirmedLatched, and cached WarpLastDestName preserves the destination
+            //    name during WarpTopUiTailFrames after Gm_SelectWarpPointT tears down.
+            {
+                AlbwMenuShared& ws = detail::MenuShared();
+                ws = {};
+                ws.Snapshot.PlayerValid = true;
+                ws.Snapshot.World = 0;
+                ws.Snapshot.WarpActive = true;
+                ws.Snapshot.WarpTopUiActive = true;
+                ws.Snapshot.WarpMapState = 2U;
+                ws.Snapshot.WarpSelectedVane = 4;
+                ws.Snapshot.WarpUnlockedCount = 6U;
+                std::snprintf(ws.Snapshot.WarpDestinationName.data(), ws.Snapshot.WarpDestinationName.size(),
+                              "House of Gales");
+                ws.Snapshot.WarpDestinationNameLen = 14U;
+                ws.Menu.Open = true;
+                ws.Menu.Tab = AlbwMenuTab::Map;
+                ws.Menu.WarpWasActive = true;
+                ws.Menu.WarpSawInteractive = true;
+                StarboardCtr::TitleOverlayInput wi{};
+                wi.Seconds = 40.0;
+                wi.LowerHudPresent = true;
+                (void)AlbwMenuHandleInput(ws, wi);
+                Require(ws.Menu.WarpLastDestText() == "House of Gales",
+                        "Fast Travel latches the active Weather Vane destination name");
+
+                // Simulate guest advancing to WarpMapState=3 + WarpConfirmActive=true
+                // before the next HandleInput sets WarpConfirmedLatched.
+                ws.Snapshot.WarpMapState = 3U;
+                ws.Snapshot.WarpConfirmActive = true;
+                RecordingCanvas confirmCanvas;
+                closeProvider.Draw(confirmCanvas, 40.016);
+                bool sawFlyHere = false;
+                bool sawSelectVane = false;
+                for (const auto& t : confirmCanvas.Strings) {
+                    if (t == "Fly Here") sawFlyHere = true;
+                    if (t == "Select Weather Vane") sawSelectVane = true;
+                }
+                Require(sawFlyHere && !sawSelectVane,
+                        "Fast Travel confirm never flashes Select Weather Vane for 1 frame on state 2->3 handoff");
+
+                // Simulate Gm_SelectWarpPointT teardown during WarpTopUiTailFrames:
+                // live WarpDestinationName empties, cached destination keeps banner stable.
+                wi.Seconds = 40.032;
+                (void)AlbwMenuHandleInput(ws, wi);
+                ws.Snapshot.WarpTopUiActive = false;
+                ws.Snapshot.WarpDestinationNameLen = 0U;
+                ws.Snapshot.WarpDestinationName[0] = '\0';
+                RecordingCanvas tailCanvas;
+                closeProvider.Draw(tailCanvas, 40.048);
+                bool sawCachedDest = false;
+                for (const auto& t : tailCanvas.Strings) {
+                    if (t.find("House of Gales") != std::string::npos) {
+                        sawCachedDest = true;
+                    }
+                }
+                Require(sawCachedDest,
+                        "Fast Travel preserves cached destination name across WarpTopUiTailFrames");
+                ws = {};
+            }
+
+            // 4) Dungeon Map places the initial (A) cursor cleanly on the left-column
+            //    floor selector (x=35, y=112) instead of obscuring Link's head on the rooms.
+            {
+                AlbwMenuState dm{};
+                AlbwGuestSnapshot ds{};
+                ds.PlayerValid = true;
+                ds.World = kAlbwFirstDungeonWorld;
+                ds.DungeonPlayerValid = true;
+                ds.DungeonPlayerX = 160.0F;
+                ds.DungeonPlayerY = 175.0F;
+                AlbwPlaceMapCursor(dm, ds, false);
+                Require(ApproxEqual(dm.MapCursorX, 35.0F, 0.5F) && ApproxEqual(dm.MapCursorY, 112.0F, 0.5F),
+                        "Dungeon Map opens with cursor centered on the floor selector column, clear of Link");
+            }
             closeShared = {};
         }
 

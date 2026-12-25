@@ -420,7 +420,7 @@ inline void DrawCursor(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalet
 inline void DrawRupees(StarboardCtr::TitleOverlayCanvas& canvas, const MenuPalette& palette, uint16_t rupees,
                        float x, float cy, float s) {
     char text[16];
-    std::snprintf(text, sizeof(text), "%u", static_cast<unsigned>(rupees));
+    std::snprintf(text, sizeof(text), "%04u", static_cast<unsigned>(rupees));
     const bool icon = DrawIcon(canvas, "CIS_Rupee_00", x + 15.0F * s, cy, 32.0F * s);
     canvas.Text(StarboardCtr::TitleOverlayFont::Title, 24.0F * s, x + (icon ? 35.0F : 0.0F) * s, cy - 14.0F * s,
                 palette.Text, text);
@@ -1057,7 +1057,7 @@ inline void DrawMapPointer(StarboardCtr::TitleOverlayCanvas& canvas, const MenuP
     canvas.StrokeCircle(cx, cy, radius, palette.Accent, 3.0F * s);
     canvas.FillCircle(cx, cy, 4.0F * s, palette.AccentEdge);
     canvas.FillCircle(cx, cy, 2.5F * s, palette.Accent);
-    if (!menu.MapTouching && !menu.WarpConfirmedLatched) {
+    if (!menu.MapTouching && !menu.WarpConfirmedLatched && !shared.Snapshot.WarpConfirmActive) {
         canvas.ButtonGlyph(B::A, cx + 22.0F * s, cy + 22.0F * s, 22.0F * s);
     }
 }
@@ -1085,10 +1085,11 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
         ((shared.Snapshot.WarpMapState == 3U && !shared.Snapshot.WarpConfirmActive) ||
          shared.Snapshot.WarpMapState == 4U);
     const bool showWarpChrome = warpMode && !warpCancelling;
+    const bool warpConfirmedNow = menu.WarpConfirmedLatched || shared.Snapshot.WarpConfirmActive;
     const bool warpSlideLock =
         (shared.Snapshot.WarpActive &&
-         (shared.Snapshot.WarpMapState == 1U || shared.Snapshot.WarpMapState == 2U || menu.WarpConfirmedLatched)) ||
-        (menu.WarpConfirmedLatched && warpTopStillVisible);
+         (shared.Snapshot.WarpMapState == 1U || shared.Snapshot.WarpMapState == 2U || warpConfirmedNow)) ||
+        (warpConfirmedNow && warpTopStillVisible);
     const bool warpSlideOpening = shared.Snapshot.WarpActive && shared.Snapshot.WarpMapState == 0U;
     const bool warpCropActive =
         (menu.Tab == AlbwMenuTab::Map) && !AlbwIsDungeon(shared.Snapshot.World) &&
@@ -1151,7 +1152,7 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
     }
     const std::string_view warpCancelLabel = !warpCancelStr.empty() ? std::string_view(warpCancelStr) : tr.Cancel;
     const bool warpVaneSelected =
-        showWarpChrome && (shared.Snapshot.WarpMapState == 2U || menu.WarpConfirmedLatched);
+        showWarpChrome && (shared.Snapshot.WarpMapState == 2U || warpConfirmedNow);
     DrawHeaderPill(canvas, palette, layout.ClosePill, B::B, showWarpChrome ? warpCancelLabel : tr.Close, s);
     if (menu.Tab == AlbwMenuTab::Map) {
         if (showWarpChrome) {
@@ -1246,7 +1247,10 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                                       box.Y + box.H * 0.5F, std::max(80.0F * s, box.W - 28.0F * s),
                                       palette.Text, warpNoVanesStr);
             } else if (warpVaneSelected) {
-                const std::string_view destName = shared.Snapshot.WarpDestinationText();
+                std::string_view destName = shared.Snapshot.WarpDestinationText();
+                if (destName.empty()) {
+                    destName = menu.WarpLastDestText();
+                }
                 const bool hasDest = !destName.empty();
                 const auto flySz = canvas.MeasureText(TitleOverlayFont::Title, textSz, tr.FlyHere);
                 const float ctaPadX = 16.0F * s;
@@ -1845,10 +1849,16 @@ inline void DrawMinimapWhole(StarboardCtr::TitleOverlayCanvas& canvas, AlbwMenuS
             const float lx = distance > 0.0F ? nx / distance * placed : 0.0F;
             const float ly = distance > 0.0F ? ny / distance * placed : 0.0F;
             constexpr float kTwoPi = 6.28318530718F;
-            constexpr float kMinusAngle = 0.78539816339F; // atan2(0.72, 0.72) = +45 deg
-            constexpr float kMinusClearanceRad = 0.38F;   // full clearance around (-) badge
+            constexpr float kNorthAngle = -1.57079632679F; // 12 o'clock north compass dot
+            constexpr float kNorthClearanceRad = 0.24F;    // full clearance around north dot
+            constexpr float kMinusAngle = 0.78539816339F;  // atan2(0.72, 0.72) = +45 deg
+            constexpr float kMinusClearanceRad = 0.38F;    // full clearance around (-) badge
             constexpr float kObjPairMinSepRad = 0.24F;
             float angle = std::atan2(ly, lx);
+            const float northDelta = std::remainder(angle - kNorthAngle, kTwoPi);
+            if (std::fabs(northDelta) < kNorthClearanceRad) {
+                angle = kNorthAngle + (northDelta >= 0.0F ? kNorthClearanceRad : -kNorthClearanceRad);
+            }
             const float delta = std::remainder(angle - kMinusAngle, kTwoPi);
             if (std::fabs(delta) < kMinusClearanceRad) {
                 angle = kMinusAngle + (delta >= 0.0F ? kMinusClearanceRad : -kMinusClearanceRad);
