@@ -16,16 +16,19 @@
 #include "albw_msbt.h"
 #include "albw_text_patches.h"
 #include "starboard_cutscene_skip.h"
+#include "starboard_guest_channel.h"
 #include "starboard_title_overlay.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -69,7 +72,22 @@ struct AlbwMenuActionRequest {
     float ScreenX = 160.0F;
     float ScreenY = 120.0F;
     uint8_t PinColor = 1U;
+    bool Submitted = false;
+    uint64_t Seq = 0U;
 };
+static_assert(std::is_trivially_copyable_v<AlbwMenuActionRequest>,
+              "AlbwMenuActionRequest must be trivially copyable for SpscRingQueue");
+
+// Minimal host UI state mirrored lock-free to the guest thread so guest hooks
+// never read non-atomic host AlbwMenuState fields across threads.
+struct AlbwHostMenuMirror {
+    bool MenuOpen = false;
+    AlbwMenuTab MenuTab = AlbwMenuTab::Items;
+    bool CloseToMinimap = false;
+    bool WantWorldPause = false;
+};
+static_assert(std::is_trivially_copyable_v<AlbwHostMenuMirror>,
+              "AlbwHostMenuMirror must be trivially copyable for DoubleBufferedSnapshotChannel");
 
 struct AlbwMenuState {
     bool Open = false;
@@ -184,10 +202,212 @@ struct AlbwMenuShared {
     AlbwMenuState Menu{};
 };
 
+// Lock-free cross-thread transport between the guest thread (AlbwRuntimeHooks)
+// and the host UI thread (MakeAlbwNativeOverlayProvider / CutsceneSkipProvider).
+// AlbwMenuShared stays a plain value-copyable host state struct for pure UI
+// logic and host unit tests while all cross-thread traffic flows through these
+// TSan-clean channels.
+struct AlbwMenuTransport {
+    StarboardCtr::DoubleBufferedSnapshotChannel<AlbwGuestSnapshot> Snapshots{};
+    StarboardCtr::SpscRingQueue<AlbwMenuActionRequest, 16U> Actions{};
+    StarboardCtr::SpscRingQueue<AlbwSlotRequest, 8U> SlotRequests{};
+    StarboardCtr::DoubleBufferedSnapshotChannel<AlbwHostMenuMirror> HostMenu{};
+
+    std::atomic<uint64_t> ActionQueuedSeq{0U};
+    std::atomic<uint64_t> ActionDoneSeq{0U};
+    std::atomic<uint8_t> LastQueuedActionKind{0U};
+
+    std::atomic<uint64_t> SlotRequestQueuedSeq{0U};
+    std::atomic<uint64_t> SlotRequestDoneSeq{0U};
+
+    std::atomic<bool> WarpRejected{false};
+    std::atomic<bool> ReopenSystemMenu{false};
+    std::atomic<bool> HostResetRequested{false};
+
+    // --- Guest-thread side ---
+    uint64_t PublishSnapshot(const AlbwGuestSnapshot& snapshot) noexcept {
+        return Snapshots.Publish(snapshot);
+    }
+
+    void NoteGuestStateRestored() noexcept {
+        Snapshots.Reset();
+        Actions.Clear();
+        SlotRequests.Clear();
+        ActionDoneSeq.store(ActionQueuedSeq.load(std::memory_order_acquire), std::memory_order_release);
+        SlotRequestDoneSeq.store(SlotRequestQueuedSeq.load(std::memory_order_acquire), std::memory_order_release);
+        WarpRejected.store(false, std::memory_order_release);
+        ReopenSystemMenu.store(false, std::memory_order_release);
+        HostResetRequested.store(true, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool PopAction(AlbwMenuActionRequest& out) noexcept {
+        return Actions.Pop(out);
+    }
+
+    void MarkActionDone(uint64_t seq) noexcept {
+        if (seq != 0U) {
+            ActionDoneSeq.store(seq, std::memory_order_release);
+        }
+    }
+
+    [[nodiscard]] bool PopSlotRequest(AlbwSlotRequest& out) noexcept {
+        return SlotRequests.Pop(out);
+    }
+
+    void MarkSlotRequestDone(uint64_t seq) noexcept {
+        if (seq != 0U) {
+            SlotRequestDoneSeq.store(seq, std::memory_order_release);
+        }
+    }
+
+    [[nodiscard]] AlbwHostMenuMirror LoadHostMenu() const noexcept {
+        return HostMenu.Load();
+    }
+
+    // --- Host-UI-thread side ---
+    bool PushAction(AlbwMenuActionRequest req) noexcept {
+        if (!req.Pending || req.Kind == AlbwMenuActionKind::None) {
+            return false;
+        }
+        const uint64_t seq = ActionQueuedSeq.load(std::memory_order_relaxed) + 1U;
+        req.Seq = seq;
+        req.Submitted = true;
+        if (!Actions.Push(req)) {
+            return false;
+        }
+        LastQueuedActionKind.store(static_cast<uint8_t>(req.Kind), std::memory_order_relaxed);
+        ActionQueuedSeq.store(seq, std::memory_order_release);
+        return true;
+    }
+
+    bool PushSlotRequest(AlbwSlotRequest req) noexcept {
+        if (!req.Pending) {
+            return false;
+        }
+        const uint64_t seq = SlotRequestQueuedSeq.load(std::memory_order_relaxed) + 1U;
+        req.Seq = seq;
+        req.Submitted = true;
+        if (!SlotRequests.Push(req)) {
+            return false;
+        }
+        SlotRequestQueuedSeq.store(seq, std::memory_order_release);
+        return true;
+    }
+
+    [[nodiscard]] bool HasPendingAction() const noexcept {
+        return ActionDoneSeq.load(std::memory_order_acquire) <
+               ActionQueuedSeq.load(std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] AlbwMenuActionKind PendingActionKind() const noexcept {
+        return HasPendingAction()
+                   ? static_cast<AlbwMenuActionKind>(LastQueuedActionKind.load(std::memory_order_relaxed))
+                   : AlbwMenuActionKind::None;
+    }
+
+    [[nodiscard]] bool HasPendingSlotRequest() const noexcept {
+        return SlotRequestDoneSeq.load(std::memory_order_acquire) <
+               SlotRequestQueuedSeq.load(std::memory_order_relaxed);
+    }
+
+    void PublishHostMenu(const AlbwMenuShared& shared) noexcept {
+        HostMenu.Publish(
+            {shared.Menu.Open, shared.Menu.Tab, shared.Menu.CloseToMinimap, shared.WantWorldPause});
+    }
+
+    bool PullGuestToHost(AlbwMenuShared& shared) noexcept {
+        if (HostResetRequested.exchange(false, std::memory_order_acq_rel)) {
+            shared.Snapshot = {};
+            shared.Request = {};
+            shared.Action = {};
+            shared.WarpRejected = false;
+            shared.ReopenSystemMenu = false;
+            shared.WantWorldPause = false;
+            shared.Menu.Open = false;
+            shared.Menu.Objective = {};
+            shared.Menu.Objectives = {};
+            shared.Menu.ObjectiveCount = 0U;
+            PublishHostMenu(shared);
+        }
+        if (WarpRejected.exchange(false, std::memory_order_acq_rel)) {
+            shared.WarpRejected = true;
+        }
+        if (ReopenSystemMenu.exchange(false, std::memory_order_acq_rel)) {
+            shared.ReopenSystemMenu = true;
+        }
+        const AlbwMenuActionKind inFlight = PendingActionKind();
+        if (inFlight != AlbwMenuActionKind::None) {
+            shared.Action = {true, inFlight, 0.0F, 0.0F, 0U, true,
+                             ActionQueuedSeq.load(std::memory_order_relaxed)};
+        } else {
+            shared.Action = {};
+        }
+        shared.Request.Pending = HasPendingSlotRequest();
+        shared.Request.Submitted = shared.Request.Pending;
+
+        const uint64_t gen = Snapshots.Generation();
+        if (gen != 0U && gen != shared.Menu.LastSerial) {
+            AlbwGuestSnapshot latest{};
+            uint64_t readGen = 0U;
+            if (Snapshots.TryRead(latest, 8U, &readGen)) {
+                shared.Snapshot = latest;
+                shared.Serial = readGen;
+                shared.Menu.LastSerial = readGen;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void PushHostToGuest(AlbwMenuShared& shared) noexcept {
+        if (shared.Action.Pending && !shared.Action.Submitted) {
+            if (PushAction(shared.Action)) {
+                shared.Action.Submitted = true;
+                shared.Action.Seq = ActionQueuedSeq.load(std::memory_order_relaxed);
+            }
+        }
+        if (shared.Request.Pending && !shared.Request.Submitted) {
+            if (PushSlotRequest(shared.Request)) {
+                shared.Request.Submitted = true;
+                shared.Request.Seq = SlotRequestQueuedSeq.load(std::memory_order_relaxed);
+            }
+        }
+        PublishHostMenu(shared);
+    }
+
+    void ResetAllForTest() noexcept {
+        Snapshots.Reset();
+        Actions.Clear();
+        SlotRequests.Clear();
+        HostMenu.Reset();
+        ActionQueuedSeq.store(0U, std::memory_order_relaxed);
+        ActionDoneSeq.store(0U, std::memory_order_relaxed);
+        LastQueuedActionKind.store(0U, std::memory_order_relaxed);
+        SlotRequestQueuedSeq.store(0U, std::memory_order_relaxed);
+        SlotRequestDoneSeq.store(0U, std::memory_order_relaxed);
+        WarpRejected.store(false, std::memory_order_relaxed);
+        ReopenSystemMenu.store(false, std::memory_order_relaxed);
+        HostResetRequested.store(false, std::memory_order_relaxed);
+    }
+};
+
 namespace detail {
 inline AlbwMenuShared& MenuShared() noexcept {
     static AlbwMenuShared shared{};
     return shared;
+}
+inline AlbwMenuTransport& MenuTransport() noexcept {
+    static AlbwMenuTransport transport{};
+    return transport;
+}
+inline void ResetMenuStateForTest() noexcept {
+    AlbwMenuTransport& transport = MenuTransport();
+    transport.ResetAllForTest();
+    AlbwMenuShared& shared = MenuShared();
+    shared = {};
+    const uint64_t gen = transport.Snapshots.Generation();
+    shared.Serial = gen;
+    shared.Menu.LastSerial = gen;
 }
 } // namespace detail
 
@@ -1501,6 +1721,8 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
                 shared.Request.Y = menu.ShownY;
                 shared.Request.X = menu.ShownX;
                 shared.Request.Attempts = 0U;
+                shared.Request.Submitted = false;
+                shared.Request.Seq = 0U;
                 menu.ChangedAt = input.Seconds;
                 result.SoundEffect = StarboardCtr::UiSfxEvent::Equip;
             }
@@ -1821,17 +2043,18 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
     provider.HandleInput = [](const StarboardCtr::TitleOverlayInput& input) noexcept
         -> StarboardCtr::TitleOverlayInputResult {
         AlbwMenuShared& shared = detail::MenuShared();
+        AlbwMenuTransport& transport = detail::MenuTransport();
+        const bool snapshotUpdated = transport.PullGuestToHost(shared);
         // Do not count stall frames while Settings or another host overlay holds
         // the guest paused (fixes minimap disappearing in Starboard Settings).
         if (input.Blocked) {
             shared.Menu.StalledFrames = 0U;
-        } else if (shared.Serial == shared.Menu.LastSerial) {
+        } else if (!snapshotUpdated) {
             if (!shared.Menu.Open && ++shared.Menu.StalledFrames > 90U) {
                 shared.Snapshot.PlayerValid = false;
             }
         } else {
             shared.Menu.StalledFrames = 0U;
-            shared.Menu.LastSerial = shared.Serial;
         }
         // Start warming menu icons and MSBT strings eagerly on Title / File Select
         // (CPU worker only; GPU texture adoption happens on Draw) so opening (+)
@@ -1839,7 +2062,9 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
         if (input.Seconds > 0.0) {
             detail::WarmMenuAssetsAsync(shared.Snapshot.Region, false, false);
         }
-        return AlbwMenuHandleInput(shared, input);
+        const auto result = AlbwMenuHandleInput(shared, input);
+        transport.PushHostToGuest(shared);
+        return result;
     };
     provider.Visible = []() noexcept -> bool { return AlbwOverlayVisible(detail::MenuShared()); };
     provider.LowerPicture = []() noexcept { return AlbwLowerPictureMode(detail::MenuShared()); };
@@ -1923,10 +2148,39 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
 [[nodiscard]] inline StarboardCtr::CutsceneSkipProvider MakeAlbwCutsceneSkipProvider() noexcept {
     StarboardCtr::CutsceneSkipProvider provider{};
     provider.QueryStatus = [](void*) noexcept -> StarboardCtr::CutsceneSkipStatus {
-        return QueryAlbwCutsceneSkipStatus(detail::MenuShared());
+        const AlbwMenuShared& shared = detail::MenuShared();
+        if (shared.Menu.Open || shared.Menu.LowerScreenShown) {
+            return {};
+        }
+        AlbwGuestSnapshot snap{};
+        if (!detail::MenuTransport().Snapshots.TryRead(snap)) {
+            snap = shared.Snapshot;
+        }
+        StarboardCtr::CutsceneSkipStatus status{};
+        status.Active = snap.CutsceneSkipActive;
+        status.Waiting = snap.CutsceneSkipWaiting;
+        status.Mode = StarboardCtr::CutsceneSkipTriggerMode::PressPlus;
+        return status;
     };
     provider.TriggerSkip = [](void*) noexcept -> bool {
-        return TriggerAlbwCutsceneSkip(detail::MenuShared());
+        AlbwMenuShared& shared = detail::MenuShared();
+        AlbwMenuTransport& transport = detail::MenuTransport();
+        AlbwGuestSnapshot snap{};
+        if (!transport.Snapshots.TryRead(snap)) {
+            snap = shared.Snapshot;
+        }
+        if (shared.Menu.Open || shared.Menu.LowerScreenShown ||
+            !snap.CutsceneSkipWaiting || transport.HasPendingAction()) {
+            return false;
+        }
+        AlbwMenuActionRequest req{true, AlbwMenuActionKind::ConfirmCutsceneSkip, 0.0F, 0.0F, 0U};
+        if (!transport.PushAction(req)) {
+            return false;
+        }
+        req.Submitted = true;
+        req.Seq = transport.ActionQueuedSeq.load(std::memory_order_relaxed);
+        shared.Action = req;
+        return true;
     };
     provider.ConsumePlusWhileActive = true;
     return provider;

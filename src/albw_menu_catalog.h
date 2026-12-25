@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace StarboardTitle {
@@ -190,7 +191,13 @@ struct AlbwSlotRequest {
     uint8_t Y = AlbwInv::kNone;
     uint8_t X = AlbwInv::kNone;
     uint32_t Attempts = 0U;
+    bool Submitted = false;
+    uint64_t Seq = 0U;
 };
+static_assert(std::is_trivially_copyable_v<AlbwGuestSnapshot>,
+              "AlbwGuestSnapshot must be trivially copyable for DoubleBufferedSnapshotChannel");
+static_assert(std::is_trivially_copyable_v<AlbwSlotRequest>,
+              "AlbwSlotRequest must be trivially copyable for SpscRingQueue");
 
 // Pressing `toX ? X : Y` on `item`: the item goes to that button; if it was
 // on the other button the two swap. False when nothing changes.

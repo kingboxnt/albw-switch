@@ -1,9 +1,11 @@
+#include "albw_hooks_entry.h"
 #include "albw_overworld_lod.h"
 #include "albw_runtime_hooks.h"
 #include "albw_text_patches.h"
 #include "albw_texture_cosmetics.h"
 #include "albw_title_hooks.h"
 #include "starboard_config_defaults.h"
+#include "starboard_title_ui_i18n.h"
 
 #include <array>
 #include <bit>
@@ -18,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -1012,12 +1015,14 @@ void TestCameraZoomAndAutoReset() {
         sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr + AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
                        0x006C5800U); // != normalState
         hooks.Update(sim.Mem, cfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         Require(detail::MenuShared().Snapshot.EventActive &&
                     !detail::MenuShared().Snapshot.InGameplay(),
                 "special camera state must hide native gameplay overlay/minimap");
         sim.Mem.PutU32(SyntheticAlbw::kCameraStateMgr + AlbwRuntimeHooks::kCameraStateMgrCurrentOffset,
                        0x0A001000U); // back to normalState
         hooks.Update(sim.Mem, cfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         Require(!detail::MenuShared().Snapshot.EventActive &&
                     detail::MenuShared().Snapshot.InGameplay(),
                 "normal camera state must restore native gameplay overlay/minimap");
@@ -3461,8 +3466,9 @@ void TestNativeMenuGuestSync() {
         MapPlayerData(game);
         AlbwRuntimeHooks hooks;
         AlbwRuntimeConfig config{};
+        detail::ResetMenuStateForTest();
         AlbwMenuShared& shared = detail::MenuShared();
-        shared = {};
+        AlbwMenuTransport& transport = detail::MenuTransport();
         Require(hooks.ShouldUpdate(config), "A build that is not yet checked always updates");
 
         GiveItem(game, AlbwInv::kBow, 1U);
@@ -3473,6 +3479,7 @@ void TestNativeMenuGuestSync() {
         game.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 17);
         const uint64_t serial = shared.Serial;
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         const AlbwGuestSnapshot& snap = shared.Snapshot;
         Require(shared.Serial == serial + 1U && snap.PlayerValid && !snap.EventActive && snap.InGameplay(),
                 "Update fills a gameplay snapshot");
@@ -3486,8 +3493,10 @@ void TestNativeMenuGuestSync() {
 
         // A Y request is written as the game's own request and applied by the game.
         const uint64_t writesBefore = game.Mem.Writes;
-        shared.Request = {true, AlbwInv::kLamp, AlbwInv::kNone, 0U};
+        Require(transport.PushSlotRequest({true, AlbwInv::kLamp, AlbwInv::kNone, 0U}),
+                "PushSlotRequest enqueues a Y equip request");
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         Require(game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kLamp &&
                     game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordForceOffset) == 1U &&
                     game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordAllowSwapOffset) == 0U &&
@@ -3498,6 +3507,7 @@ void TestNativeMenuGuestSync() {
                 "A request is queued on the Y record only; the item byte is the game's to change");
         RunGameSlotUpdate(game);
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         Require(shared.Snapshot.SlotY == AlbwInv::kLamp && !shared.Request.Pending,
                 "Once the game applied it the request is done");
         const uint64_t writesSettled = game.Mem.Writes;
@@ -3507,13 +3517,15 @@ void TestNativeMenuGuestSync() {
         // Swap: X unlocked, bow to X and lamp stays on Y, then swap both.
         GiveItem(game, AlbwInv::kPouch, 2U);
         hooks.Update(game.Mem, config);
-        shared.Request = {true, AlbwInv::kBow, AlbwInv::kLamp, 0U};
+        Require(transport.PushSlotRequest({true, AlbwInv::kBow, AlbwInv::kLamp, 0U}),
+                "PushSlotRequest enqueues a Y/X swap request");
         hooks.Update(game.Mem, config);
         Require(game.Mem.GetU8(SlotRecord(1U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kBow &&
                     game.Mem.GetU8(SlotRecord(2U) + AlbwRuntimeHooks::kSlotRecordRequestOffset) == AlbwInv::kLamp,
                 "A swap asks both records");
         RunGameSlotUpdate(game);
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         Require(shared.Snapshot.SlotY == AlbwInv::kBow && shared.Snapshot.SlotX == AlbwInv::kLamp &&
                     !shared.Request.Pending,
                 "The swap lands on both buttons");
@@ -3521,8 +3533,9 @@ void TestNativeMenuGuestSync() {
         // Guards: not owned, X locked, sword, a blocking action, an unanswered request.
         const auto writesFor = [&](AlbwSlotRequest request) {
             const uint64_t before = game.Mem.Writes;
-            shared.Request = request;
+            (void)transport.PushSlotRequest(request);
             hooks.Update(game.Mem, config);
+            (void)transport.PullGuestToHost(shared);
             return game.Mem.Writes - before;
         };
         Require(writesFor({true, AlbwInv::kHookshot, AlbwInv::kLamp, 0U}) == 0U && !shared.Request.Pending,
@@ -3546,6 +3559,7 @@ void TestNativeMenuGuestSync() {
         for (uint32_t i = 0U; i < AlbwRuntimeHooks::kSlotRequestMaxAttempts + 2U; ++i) {
             hooks.Update(game.Mem, config);
         }
+        (void)transport.PullGuestToHost(shared);
         Require(game.Mem.Writes == stuckWrites && !shared.Request.Pending,
                 "An unanswered request is not rewritten and is dropped");
         RunGameSlotUpdate(game);
@@ -3553,35 +3567,40 @@ void TestNativeMenuGuestSync() {
         // An event hides gameplay; an invalid player clears everything.
         game.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         Require(shared.Snapshot.PlayerValid && shared.Snapshot.EventActive && !shared.Snapshot.InGameplay(),
                 "A running event is not gameplay");
         game.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
         game.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 0U);
-        shared.Request = {true, AlbwInv::kLamp, AlbwInv::kNone, 0U};
+        (void)transport.PushSlotRequest({true, AlbwInv::kLamp, AlbwInv::kNone, 0U});
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         Require(!shared.Snapshot.PlayerValid && !shared.Request.Pending,
                 "Without a valid player nothing is shown and nothing stays queued");
         game.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 24U);
         hooks.Update(game.Mem, config);
+        (void)transport.PullGuestToHost(shared);
         shared.Menu.Open = true;
-        shared.Request = {true, AlbwInv::kLamp, AlbwInv::kNone, 0U};
+        transport.PublishHostMenu(shared);
+        (void)transport.PushSlotRequest({true, AlbwInv::kLamp, AlbwInv::kNone, 0U});
         hooks.NoteStateRestored();
+        (void)transport.PullGuestToHost(shared);
         Require(!shared.Menu.Open && !shared.Request.Pending && !shared.Snapshot.PlayerValid,
                 "A restored state closes the menu and drops what was queued");
-        shared = {};
+        detail::ResetMenuStateForTest();
     }
 
     // The provider is registered and its minimap setting works.
     const auto overlay = MakeAlbwNativeOverlayProvider();
     Require(overlay.Enabled() && overlay.Visible != nullptr, "The title provides its native overlay");
-    detail::MenuShared() = {};
+    detail::ResetMenuStateForTest();
     Require(!overlay.Visible(), "Nothing to draw before the game runs");
     {
         // Through the provider: a snapshot that stops being refreshed while
         // the menu is closed stops being shown.
-        AlbwMenuShared& shared = detail::MenuShared();
-        shared.Snapshot.PlayerValid = true;
-        shared.Serial = 5U;
+        AlbwGuestSnapshot freshSnap{};
+        freshSnap.PlayerValid = true;
+        (void)detail::MenuTransport().PublishSnapshot(freshSnap);
         StarboardCtr::TitleOverlayInput idle{};
         (void)overlay.HandleInput(idle);
         Require(overlay.Visible(), "A fresh gameplay snapshot shows the minimap");
@@ -3592,8 +3611,7 @@ void TestNativeMenuGuestSync() {
         RecordingCanvas canvas;
         overlay.Draw(canvas, 1.0);
         Require(canvas.Regions.empty() && canvas.Fills == 0, "and nothing is drawn for it");
-        shared.Snapshot.PlayerValid = true;
-        ++shared.Serial;
+        (void)detail::MenuTransport().PublishSnapshot(freshSnap);
         StarboardCtr::TitleOverlayInput noHud{};
         noHud.LowerHudPresent = false;
         noHud.Pressed = StarboardCtr::TitleOverlayButton::Plus;
@@ -3910,12 +3928,12 @@ void TestMsbtParserAndWave1Extras() {
                 !tapRes.HoldsGuest && !tapRes.GuestTouch && tapRes.SwallowPointer,
             "Tapping the corner minimap opens the live Full Map without leaking a touch");
 
+    detail::ResetMenuStateForTest();
     AlbwMenuShared& liveShared = detail::MenuShared();
-    liveShared = {};
-    liveShared.Snapshot.PlayerValid = true;
-    liveShared.Snapshot.World = 0;
-    liveShared.Serial = 42U;
-    liveShared.Menu.LastSerial = 42U;
+    AlbwGuestSnapshot blockedSnap{};
+    blockedSnap.PlayerValid = true;
+    blockedSnap.World = 0;
+    (void)detail::MenuTransport().PublishSnapshot(blockedSnap);
     const auto provider = MakeAlbwNativeOverlayProvider();
     StarboardCtr::TitleOverlayInput blockedIn{};
     blockedIn.Blocked = true;
@@ -3998,10 +4016,11 @@ void TestMsbtParserAndWave1Extras() {
     game.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, -40.0F);
     game.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 30.0F);
 
-    liveShared = {};
+    detail::ResetMenuStateForTest();
     AlbwRuntimeConfig cfg{};
     AlbwRuntimeHooks hooks;
     hooks.Update(game.Mem, cfg);
+    (void)detail::MenuTransport().PullGuestToHost(liveShared);
     Require(liveShared.Snapshot.BraceletActive && liveShared.Snapshot.MotherMaiamaiMet &&
                 (liveShared.Snapshot.SageMask & 1U) != 0U && liveShared.Snapshot.MaiamaisHeld == 5U,
             "SyncNativeMenu reads EventFlagMgr bits and MaiamaisHeld accurately");
@@ -4110,15 +4129,16 @@ void TestMsbtParserAndWave1Extras() {
 
         AlbwRuntimeHooks dh;
         AlbwRuntimeConfig dcfg{};
-        liveShared = {};
+        detail::ResetMenuStateForTest();
         dh.Update(hookGame.Mem, dcfg);
+        (void)detail::MenuTransport().PullGuestToHost(liveShared);
         Require(dh.GetStats().MenuActionHookPatched && dh.GetStats().PreloadHookPatched &&
                     hookGame.Mem.GetU32(b.PauseMenuVtableSlot) == AlbwRuntimeHooks::kMenuActionHookPc &&
                     hookGame.Mem.GetU32(b.BorderPreloadTriggerVtableSlot) == AlbwRuntimeHooks::kPreloadHookPc,
                 "Update patches PauseMenu and BorderPreloadTrigger vtable slots on verified builds");
 
         // 7a. Direct ZoomInAt at (160, 120): writes pan target & invokes FieldMapChangeState(1).
-        liveShared.Action = {true, AlbwMenuActionKind::ZoomInAt, 160.0F, 120.0F, 0U};
+        (void)detail::MenuTransport().PushAction({true, AlbwMenuActionKind::ZoomInAt, 160.0F, 120.0F, 0U});
         StarboardCtr::TitleCheatGuestState st{};
         std::array<uint32_t, 16> regs{};
         st.r = regs.data();
@@ -4136,7 +4156,7 @@ void TestMsbtParserAndWave1Extras() {
                 "ZoomInAt resume restores caller registers and tail-branches to PauseMenu::calc");
 
         // 7b. Direct PlacePinAt: writes exact map coords on stack -> placePinAnimated -> refresh -> save.
-        liveShared.Action = {true, AlbwMenuActionKind::PlacePinAt, 145.0F, 104.0F, 1U};
+        (void)detail::MenuTransport().PushAction({true, AlbwMenuActionKind::PlacePinAt, 145.0F, 104.0F, 1U});
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
                     next == b.FieldMapPlacePinAnimatedPc && regs[0] == kFMap && regs[2] == 1U,
                 "PlacePinAt invokes FieldMap::placePinAnimated directly");
@@ -4159,7 +4179,7 @@ void TestMsbtParserAndWave1Extras() {
         //     stays open -> state 7 (Cancel) closes and waits for openA==0 && openB==0.
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenAOffset, 0U);
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuOpenBOffset, 0U);
-        liveShared.Action = {true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U};
+        (void)detail::MenuTransport().PushAction({true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U});
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
                     next == b.PauseMenuCanTogglePc,
                 "OpenQuitConfirm checks PauseMenu::canTogglePause");
@@ -4189,13 +4209,16 @@ void TestMsbtParserAndWave1Extras() {
         // Pressing Cancel enters state 7 (cState_BtnOutCancel): closes PauseMenu and immediately
         // reopens our opaque System menu so the closing animation never leaks gameplay/HUD.
         hookGame.Mem.PutU8(kPause + AlbwRuntimeHooks::kPauseMenuStateCurOffset, 7U);
+        detail::MenuTransport().ReopenSystemMenu.store(false, std::memory_order_relaxed);
         liveShared.ReopenSystemMenu = false;
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &next) &&
-                    next == b.UiMgrClosePauseMenuPc && liveShared.ReopenSystemMenu,
+                    next == b.UiMgrClosePauseMenuPc &&
+                    detail::MenuTransport().ReopenSystemMenu.load(std::memory_order_acquire),
                 "Cancelling caution dialog (state 7) immediately reopens System menu and closes PauseMenu");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &next) &&
                     next == b.PauseMenuCalcOrigPc,
                 "Cancel close resumes PauseMenu::calc behind the reopened System menu");
+        detail::MenuTransport().ReopenSystemMenu.store(false, std::memory_order_relaxed);
         liveShared.ReopenSystemMenu = false;
 
         // 7d. Overlapping BorderPreloadTrigger anti-thrash (Kakariko 16 <-> 25).
@@ -4286,9 +4309,10 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU8(kPinMenuAddr + 0x0EU, 3U);
         AlbwRuntimeConfig pinCfg{};
         dh.Update(hookGame.Mem, pinCfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         Require(detail::MenuShared().Snapshot.PinMenuOpen,
                 "Update reads PinMenuOpen from UiMgr + 0xA0");
-        detail::MenuShared().Action = pinClose.Action;
+        (void)detail::MenuTransport().PushAction(pinClose.Action);
         regs[0] = kPause;
         regs[14] = 0x00440020U;
         uint32_t pinCloseNext = 0U;
@@ -4299,11 +4323,13 @@ void TestMsbtParserAndWave1Extras() {
                 "ClosePinMenu sets PinMenuWindow nextState to 4 (native close anim)");
         hookGame.Mem.PutU8(kPinMenuAddr + 0x0DU, 4U);
         dh.Update(hookGame.Mem, pinCfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         Require(!detail::MenuShared().Snapshot.PinMenuOpen && detail::MenuShared().Snapshot.PinMenuActive,
                 "PinMenuOpen clears while PinMenuActive stays true during state 4 close anim");
         hookGame.Mem.PutU8(kPinMenuAddr + 0x0DU, 0U);
         hookGame.Mem.PutU8(kPinMenuAddr + 0x0EU, 0U);
         dh.Update(hookGame.Mem, pinCfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         Require(!detail::MenuShared().Snapshot.PinMenuActive,
                 "PinMenuActive clears once PinMenuWindow returns to closed state 0");
         pinClose.Snapshot.PinMenuOpen = false;
@@ -4452,10 +4478,14 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU8(kDungeonMapAddr + AlbwRuntimeHooks::kDungeonMapActiveOffset, 1U);
         hookGame.Mem.PutU8(kDungeonMapAddr + AlbwRuntimeHooks::kDungeonMapPlayerFloorOffset, 1U);
         hookGame.Mem.PutU8(kDungeonMapAddr + AlbwRuntimeHooks::kDungeonMapSelectedFloorOffset, 2U);
+        hookGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset,
+                           static_cast<uint8_t>(kAlbwFirstDungeonWorld));
         detail::MenuShared().Action = {};
         detail::MenuShared().Menu.Open = false;
         detail::MenuShared().Menu.CloseToMinimap = false;
-        detail::MenuShared().Snapshot.World = kAlbwFirstDungeonWorld;
+        detail::MenuTransport().PublishHostMenu(detail::MenuShared());
+        dh.Update(hookGame.Mem, dcfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         regs[0] = kPause;
         regs[14] = 0x00440020U;
         uint32_t dngNext = 0U;
@@ -4473,6 +4503,8 @@ void TestMsbtParserAndWave1Extras() {
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &dngNext) &&
                     dngNext == AlbwRuntimeHooks::kKnownBuilds[0].PauseMenuCalcOrigPc,
                 "DungeonMap floor reset debounces repeated calls for the same floor pair");
+        hookGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+        dh.Update(hookGame.Mem, dcfg);
 
         // 7o. Irene's Bell Fast Travel invokes UiMgr::canOpenMenu -> PlayerMgr::tryUseBell
         //     -> StateMgr<MainSystem>::changeState(1U), NOT state 4 (Items), widens
@@ -4497,8 +4529,9 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU16(kMainSys + AlbwRuntimeHooks::kMainSystemWarpOpenCounterOffset, 0U);
         detail::MenuShared().Menu.Open = true;
         detail::MenuShared().Menu.Tab = AlbwMenuTab::Map;
-        detail::MenuShared().WarpRejected = false;
-        detail::MenuShared().Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+        detail::MenuTransport().PublishHostMenu(detail::MenuShared());
+        detail::MenuTransport().WarpRejected.store(false, std::memory_order_relaxed);
+        (void)detail::MenuTransport().PushAction({true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U});
         regs[0] = kPause;
         regs[14] = 0x00440030U;
         uint32_t warpNext = 0U;
@@ -4534,7 +4567,7 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset, 0U);
         hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                            AlbwRuntimeHooks::kFieldMapZoomedState);
-        detail::MenuShared().Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+        (void)detail::MenuTransport().PushAction({true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U});
         regs[0] = kPause;
         regs[14] = 0x00440034U;
         warpNext = 0U;
@@ -4542,8 +4575,8 @@ void TestMsbtParserAndWave1Extras() {
                     warpNext == b.FieldMapChangeStatePc &&
                     regs[0] == kFMap + AlbwRuntimeHooks::kFieldMapStateMgrOffset &&
                     regs[1] == AlbwRuntimeHooks::kFieldMapZoomingOutState &&
-                    detail::MenuShared().Action.Pending &&
-                    detail::MenuShared().Action.Kind == AlbwMenuActionKind::OpenWarp,
+                    detail::MenuTransport().HasPendingAction() &&
+                    detail::MenuTransport().PendingActionKind() == AlbwMenuActionKind::OpenWarp,
                 "OpenWarp from zoomed-in FieldMap auto-zooms out first while keeping OpenWarp pending");
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
                     warpNext == b.PauseMenuCalcOrigPc,
@@ -4553,8 +4586,8 @@ void TestMsbtParserAndWave1Extras() {
         regs[0] = kPause;
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
                     warpNext == b.PauseMenuCalcOrigPc &&
-                    detail::MenuShared().Action.Pending &&
-                    !detail::MenuShared().WarpRejected,
+                    detail::MenuTransport().HasPendingAction() &&
+                    !detail::MenuTransport().WarpRejected.load(std::memory_order_acquire),
                 "OpenWarp waits cleanly while FieldMap is still zooming out");
         hookGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                            AlbwRuntimeHooks::kFieldMapZoomOutState);
@@ -4571,9 +4604,9 @@ void TestMsbtParserAndWave1Extras() {
         regs[0] = 0U;
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionResumePc, st, hookGame.Mem, &warpNext) &&
                     warpNext == b.PauseMenuCalcOrigPc &&
-                    detail::MenuShared().Action.Pending &&
-                    detail::MenuShared().Action.Kind == AlbwMenuActionKind::OpenWarp &&
-                    !detail::MenuShared().WarpRejected,
+                    detail::MenuTransport().HasPendingAction() &&
+                    detail::MenuTransport().PendingActionKind() == AlbwMenuActionKind::OpenWarp &&
+                    !detail::MenuTransport().WarpRejected.load(std::memory_order_acquire),
                 "Transient tryUseBell == 0 re-queues OpenWarp instead of rejecting first press");
         regs[0] = kPause;
         Require(dh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, st, hookGame.Mem, &warpNext) &&
@@ -4615,6 +4648,7 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset, 4.0F);
         hookGame.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 4.0F);
         dh.Update(hookGame.Mem, dcfg);
+        (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
         Require(detail::MenuShared().Snapshot.WarpFocusValid &&
                     ApproxEqual(detail::MenuShared().Snapshot.WarpFocusX, 180.0F, 0.5F) &&
                     ApproxEqual(detail::MenuShared().Snapshot.WarpFocusY, 103.0F, 0.5F),
@@ -4641,6 +4675,7 @@ void TestMsbtParserAndWave1Extras() {
         hookGame.Mem.PutU8(kMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset, 0U);
         detail::MenuShared().Menu.Open = false;
         detail::MenuShared().Action = {};
+        detail::MenuTransport().PublishHostMenu(detail::MenuShared());
 
         // 7p. Map header BellPill fits "(Y) [bell] Fast Travel" with clear separation from Menu pill,
         //     and HUD LowerHudRegions place [Y] left of [X] (matching Switch layout + native Items menu).
@@ -5147,6 +5182,7 @@ void TestMsbtParserAndWave1Extras() {
             hookGame.Mem.PutU8(kDestIcon2 + 0x8CU, 1U);
             hookGame.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
             dh.Update(hookGame.Mem, dcfg);
+            (void)detail::MenuTransport().PullGuestToHost(detail::MenuShared());
             Require(detail::MenuShared().Snapshot.GuestObjectivesValid &&
                         detail::MenuShared().Snapshot.GuestObjectiveCount == 2U &&
                         ApproxEqual(detail::MenuShared().Snapshot.GuestObjectives[0].WorldX, 95.0F, 0.01F) &&
@@ -7431,15 +7467,17 @@ int main() {
 
         AlbwRuntimeHooks kh;
         AlbwRuntimeConfig kcfg{};
+        detail::ResetMenuStateForTest();
         AlbwMenuShared& liveShared = detail::MenuShared();
-        liveShared = {};
+        AlbwMenuTransport& ktransport = detail::MenuTransport();
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(liveShared.Snapshot.KinstaTutorialActive && !liveShared.Snapshot.KinstaMapActive &&
                     !liveShared.Snapshot.KinstaMapOpen,
                 "ReadUiNavigationState detects Mother Maiamai tutorial indoors before KinstaMap opens");
 
         // OpenKinstaMap invokes FieldMap::changeState(fieldMap+0x158, 4).
-        liveShared.Action = {true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U};
+        (void)ktransport.PushAction({true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U});
         StarboardCtr::TitleCheatGuestState kst{};
         std::array<uint32_t, 16> kregs{};
         kst.r = kregs.data();
@@ -7461,6 +7499,7 @@ int main() {
         kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                              AlbwRuntimeHooks::kFieldMapStartKinstaState);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(liveShared.Snapshot.KinstaMapActive && !liveShared.Snapshot.KinstaMapOpen,
                 "ReadUiNavigationState treats FieldMap state 5 without active widget as opening, not open");
 
@@ -7469,11 +7508,12 @@ int main() {
                              AlbwRuntimeHooks::kFieldMapKinstaState);
         kinstaGame.Mem.PutU8(kKMap + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 1U);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(liveShared.Snapshot.KinstaMapActive && liveShared.Snapshot.KinstaMapOpen,
                 "ReadUiNavigationState reports KinstaMapActive and KinstaMapOpen in FieldMap state 6");
 
         // CloseKinstaMap invokes FieldMap::changeState(fieldMap+0x158, 7).
-        liveShared.Action = {true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U};
+        (void)ktransport.PushAction({true, AlbwMenuActionKind::CloseKinstaMap, 0.0F, 0.0F, 0U});
         Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                     knext == kb.FieldMapChangeStatePc &&
                     kregs[0] == kFMap + AlbwRuntimeHooks::kFieldMapStateMgrOffset &&
@@ -7488,7 +7528,7 @@ int main() {
         kinstaGame.Mem.PutU8(kMain + AlbwRuntimeHooks::kMainSystemStepCurOffset, 2U);
         kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                              AlbwRuntimeHooks::kFieldMapZoomOutState);
-        liveShared.Action = {true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U};
+        (void)ktransport.PushAction({true, AlbwMenuActionKind::OpenKinstaMap, 0.0F, 0.0F, 0U});
         Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                     knext == kb.PauseMenuCalcOrigPc,
                 "OpenKinstaMap refuses cleanly when MainSystem is busy in non-idle step");
@@ -7502,13 +7542,15 @@ int main() {
         kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                              AlbwRuntimeHooks::kFieldMapZoomOutState);
         kinstaGame.Mem.PutU8(kKMap + AlbwRuntimeHooks::kUiWidgetCurStateOffset, 0U);
+        kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataSlotRecordsOffset +
+                                 AlbwRuntimeHooks::kSlotRecordSize + AlbwRuntimeHooks::kSlotRecordItemOffset,
+                             AlbwInv::kLamp);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(liveShared.Snapshot.ItemTutorialActive,
                 "ReadUiNavigationState reports ItemTutorialActive when MainSystem step == 1");
-        liveShared.Snapshot.PlayerValid = true;
-        liveShared.Snapshot.SlotY = AlbwInv::kLamp;
         liveShared.Menu.Open = false;
-        liveShared.Action = {};
+        ktransport.PublishHostMenu(liveShared);
         const uint32_t flagWordOff =
             AlbwRuntimeHooks::kEventFlagMgrBitsOffset + (AlbwRuntimeHooks::kFlagBitItemTutorialDone >> 5U) * 4U;
         const uint32_t flagBitMask = 1U << (AlbwRuntimeHooks::kFlagBitItemTutorialDone & 31U);
@@ -7533,6 +7575,7 @@ int main() {
         // Drop PlayerValid (maxHp = 0) to prove ReadCutsceneSkipState still runs in scenes 8/38.
         kinstaGame.Mem.PutU8(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataMaxHpOffset, 0U);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         const auto cutsceneProvider = MakeAlbwCutsceneSkipProvider();
         const auto skipStatus = cutsceneProvider.QueryStatus(cutsceneProvider.UserData);
         Require(!liveShared.Snapshot.PlayerValid && liveShared.Snapshot.CutsceneSkipWaiting &&
@@ -7616,12 +7659,14 @@ int main() {
         // the pointer's high 16 bits contain 0x0040!
         kinstaGame.Mem.PutU16(kMapSwitchBtn + AlbwRuntimeHooks::kFieldMapSwitchFlagsOffset, 0U);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(!liveShared.Snapshot.MapSwitchAvailable && !liveShared.Snapshot.MapSwitchPeeking,
                 "ReadUiNavigationState keeps MapSwitchAvailable false until switch button +0x16 bit 6 is set");
         kinstaGame.Mem.PutU16(kMapSwitchBtn + AlbwRuntimeHooks::kFieldMapSwitchFlagsOffset,
                               AlbwRuntimeHooks::kFieldMapSwitchEnabledBit);
         kinstaGame.Mem.PutU8(kFMap + AlbwRuntimeHooks::kFieldMapSwitchPeekingOffset, 1U);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(liveShared.Snapshot.MapSwitchAvailable && liveShared.Snapshot.MapSwitchPeeking,
                 "ReadUiNavigationState reads MapSwitchAvailable and MapSwitchPeeking from FieldMap");
 
@@ -7650,10 +7695,12 @@ int main() {
         //    so Title and File Select always hold 1.067x framing and mode=title_or_files.
         kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, 0U);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(!liveShared.Snapshot.PlayerValid,
                 "Null MainSystem (TaskFileSelect) clears PlayerValid for Title/File Select framing");
         kinstaGame.Mem.PutU32(kUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kMain);
         kh.Update(kinstaGame.Mem, kcfg);
+        (void)ktransport.PullGuestToHost(liveShared);
         Require(liveShared.Snapshot.PlayerValid,
                 "Valid MainSystem restores PlayerValid in TaskMainGame");
 
@@ -7821,6 +7868,7 @@ int main() {
             kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconOriginYOffset, 11.0F);
             kinstaGame.Mem.PutF32(kLinkIcon + AlbwRuntimeHooks::kDungeonIconScaleOffset, 0.5625F);
             kh.Update(kinstaGame.Mem, kcfg);
+            (void)ktransport.PullGuestToHost(liveShared);
             Require(liveShared.Snapshot.DungeonPlayerValid &&
                         ApproxEqual(liveShared.Snapshot.DungeonPlayerX, 137.5F, 0.05F) &&
                         ApproxEqual(liveShared.Snapshot.DungeonPlayerY, 142.75F, 0.05F),
@@ -7873,6 +7921,7 @@ int main() {
             // Enter native world pause -> SoundMgr::enterItemMenu -> GameMgr::setPause(1) -> orig PauseMenu::calc.
             liveShared.Action = {};
             liveShared.WantWorldPause = true;
+            ktransport.PublishHostMenu(liveShared);
             kregs[0] = kPause;
             kregs[13] = 0x0FFFF000U;
             kregs[14] = 0x0012E900U;
@@ -7888,7 +7937,8 @@ int main() {
 
             // OpenQuitConfirm while paused -> same-frame GameMgr::setPause(0) -> SoundMgr::exitItemMenu -> canTogglePause.
             liveShared.WantWorldPause = false;
-            liveShared.Action = {true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U};
+            ktransport.PublishHostMenu(liveShared);
+            (void)ktransport.PushAction({true, AlbwMenuActionKind::OpenQuitConfirm, 0.0F, 0.0F, 0U});
             kregs[0] = kPause;
             Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                         knext == kb.GameMgrSetPausePc && kregs[0] == kGameMgr && kregs[1] == 0U,
@@ -7908,9 +7958,11 @@ int main() {
             kinstaGame.Mem.PutU8(kGameMgr + AlbwRuntimeHooks::kGameMgrPausedOffset, 1U);
             kinstaGame.Mem.PutU8(kSoundMgr + AlbwRuntimeHooks::kSoundMgrMenuDuckedOffset, 1U);
             kh.NoteStateRestored();
+            (void)ktransport.PullGuestToHost(liveShared);
             kh.Update(kinstaGame.Mem, kcfg);
             liveShared.WantWorldPause = false;
             liveShared.Action = {};
+            ktransport.PublishHostMenu(liveShared);
             kregs[0] = kPause;
             Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                         knext == kb.GameMgrSetPausePc && kregs[0] == kGameMgr && kregs[1] == 0U,
@@ -8045,6 +8097,7 @@ int main() {
             sg.Mem.PutU32(kFieldMap, sb.FieldMapVtable);
             sg.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapLayoutOffset, kLayout);
             sg.Mem.PutU32(kFieldMap + AlbwRuntimeHooks::kFieldMapPanPaneOffset, kMapPane);
+            MapPlayerData(sg);
             sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                          AlbwRuntimeHooks::kFieldMapZoomOutState);
             sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapNeedCalcMtxOffset, 0U);
@@ -8091,6 +8144,7 @@ int main() {
             liveShared = {};
             liveShared.Menu.Open = true;
             liveShared.Menu.Tab = AlbwMenuTab::Map;
+            detail::MenuTransport().PublishHostMenu(liveShared);
 
             // 1. Resting (-162, +122), scale (1, 1) -> cleanly inset (-153.5, +113.5), scale (0.78, 0.78) + dirty flags.
             Require(sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext) &&
@@ -8142,9 +8196,18 @@ int main() {
             (void)sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext);
             Require(ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset), -162.0F, 0.001F),
                     "KinstaMap state leaves N_BtnScope_00 untouched");
+            MapPlayerData(sg);
             sg.Mem.PutU8(kFieldMap + AlbwRuntimeHooks::kFieldMapZoomCurOffset,
                          AlbwRuntimeHooks::kFieldMapZoomOutState);
-            liveShared.Snapshot.WarpActive = true;
+            constexpr uint32_t kScopeUi = 0x0A310000U;
+            constexpr uint32_t kScopeMainSys = 0x0A311000U;
+            sg.Mem.MapRange(kScopeUi, 0x200U);
+            sg.Mem.MapRange(kScopeMainSys, 0x200U);
+            sg.Mem.PutU32(sb.UiMgrStaticPtr, kScopeUi);
+            sg.Mem.PutU32(kScopeUi + AlbwRuntimeHooks::kUiMgrMainSystemOffset, kScopeMainSys);
+            sg.Mem.PutU8(kScopeMainSys + AlbwRuntimeHooks::kMainSystemStateCurOffset,
+                         AlbwRuntimeHooks::kMainSystemStateWarp);
+            sh.Update(sg.Mem, scfg);
             (void)sh.ExecuteHook(AlbwRuntimeHooks::kFieldMapCalcPostBasePc, sst, sg.Mem, &snext);
             Require(ApproxEqual(sg.Mem.GetF32(kScopePane + AlbwRuntimeHooks::kPanePosOffset), -162.0F, 0.001F),
                     "WarpActive leaves N_BtnScope_00 untouched for Fast Travel OutBtnScope animation");
@@ -8372,9 +8435,96 @@ int main() {
             closeShared = {};
         }
 
-        liveShared = {};
+        detail::ResetMenuStateForTest();
     }
 
+    // Wave 10: shared starboard_title_ui_i18n.h lookup + TSan-clean guest/host channels.
+    {
+        const auto settingsProvider = MakeAlbwSettingsProvider();
+        Require(settingsProvider.TranslateText != nullptr && settingsProvider.ExtraGlyphText != nullptr,
+                "ALBW settings provider exposes shared i18n TranslateText and ExtraGlyphText");
+        Require(settingsProvider.TranslateText("Camera distance", "en") == nullptr &&
+                    settingsProvider.TranslateText("", "zh-Hant") == nullptr &&
+                    settingsProvider.TranslateText("Camera distance", "xx") == nullptr,
+                "LookupTitleUiText returns nullptr for English, empty, or unknown language codes");
+        for (const std::string_view lang : StarboardCtr::kTitleUiCanonicalLanguages) {
+            const char* translated = settingsProvider.TranslateText("Camera distance", lang);
+            Require(translated != nullptr && translated[0] != '\0',
+                    "All 11 canonical languages translate Camera distance via shared i18n table");
+        }
+        const char* zhHantMinimap = settingsProvider.TranslateText("Minimap", "zh-Hant");
+        Require(zhHantMinimap != nullptr && std::string_view(zhHantMinimap) == "\xE5\xB0\x8F\xE5\x9C\xB0\xE5\x9C\x96",
+                "zh-Hant Minimap lookup returns Traditional Chinese translation");
+        Require(settingsProvider.ExtraGlyphText("ja") != nullptr &&
+                    settingsProvider.ExtraGlyphText("ko") != nullptr &&
+                    settingsProvider.ExtraGlyphText("zh-Hans") != nullptr &&
+                    settingsProvider.ExtraGlyphText("zh-Hant") != nullptr &&
+                    settingsProvider.ExtraGlyphText("en") == nullptr &&
+                    settingsProvider.ExtraGlyphText("de") == nullptr,
+                "AlbwExtraGlyphText returns CJK corpora via TitleUiLanguageStrings");
+
+        // Multi-threaded concurrent stress test of AlbwMenuTransport + DoubleBufferedSnapshotChannel
+        // + SpscRingQueue (tear-free snapshots, monotonic generations, lossless SPSC actions).
+        AlbwMenuTransport stress{};
+        constexpr uint32_t kStressIters = 10000U;
+        std::atomic<bool> producerDone{false};
+        std::atomic<uint32_t> tornReads{0U};
+        std::atomic<uint32_t> nonMonotonic{0U};
+        std::atomic<uint32_t> actionsConsumed{0U};
+
+        std::thread guestThread([&]() {
+            for (uint32_t i = 1U; i <= kStressIters; ++i) {
+                AlbwGuestSnapshot s{};
+                s.PlayerValid = true;
+                s.Rupees = static_cast<uint16_t>(i & 0x1FFFU);
+                s.Area = static_cast<int32_t>(i);
+                s.PosX = static_cast<float>(i);
+                s.PosZ = static_cast<float>(i) * 2.0F;
+                (void)stress.PublishSnapshot(s);
+
+                AlbwMenuActionRequest act{};
+                while (stress.PopAction(act)) {
+                    stress.MarkActionDone(act.Seq);
+                    actionsConsumed.fetch_add(1U, std::memory_order_relaxed);
+                }
+            }
+            producerDone.store(true, std::memory_order_release);
+        });
+
+        AlbwMenuShared hostView{};
+        uint64_t lastGen = 0U;
+        uint32_t pushed = 0U;
+        while (!producerDone.load(std::memory_order_acquire)) {
+            if (stress.PullGuestToHost(hostView)) {
+                if (hostView.Serial <= lastGen) {
+                    nonMonotonic.fetch_add(1U, std::memory_order_relaxed);
+                }
+                lastGen = hostView.Serial;
+                const uint32_t expected = static_cast<uint32_t>(hostView.Snapshot.Area);
+                if (hostView.Snapshot.Rupees != static_cast<uint16_t>(expected & 0x1FFFU) ||
+                    !ApproxEqual(hostView.Snapshot.PosX, static_cast<float>(expected)) ||
+                    !ApproxEqual(hostView.Snapshot.PosZ, static_cast<float>(expected) * 2.0F)) {
+                    tornReads.fetch_add(1U, std::memory_order_relaxed);
+                }
+            }
+            if (pushed < 256U && !stress.HasPendingAction()) {
+                if (stress.PushAction({true, AlbwMenuActionKind::ZoomOut, 0.0F, 0.0F, 0U})) {
+                    ++pushed;
+                }
+            }
+        }
+        guestThread.join();
+        AlbwMenuActionRequest leftover{};
+        while (stress.PopAction(leftover)) {
+            stress.MarkActionDone(leftover.Seq);
+            actionsConsumed.fetch_add(1U, std::memory_order_relaxed);
+        }
+        Require(tornReads.load() == 0U && nonMonotonic.load() == 0U &&
+                    actionsConsumed.load() == pushed && !stress.HasPendingAction(),
+                "AlbwMenuTransport delivers tear-free monotonic snapshots and lossless SPSC actions under concurrency");
+    }
+
+    detail::ShutdownMenuAssetWarmWorker();
     if (gFailures == 0) {
         std::printf("albw_hooks_tests: all passed\n");
     } else {

@@ -79,6 +79,14 @@ struct AlbwRuntimeConfig {
     }
 };
 
+struct AlbwStageNameSnapshot {
+    std::array<char, 48> Name{};
+};
+static_assert(std::is_trivially_copyable_v<AlbwStageNameSnapshot>,
+              "AlbwStageNameSnapshot must be trivially copyable for DoubleBufferedSnapshotChannel");
+static_assert(std::is_default_constructible_v<AlbwStageNameSnapshot>,
+              "AlbwStageNameSnapshot must be default-constructible for DoubleBufferedSnapshotChannel");
+
 class AlbwRuntimeHooks {
   public:
     using TriggerRumbleFn = void (*)(StarboardCtr::HdRumblePreset, float, float);
@@ -509,15 +517,10 @@ class AlbwRuntimeHooks {
     }
 
     void NoteStateRestored() noexcept {
-        detail::MenuShared().Snapshot = {};
-        detail::MenuShared().Request = {};
-        detail::MenuShared().Action = {};
-        detail::MenuShared().ReopenSystemMenu = false;
-        detail::MenuShared().WantWorldPause = false;
-        detail::MenuShared().Menu.Open = false;
-        detail::MenuShared().Menu.Objective = {};
-        detail::MenuShared().Menu.Objectives = {};
-        detail::MenuShared().Menu.ObjectiveCount = 0U;
+        mGuestSnapshot = {};
+        mPendingGuestAction = {};
+        mActiveSlotRequest = {};
+        detail::MenuTransport().NoteGuestStateRestored();
         mBuildLatch.Reset();
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
@@ -585,8 +588,9 @@ class AlbwRuntimeHooks {
 
         if (!EnsureSignatureChecked(memory) || mBuild == nullptr) {
             mCameraZoomSnapNextGameplay = true;
-            detail::MenuShared().Snapshot.PlayerValid = false;
-            ++detail::MenuShared().Serial;
+            mGuestSnapshot = {};
+            mGuestSnapshot.PlayerValid = false;
+            detail::MenuTransport().PublishSnapshot(mGuestSnapshot);
             return;
         }
 
@@ -646,7 +650,8 @@ class AlbwRuntimeHooks {
 
         // 0. Native menu / minimap: read what they show, apply a queued Y / X
         //    request the way the game's own item screen does.
-        SyncNativeMenu(memory, playerCtxValid, playerCtx, detail::MenuShared());
+        AlbwMenuTransport& transport = detail::MenuTransport();
+        SyncNativeMenu(memory, playerCtxValid, playerCtx, transport);
 
         // 3. Built-in RAM-only cheats (strictly guarded by valid in-game PlayerContext).
         if (hasPlayerCtx) {
@@ -655,7 +660,8 @@ class AlbwRuntimeHooks {
 
         // 4. Passive read-only Hybrid HD Rumble polling (paused while the
         //    native Pause Menu holds the game world frozen with ducked BGM).
-        if (rumbleOn && !mNativeWorldPaused && !detail::MenuShared().WantWorldPause) {
+        const AlbwHostMenuMirror hostMenu = transport.LoadHostMenu();
+        if (rumbleOn && !mNativeWorldPaused && !hostMenu.WantWorldPause) {
             PollCameraQuake(memory);
             PollPlayerRumble(memory, config, hasPlayerCtx, playerCtx);
         } else {
@@ -1051,6 +1057,7 @@ class AlbwRuntimeHooks {
         uint32_t GameMgr = 0U;
         uint32_t SoundMgr = 0U;
         uint32_t ScratchSp = 0U;
+        uint64_t ActionSeq = 0U;
     };
 
     struct PreloadSeenEntry {
@@ -1144,7 +1151,14 @@ class AlbwRuntimeHooks {
                    ReadU32(memory, mBuild->SoundMgrStaticPtr, outSoundMgr) && IsValidHeapPtr(outSoundMgr);
         };
 
-        AlbwMenuShared& shared = detail::MenuShared();
+        AlbwMenuTransport& transport = detail::MenuTransport();
+        const AlbwHostMenuMirror hostMenu = transport.LoadHostMenu();
+        if (!mPendingGuestAction.Pending) {
+            AlbwMenuActionRequest popped{};
+            if (transport.PopAction(popped)) {
+                mPendingGuestAction = popped;
+            }
+        }
 
         // 0. Reconcile orphaned native world-pause/duck state if a savestate was
         //    captured from System -> Starboard Settings (where GameMgr+0x22 == 1
@@ -1159,7 +1173,7 @@ class AlbwRuntimeHooks {
                 uint8_t gmPaused = 0U;
                 uint8_t smDucked = 0U;
                 uint8_t taskKind = 1U;
-                if (!shared.WantWorldPause && !mDirectQuitToCaution &&
+                if (!hostMenu.WantWorldPause && !mDirectQuitToCaution &&
                     ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) &&
                     ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
                     openA == 0U && openB == 0U &&
@@ -1212,7 +1226,7 @@ class AlbwRuntimeHooks {
                 ReadU8(memory, pauseMenu + kPauseMenuOpenBOffset, openB) &&
                 openA == 0U && openB == 0U) {
                 mDirectQuitPendingReopen = false;
-                detail::MenuShared().ReopenSystemMenu = true;
+                transport.ReopenSystemMenu.store(true, std::memory_order_release);
             }
         }
         if (mDirectQuitToCaution) {
@@ -1241,7 +1255,7 @@ class AlbwRuntimeHooks {
                     mDirectQuitPendingReopen = false;
                     // Reopen our opaque System menu immediately on Cancel so
                     // PauseMenu finishes closing behind it with zero HUD leak.
-                    detail::MenuShared().ReopenSystemMenu = true;
+                    transport.ReopenSystemMenu.store(true, std::memory_order_release);
                     saveCaller();
                     InvokeGuestHelper(state, nextPc, mBuild->UiMgrClosePauseMenuPc,
                                       MenuActionStep::AfterClosePauseMenu, uiMgr);
@@ -1257,9 +1271,9 @@ class AlbwRuntimeHooks {
         //     ambient SE muted via SoundMgr::enterItemMenu / exitItemMenu.
         //     OpenQuitConfirm handles its own same-frame unpause + unduck chain.
         const bool isQuitConfirmAction =
-            shared.Action.Pending && shared.Action.Kind == AlbwMenuActionKind::OpenQuitConfirm;
+            mPendingGuestAction.Pending && mPendingGuestAction.Kind == AlbwMenuActionKind::OpenQuitConfirm;
         if (!isQuitConfirmAction) {
-            if (mNativeWorldPaused && !shared.WantWorldPause) {
+            if (mNativeWorldPaused && !hostMenu.WantWorldPause) {
                 mNativeWorldPaused = false;
                 uint32_t gm = 0U;
                 uint32_t sm = 0U;
@@ -1271,7 +1285,7 @@ class AlbwRuntimeHooks {
                                       MenuActionStep::AfterExitWorldPauseGame, gm, 0U);
                     return true;
                 }
-            } else if (shared.WantWorldPause && !mNativeWorldPaused && !mDirectQuitToCaution) {
+            } else if (hostMenu.WantWorldPause && !mNativeWorldPaused && !mDirectQuitToCaution) {
                 uint8_t openA = 1U;
                 uint8_t openB = 1U;
                 uint32_t gm = 0U;
@@ -1306,15 +1320,15 @@ class AlbwRuntimeHooks {
         //    once the player has equipped an item via our native Items menu, or
         //    auto-sync the dungeon minimap back to Link's current floor once the
         //    full map menu is closed.
-        if (!shared.Action.Pending) {
-            if (!shared.Menu.Open || shared.Menu.Tab != AlbwMenuTab::Map) {
+        if (!mPendingGuestAction.Pending) {
+            if (!hostMenu.MenuOpen || hostMenu.MenuTab != AlbwMenuTab::Map) {
                 mOpenWarpDeferFrames = 0U;
                 mOpenWarpRetryCount = 0U;
             }
-            if (!shared.Menu.Open && !mDirectQuitToCaution &&
+            if (!hostMenu.MenuOpen && !mDirectQuitToCaution &&
                 mBuild->MainSystemChangeStatePc != 0U && mBuild->EventFlagMgrStaticPtr != 0U &&
-                shared.Snapshot.PlayerValid &&
-                (shared.Snapshot.SlotY != AlbwInv::kNone || shared.Snapshot.SlotX != AlbwInv::kNone)) {
+                mGuestSnapshot.PlayerValid &&
+                (mGuestSnapshot.SlotY != AlbwInv::kNone || mGuestSnapshot.SlotX != AlbwInv::kNone)) {
                 uint32_t mainSysTut = 0U;
                 uint8_t msStep = 0U;
                 if (ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSysTut) &&
@@ -1339,11 +1353,11 @@ class AlbwRuntimeHooks {
                     return true;
                 }
             }
-            if (shared.Menu.Open || !AlbwIsDungeon(shared.Snapshot.World)) {
+            if (hostMenu.MenuOpen || !AlbwIsDungeon(mGuestSnapshot.World)) {
                 mLastDungeonResetObj = 0U;
                 return branchOrig();
             }
-            if (!shared.Menu.CloseToMinimap && !mDirectQuitToCaution &&
+            if (!hostMenu.CloseToMinimap && !mDirectQuitToCaution &&
                 mBuild->DungeonMapVtable != 0U && mBuild->DungeonMapResetToPlayerFloorPc != 0U) {
                 uint32_t mainSys = 0U;
                 if (ReadU32(memory, uiMgr + kUiMgrMainSystemOffset, mainSys) && IsValidHeapPtr(mainSys)) {
@@ -1384,8 +1398,9 @@ class AlbwRuntimeHooks {
             }
             return branchOrig();
         }
-        const AlbwMenuActionRequest req = shared.Action;
-        shared.Action = {};
+        const AlbwMenuActionRequest req = mPendingGuestAction;
+        mPendingGuestAction = {};
+        const auto finishAction = [&]() noexcept { transport.MarkActionDone(req.Seq); };
 
         uint32_t mainSys = 0U;
         uint32_t fieldMap = 0U;
@@ -1398,6 +1413,7 @@ class AlbwRuntimeHooks {
             ReadU32(memory, fieldMap, fieldMapVt) && fieldMapVt == mBuild->FieldMapVtable;
 
         if (req.Kind == AlbwMenuActionKind::ZoomInAt) {
+            finishAction();
             uint8_t zoomCur = 0xFFU;
             if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
                 zoomCur != kFieldMapZoomOutState) {
@@ -1405,11 +1421,11 @@ class AlbwRuntimeHooks {
             }
             float panX = 0.0F;
             float panY = 0.0F;
-            if (req.PinColor == 99U && shared.Snapshot.PlayerValid &&
-                std::isfinite(shared.Snapshot.PosX) && std::isfinite(shared.Snapshot.PosZ)) {
-                panX = std::clamp(shared.Snapshot.PosX * -kFieldMapWorldToPanScale,
+            if (req.PinColor == 99U && mGuestSnapshot.PlayerValid &&
+                std::isfinite(mGuestSnapshot.PosX) && std::isfinite(mGuestSnapshot.PosZ)) {
+                panX = std::clamp(mGuestSnapshot.PosX * -kFieldMapWorldToPanScale,
                                   -kFieldMapPanLimit, kFieldMapPanLimit);
-                panY = std::clamp(shared.Snapshot.PosZ * kFieldMapWorldToPanScale,
+                panY = std::clamp(mGuestSnapshot.PosZ * kFieldMapWorldToPanScale,
                                   -kFieldMapPanLimit, kFieldMapPanLimit);
             } else {
                 const float cx = req.ScreenX - 160.0F;
@@ -1439,6 +1455,7 @@ class AlbwRuntimeHooks {
         }
 
         if (req.Kind == AlbwMenuActionKind::ZoomOut) {
+            finishAction();
             uint8_t zoomCur = 0xFFU;
             if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
                 zoomCur != kFieldMapZoomedState) {
@@ -1455,6 +1472,7 @@ class AlbwRuntimeHooks {
         }
 
         if (req.Kind == AlbwMenuActionKind::PlacePinAt) {
+            finishAction();
             uint8_t zoomCur = 0xFFU;
             if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, zoomCur) ||
                 (zoomCur != kFieldMapZoomOutState && zoomCur != kFieldMapZoomedState)) {
@@ -1500,7 +1518,8 @@ class AlbwRuntimeHooks {
             if (!hasMainSys) {
                 mOpenWarpDeferFrames = 0U;
                 mOpenWarpRetryCount = 0U;
-                shared.WarpRejected = true;
+                transport.WarpRejected.store(true, std::memory_order_release);
+                finishAction();
                 return branchOrig();
             }
             // 1. Wait if GameMgr world-pause is still releasing (e.g. fast tab
@@ -1512,11 +1531,12 @@ class AlbwRuntimeHooks {
                 ReadU8(memory, gm + kGameMgrPausedOffset, gmPaused) && gmPaused != 0U) {
                 if (mOpenWarpDeferFrames < kOpenWarpMaxDeferFrames) {
                     ++mOpenWarpDeferFrames;
-                    shared.Action = req;
+                    mPendingGuestAction = req;
                 } else {
                     mOpenWarpDeferFrames = 0U;
                     mOpenWarpRetryCount = 0U;
-                    shared.WarpRejected = true;
+                    transport.WarpRejected.store(true, std::memory_order_release);
+                    finishAction();
                 }
                 return branchOrig();
             }
@@ -1531,11 +1551,12 @@ class AlbwRuntimeHooks {
                     if (mOpenWarpDeferFrames >= kOpenWarpMaxDeferFrames) {
                         mOpenWarpDeferFrames = 0U;
                         mOpenWarpRetryCount = 0U;
-                        shared.WarpRejected = true;
+                        transport.WarpRejected.store(true, std::memory_order_release);
+                        finishAction();
                         return branchOrig();
                     }
                     ++mOpenWarpDeferFrames;
-                    shared.Action = req;
+                    mPendingGuestAction = req;
                     if (zoomCur == kFieldMapZoomedState && mBuild->FieldMapChangeStatePc != 0U) {
                         (void)WriteHostU8(memory, fieldMap + kFieldMapDragFlagOffset, 0U);
                         saveCaller();
@@ -1557,22 +1578,25 @@ class AlbwRuntimeHooks {
                 if (msCur == kMainSystemStateWarp) {
                     mOpenWarpDeferFrames = 0U;
                     mOpenWarpRetryCount = 0U;
+                    finishAction();
                     return branchOrig();
                 }
                 if (msCur != 0U) {
                     if (mOpenWarpDeferFrames < kOpenWarpMaxDeferFrames) {
                         ++mOpenWarpDeferFrames;
-                        shared.Action = req;
+                        mPendingGuestAction = req;
                     } else {
                         mOpenWarpDeferFrames = 0U;
                         mOpenWarpRetryCount = 0U;
-                        shared.WarpRejected = true;
+                        transport.WarpRejected.store(true, std::memory_order_release);
+                        finishAction();
                     }
                     return branchOrig();
                 }
             }
             saveCaller();
             mMenuActionSaved.MainSystem = mainSys;
+            mMenuActionSaved.ActionSeq = req.Seq;
             InvokeGuestHelper(state, nextPc, mBuild->UiMgrCanOpenWarpPc,
                               MenuActionStep::AfterCanOpenWarp, uiMgr);
             return true;
@@ -1581,6 +1605,7 @@ class AlbwRuntimeHooks {
         if (req.Kind == AlbwMenuActionKind::ClosePinMenu ||
             req.Kind == AlbwMenuActionKind::SetPinColor ||
             req.Kind == AlbwMenuActionKind::DeletePin) {
+            finishAction();
             uint32_t pinMenu = 0U;
             uint8_t cur = 0U;
             uint8_t nxt = 0U;
@@ -1612,6 +1637,7 @@ class AlbwRuntimeHooks {
         }
 
         if (req.Kind == AlbwMenuActionKind::OpenKinstaMap) {
+            finishAction();
             uint8_t fmCur = 0xFFU;
             uint8_t msStep = 0xFFU;
             if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, fmCur) ||
@@ -1644,6 +1670,7 @@ class AlbwRuntimeHooks {
         }
 
         if (req.Kind == AlbwMenuActionKind::CloseKinstaMap) {
+            finishAction();
             uint8_t fmCur = 0xFFU;
             if (!hasFieldMap || !ReadU8(memory, fieldMap + kFieldMapZoomCurOffset, fmCur) ||
                 (fmCur != kFieldMapStartKinstaState && fmCur != kFieldMapKinstaState)) {
@@ -1659,6 +1686,7 @@ class AlbwRuntimeHooks {
         }
 
         if (req.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip) {
+            finishAction();
             uint32_t skipBtn = 0U;
             uint8_t skipCur = 0xFFU;
             if (mBuild->SkipBtnChangeStatePc == 0U ||
@@ -1676,6 +1704,7 @@ class AlbwRuntimeHooks {
         }
 
         if (req.Kind == AlbwMenuActionKind::OpenQuitConfirm) {
+            finishAction();
             uint8_t openA = 1U;
             uint8_t openB = 1U;
             if (!ReadU8(memory, pauseMenu + kPauseMenuOpenAOffset, openA) ||
@@ -1702,6 +1731,7 @@ class AlbwRuntimeHooks {
             return true;
         }
 
+        finishAction();
         return branchOrig();
     }
 
@@ -1771,16 +1801,19 @@ class AlbwRuntimeHooks {
             return true;
 
         case MenuActionStep::AfterCanOpenWarp: {
-            AlbwMenuShared& shared = detail::MenuShared();
+            AlbwMenuTransport& transport = detail::MenuTransport();
+            const AlbwHostMenuMirror hostMenu = transport.LoadHostMenu();
             if (state.r[0] == 0U) {
-                if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map &&
+                if (hostMenu.MenuOpen && hostMenu.MenuTab == AlbwMenuTab::Map &&
                     mOpenWarpRetryCount < kOpenWarpMaxRetryFrames) {
                     ++mOpenWarpRetryCount;
-                    shared.Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+                    mPendingGuestAction = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U, true,
+                                           mMenuActionSaved.ActionSeq};
                 } else {
                     mOpenWarpDeferFrames = 0U;
                     mOpenWarpRetryCount = 0U;
-                    shared.WarpRejected = true;
+                    transport.WarpRejected.store(true, std::memory_order_release);
+                    transport.MarkActionDone(mMenuActionSaved.ActionSeq);
                 }
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
@@ -1790,7 +1823,8 @@ class AlbwRuntimeHooks {
                 !IsValidHeapPtr(playerMgr)) {
                 mOpenWarpDeferFrames = 0U;
                 mOpenWarpRetryCount = 0U;
-                shared.WarpRejected = true;
+                transport.WarpRejected.store(true, std::memory_order_release);
+                transport.MarkActionDone(mMenuActionSaved.ActionSeq);
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
@@ -1800,22 +1834,26 @@ class AlbwRuntimeHooks {
         }
 
         case MenuActionStep::AfterWarpIsAllowed: {
-            AlbwMenuShared& shared = detail::MenuShared();
+            AlbwMenuTransport& transport = detail::MenuTransport();
+            const AlbwHostMenuMirror hostMenu = transport.LoadHostMenu();
             if (state.r[0] == 0U) {
-                if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map &&
+                if (hostMenu.MenuOpen && hostMenu.MenuTab == AlbwMenuTab::Map &&
                     mOpenWarpRetryCount < kOpenWarpMaxRetryFrames) {
                     ++mOpenWarpRetryCount;
-                    shared.Action = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U};
+                    mPendingGuestAction = {true, AlbwMenuActionKind::OpenWarp, 0.0F, 0.0F, 0U, true,
+                                           mMenuActionSaved.ActionSeq};
                 } else {
                     mOpenWarpDeferFrames = 0U;
                     mOpenWarpRetryCount = 0U;
-                    shared.WarpRejected = true;
+                    transport.WarpRejected.store(true, std::memory_order_release);
+                    transport.MarkActionDone(mMenuActionSaved.ActionSeq);
                 }
                 RestoreMenuActionAndBranchOrig(state, nextPc);
                 return true;
             }
             mOpenWarpDeferFrames = 0U;
             mOpenWarpRetryCount = 0U;
+            transport.MarkActionDone(mMenuActionSaved.ActionSeq);
             ++mStats.DirectMenuActions;
             InvokeGuestHelper(state, nextPc, mBuild->MainSystemChangeStatePc,
                               MenuActionStep::AfterOpenWarpStateChange,
@@ -2263,14 +2301,28 @@ class AlbwRuntimeHooks {
 
     template <typename Memory>
     void SyncNativeMenu(Memory& memory, bool playerCtxValid, const PlayerContext& ctx,
-                        AlbwMenuShared& shared) const noexcept {
+                        AlbwMenuTransport& transport) noexcept {
         AlbwGuestSnapshot snapshot{};
-        ++shared.Serial;
+        const AlbwHostMenuMirror hostMenu = transport.LoadHostMenu();
+        AlbwSlotRequest incomingSlot{};
+        while (transport.PopSlotRequest(incomingSlot)) {
+            if (mActiveSlotRequest.Pending && mActiveSlotRequest.Seq != 0U) {
+                transport.MarkSlotRequestDone(mActiveSlotRequest.Seq);
+            }
+            mActiveSlotRequest = incomingSlot;
+        }
+        const auto clearSlotRequest = [&]() noexcept {
+            if (mActiveSlotRequest.Pending) {
+                transport.MarkSlotRequestDone(mActiveSlotRequest.Seq);
+                mActiveSlotRequest = {};
+            }
+        };
         if (!playerCtxValid) {
             ReadCutsceneSkipState(memory, snapshot);
-            shared.Snapshot = snapshot;
-            shared.Request = {};
-            PublishDiagnosticMarkers(snapshot, shared);
+            mGuestSnapshot = snapshot;
+            clearSlotRequest();
+            transport.PublishSnapshot(snapshot);
+            PublishDiagnosticMarkers(snapshot, hostMenu);
             return;
         }
         const uint32_t slotY = ctx.PlayerData + kPlayerDataSlotRecordsOffset + kSlotRecordSize;
@@ -2349,9 +2401,10 @@ class AlbwRuntimeHooks {
             ok = ok && ReadU32(memory, ctx.PlayerData + kPlayerDataPositionOffset + i * 4U, position[i]);
         }
         if (!ok) {
-            shared.Snapshot = {};
-            shared.Request = {};
-            PublishDiagnosticMarkers(shared.Snapshot, shared);
+            mGuestSnapshot = {};
+            clearSlotRequest();
+            transport.PublishSnapshot(mGuestSnapshot);
+            PublishDiagnosticMarkers(mGuestSnapshot, hostMenu);
             return;
         }
         snapshot.PosX = std::bit_cast<float>(position[0]);
@@ -2373,8 +2426,8 @@ class AlbwRuntimeHooks {
             }
         }
 
-        AlbwSlotRequest& request = shared.Request;
-        if (request.Pending && !mNativeWorldPaused && !shared.WantWorldPause) {
+        AlbwSlotRequest& request = mActiveSlotRequest;
+        if (request.Pending && !mNativeWorldPaused && !hostMenu.WantWorldPause) {
             const auto valid = [&snapshot](uint8_t item) noexcept {
                 return item == AlbwInv::kNone || (AlbwInv::Assignable(item) && snapshot.Owns(item));
             };
@@ -2383,7 +2436,7 @@ class AlbwRuntimeHooks {
             if (settled || !valid(request.Y) || !valid(request.X) ||
                 (request.X != AlbwInv::kNone && !snapshot.XUnlocked()) ||
                 ++request.Attempts > kSlotRequestMaxAttempts) {
-                request = {};
+                clearSlotRequest();
             } else if (ReadS16(memory, ctx.PlayerAction + kPlayerActionIdOffset, actionId) &&
                        !ActionBlocksSlotRequest(actionId)) {
                 // The game's own request: {request = item, allowSwap = 0,
@@ -2404,9 +2457,10 @@ class AlbwRuntimeHooks {
         }
         ReadPinMenuState(memory, snapshot);
         ReadUiNavigationState(memory, snapshot);
-        UpdateZoomedFieldMapFollow(memory, snapshot, shared);
-        shared.Snapshot = snapshot;
-        PublishDiagnosticMarkers(snapshot, shared);
+        UpdateZoomedFieldMapFollow(memory, snapshot, hostMenu);
+        mGuestSnapshot = snapshot;
+        transport.PublishSnapshot(snapshot);
+        PublishDiagnosticMarkers(snapshot, hostMenu);
     }
 
     template <typename Memory>
@@ -3075,8 +3129,8 @@ class AlbwRuntimeHooks {
 
     template <typename Memory>
     void UpdateZoomedFieldMapFollow(Memory& memory, AlbwGuestSnapshot& snapshot,
-                                    const AlbwMenuShared& shared) const noexcept {
-        if (shared.Menu.Open || !snapshot.InGameplay() || !AlbwIsOverworld(snapshot.World) ||
+                                    const AlbwHostMenuMirror& hostMenu) const noexcept {
+        if (hostMenu.MenuOpen || !snapshot.InGameplay() || !AlbwIsOverworld(snapshot.World) ||
             !std::isfinite(snapshot.PosX) || !std::isfinite(snapshot.PosZ) ||
             mBuild->UiMgrStaticPtr == 0U || mBuild->FieldMapVtable == 0U) {
             return;
@@ -3171,17 +3225,17 @@ class AlbwRuntimeHooks {
             return false;
         }
         const uint32_t fieldMap = state.r[4];
-        const AlbwMenuShared& shared = detail::MenuShared();
+        const AlbwHostMenuMirror hostMenu = detail::MenuTransport().LoadHostMenu();
         if (!IsNonMainGameTask(memory) && IsValidHeapPtr(fieldMap)) {
             uint32_t vtable = 0U;
             if (ReadU32(memory, fieldMap, vtable) && vtable == mBuild->FieldMapVtable) {
-                if (!shared.Snapshot.WarpActive) {
+                if (!mGuestSnapshot.WarpActive) {
                     ApplyFieldMapScopeInsetTo(memory, fieldMap);
                 }
                 uint32_t stageMgr = 0U;
                 uint8_t worldRaw = 0xFFU;
                 PlayerContext ctx{};
-                if (!shared.Menu.Open &&
+                if (!hostMenu.MenuOpen &&
                     ReadU32(memory, mBuild->StageMgrStaticPtr, stageMgr) && IsValidHeapPtr(stageMgr) &&
                     ReadU8(memory, stageMgr + kStageMgrWorldOffset, worldRaw) &&
                     AlbwIsOverworld(static_cast<int8_t>(worldRaw)) &&
@@ -4955,8 +5009,12 @@ class AlbwRuntimeHooks {
     int16_t mPrevActionId = 0;
 public:
     [[nodiscard]] const char* CurrentStageName() const noexcept {
-        const uint32_t idx = mPublishedStageNameSlot.load(std::memory_order_acquire);
-        return mStageNameSlots[idx].data();
+        thread_local AlbwStageNameSnapshot sReadBuf{};
+        if (!mStageNameChannel.TryRead(sReadBuf)) {
+            sReadBuf.Name[0] = '\0';
+        }
+        sReadBuf.Name.back() = '\0';
+        return sReadBuf.Name.data();
     }
 
     [[nodiscard]] const char* CurrentModeMarker() const noexcept {
@@ -4976,32 +5034,28 @@ public:
     }
 
 private:
-    static constexpr uint32_t kStageNameRingSlots = 8U;
-
     void PublishDiagnosticMarkers(const AlbwGuestSnapshot& snapshot,
-                                  const AlbwMenuShared& shared) const noexcept {
-        std::array<char, 48> name{};
+                                  const AlbwHostMenuMirror& hostMenu) const noexcept {
+        AlbwStageNameSnapshot stage{};
         if (!snapshot.PlayerValid) {
-            std::snprintf(name.data(), name.size(), "TitleOrFileSelect");
+            std::snprintf(stage.Name.data(), stage.Name.size(), "TitleOrFileSelect");
         } else if (snapshot.World == 0) {
-            std::snprintf(name.data(), name.size(), "FieldLight_A%d", snapshot.Area);
+            std::snprintf(stage.Name.data(), stage.Name.size(), "FieldLight_A%d", snapshot.Area);
         } else if (snapshot.World == 1) {
-            std::snprintf(name.data(), name.size(), "FieldDark_A%d", snapshot.Area);
+            std::snprintf(stage.Name.data(), stage.Name.size(), "FieldDark_A%d", snapshot.Area);
         } else if (AlbwIsDungeon(snapshot.World)) {
-            std::snprintf(name.data(), name.size(), "DungeonW%d_A%d",
+            std::snprintf(stage.Name.data(), stage.Name.size(), "DungeonW%d_A%d",
                           static_cast<int>(snapshot.World), snapshot.Area);
         } else if (snapshot.World >= 0) {
-            std::snprintf(name.data(), name.size(), "IndoorW%d_A%d",
+            std::snprintf(stage.Name.data(), stage.Name.size(), "IndoorW%d_A%d",
                           static_cast<int>(snapshot.World), snapshot.Area);
         } else {
-            std::snprintf(name.data(), name.size(), "Gameplay");
+            std::snprintf(stage.Name.data(), stage.Name.size(), "Gameplay");
         }
-        const uint32_t cur = mPublishedStageNameSlot.load(std::memory_order_relaxed);
-        if (std::strncmp(mStageNameSlots[cur].data(), name.data(), mStageNameSlots[cur].size()) != 0) {
-            const uint32_t next = (cur + 1U) % kStageNameRingSlots;
-            mStageNameSlots[next] = name;
-            mStageNameSlots[next].back() = '\0';
-            mPublishedStageNameSlot.store(next, std::memory_order_release);
+        stage.Name.back() = '\0';
+        if (std::strncmp(mLastPublishedStageName.data(), stage.Name.data(), stage.Name.size()) != 0) {
+            mLastPublishedStageName = stage.Name;
+            (void)mStageNameChannel.Publish(stage);
         }
         uint8_t mode = 2U;
         if (!snapshot.PlayerValid || snapshot.World == 8 || snapshot.World == 38) {
@@ -5010,9 +5064,9 @@ private:
             mode = 3U;
         } else if (snapshot.PinMenuOpen) {
             mode = 6U;
-        } else if (shared.Menu.Open && shared.Menu.Tab == AlbwMenuTab::Map) {
+        } else if (hostMenu.MenuOpen && hostMenu.MenuTab == AlbwMenuTab::Map) {
             mode = 5U;
-        } else if (shared.Menu.Open || snapshot.PauseMenuActive) {
+        } else if (hostMenu.MenuOpen || snapshot.PauseMenuActive) {
             mode = 4U;
         }
         mPublishedMode.store(mode, std::memory_order_relaxed);
@@ -5023,8 +5077,11 @@ private:
     uint32_t mFieldMapBaseCalcPc = 0U;
     bool mHeartbeatActive = false;
     uint32_t mHeartbeatTick = 0U;
-    mutable std::array<std::array<char, 48>, kStageNameRingSlots> mStageNameSlots{};
-    mutable std::atomic<uint32_t> mPublishedStageNameSlot{0U};
+    AlbwGuestSnapshot mGuestSnapshot{};
+    AlbwMenuActionRequest mPendingGuestAction{};
+    AlbwSlotRequest mActiveSlotRequest{};
+    mutable StarboardCtr::DoubleBufferedSnapshotChannel<AlbwStageNameSnapshot> mStageNameChannel{};
+    mutable std::array<char, 48> mLastPublishedStageName{};
     mutable std::atomic<uint8_t> mPublishedMode{0U};
 };
 
