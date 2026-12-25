@@ -867,8 +867,9 @@ constexpr void AlbwLeaveMapTab(AlbwMenuState& menu) noexcept {
     if (!dead && !menu.Open && !input.HideHud &&
         (minimapOnlyNow || menu.CloseToMinimap ||
          (AlbwKinstaTutorialOverlayVisible(shared) && !snapshot.KinstaMapOpen))) {
-        // Clear bottom-left circular minimap / Maiamai tutorial prompt pill and
-        // FPS pill so host status toasts sit cleanly along the bottom edge.
+        // Clear bottom-left circular minimap / Maiamai tutorial prompt pill so
+        // host status toasts sit cleanly beside it while keeping the FPS pill
+        // in its normal bottom-left corner (BottomLeftFpsAvoidWidth stays 0).
         result.BottomLeftAvoidWidth = 238.0F;
     }
 

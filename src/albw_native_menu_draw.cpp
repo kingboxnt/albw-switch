@@ -1296,12 +1296,9 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                             cy - flySz.H * 0.5F, palette.BarText, tr.FlyHere);
             } else {
                 const auto aText = canvas.MeasureText(TitleOverlayFont::Title, textSz, tr.SelectWeatherVane);
-                const auto bText = canvas.MeasureText(TitleOverlayFont::Title, textSz, warpCancelLabel);
                 const float padX = 20.0F * s;
-                const float itemGap = 24.0F * s;
                 const float aItemW = glyphSz * 2.0F + 12.0F * s + aText.W;
-                const float bItemW = glyphSz + 8.0F * s + bText.W;
-                const float bannerW = std::min(panel.W - 36.0F * s, padX * 2.0F + aItemW + itemGap + bItemW);
+                const float bannerW = std::min(panel.W - 36.0F * s, padX * 2.0F + aItemW);
                 const StarboardCtr::TitleOverlayRect banner{
                     std::round(bannerCx - bannerW * 0.5F), std::round(bannerY), std::round(bannerW),
                     std::round(bannerH)};
@@ -1317,11 +1314,6 @@ void DrawMenu(StarboardCtr::TitleOverlayCanvas& canvas, const AlbwMenuShared& sh
                 cxCur += glyphSz + 8.0F * s;
                 canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - aText.H * 0.5F,
                             palette.Text, tr.SelectWeatherVane);
-                cxCur += aText.W + itemGap;
-                canvas.ButtonGlyph(B::B, cxCur + glyphSz * 0.5F, cy, glyphSz * 0.92F);
-                cxCur += glyphSz + 8.0F * s;
-                canvas.Text(TitleOverlayFont::Title, textSz, cxCur, cy - bText.H * 0.5F,
-                            palette.TextSoft, warpCancelLabel);
             }
         } else if (!AlbwIsDungeon(shared.Snapshot.World)) {
             const float leftW = layout.MapRect.X - panel.X - 24.0F * s;

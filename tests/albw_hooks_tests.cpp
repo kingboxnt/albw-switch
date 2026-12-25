@@ -7984,6 +7984,32 @@ int main() {
                     "WarpActive leaves N_BtnScope_00 untouched for Fast Travel OutBtnScope animation");
         }
 
+        // Wave 4 checks: dungeon map top/bottom scroll bounds match overworld
+        // scroll [0..250, 2..206] (avoiding 6px top border clip above dungeon
+        // names), and bottom-left minimap avoids host status toasts without
+        // shifting the FPS counter (BottomLeftFpsAvoidWidth == 0).
+        {
+            const AlbwMapCrop dungeonCrop = AlbwMapTabCropFor(9);
+            Require(ApproxEqual(dungeonCrop.Left, 0.0F) && ApproxEqual(dungeonCrop.Top, 2.0F) &&
+                        ApproxEqual(dungeonCrop.Right, 250.0F) && ApproxEqual(dungeonCrop.Bottom, 204.0F),
+                    "Dungeon Full Map crop must preserve full top scroll border [0..250, 2..204]");
+
+            AlbwMenuShared fpsShared{};
+            fpsShared.Snapshot.PlayerValid = true;
+            fpsShared.Snapshot.World = 0;
+            fpsShared.Snapshot.Hp = 12U;
+            fpsShared.Snapshot.MaxHp = 12U;
+            fpsShared.Menu.MinimapEnabled = true;
+            StarboardCtr::TitleOverlayInput fpsInput{};
+            fpsInput.Seconds = 5.0;
+            fpsInput.LowerHudPresent = true;
+            const auto fpsResult = AlbwMenuHandleInputImpl(fpsShared, fpsInput);
+            Require(ApproxEqual(fpsResult.BottomLeftAvoidWidth, 238.0F),
+                    "Gameplay minimap must still clear host bottom-left toasts by 238px");
+            Require(ApproxEqual(fpsResult.BottomLeftFpsAvoidWidth, 0.0F),
+                    "Gameplay minimap must keep BottomLeftFpsAvoidWidth at 0 so FPS pill stays in its normal corner");
+        }
+
         liveShared = {};
     }
 

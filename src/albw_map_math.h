@@ -32,7 +32,7 @@ inline constexpr uint16_t kAlbwMapPageRight = 233U;
 inline constexpr uint16_t kAlbwMapPageBottom = 191U;
 
 inline constexpr uint16_t kAlbwDungeonMapPageLeft = 0U;
-inline constexpr uint16_t kAlbwDungeonMapPageTop = 8U;
+inline constexpr uint16_t kAlbwDungeonMapPageTop = 2U;
 inline constexpr uint16_t kAlbwDungeonMapPageRight = 250U;
 inline constexpr uint16_t kAlbwDungeonMapPageBottom = 204U;
 
