@@ -1477,6 +1477,338 @@ void TestCameraZoomAndAutoReset() {
                         "Mid-pan timer restart + target jump preempts mBorderPan cleanly with zero teleport");
             }
 
+            // Regression: FieldLight_A26 Weather Vane / Gulley scripted dialogue zoom-in &
+            // zoom-out with simultaneous camPos, camAt, and fovyDeg changes across the 32x32
+            // zone border clamp at Very Far (0.70x) and Far (0.84x):
+            //   A: Timed 60f dialogue zoom-in & zoom-out (9.0 -> 11.5, dist 24.8 -> 12.3, fovy 24 -> 20)
+            //      is strictly monotonic with zero reversal, zero velocity-halving kink, zero stall,
+            //      zero 12x snap, and zero sky-blue void on every frame.
+            //   B: Timed 60f dialogue zoom crossing clamped center (17.5 -> 10.5) has zero initial
+            //      wrong-way reversal on zoom-in and monotonic return on zoom-out.
+            //   C: Timed small-XZ zoom (lenSq < 4.0) and lagging-camAt + rem=0/1 settle zoom-out
+            //      advance smoothly with zero stall-dead -> 12x snap jump.
+            //   D: Timerless scripted dialogue zoom-in & zoom-out (no 0x10C/0x110 timer, including
+            //      angled talk cam) stays smooth, monotonic on zoom-out, and zero-void.
+            //   E: Unclamped open-field dialogue zoom (center of 64x64 A15) leaves camAt untouched.
+            {
+                struct ZoomCamOut {
+                    float PosX = 0.0F, PosY = 0.0F, PosZ = 0.0F;
+                    float AtX = 0.0F, AtY = 0.0F, AtZ = 0.0F;
+                    float FovyDeg = 24.0F;
+                    float DistScale = 1.0F;
+                };
+                auto smoothStep = [](float t) -> float {
+                    const float c = std::clamp(t, 0.0F, 1.0F);
+                    return c * c * (3.0F - 2.0F * c);
+                };
+                auto checkNoA26Void = [&](const ZoomCamOut& c, const char* label) {
+                    const float fx = c.AtX - c.PosX;
+                    const float fy = c.AtY - c.PosY;
+                    const float fz = c.AtZ - c.PosZ;
+                    const float fLen = std::sqrt(fx * fx + fy * fy + fz * fz);
+                    const float fux = fx / fLen, fuy = fy / fLen, fuz = fz / fLen;
+                    const float rxRaw = -fuz, rzRaw = fux;
+                    const float rLen = std::hypot(rxRaw, rzRaw);
+                    const float rux = rxRaw / rLen, ruz = rzRaw / rLen;
+                    const float uux = -ruz * fuy;
+                    const float uuy = ruz * fux - rux * fuz;
+                    const float uuz = rux * fuy;
+                    const float tanHalfY =
+                        std::tan(c.FovyDeg * 0.5F * 3.14159265F / 180.0F) * c.DistScale;
+                    const float tanHalfX = tanHalfY * (16.0F / 9.0F);
+                    float minX = 1.0e9F, maxX = -1.0e9F, minZ = 1.0e9F, maxZ = -1.0e9F;
+                    for (float planeY : std::array<float, 3>{c.AtY, 2.82F, c.AtY + 0.15F}) {
+                        for (float sx : std::array<float, 2>{-1.0F, 1.0F}) {
+                            for (float sy : std::array<float, 2>{-1.0F, 1.0F}) {
+                                const float dx = fux + sx * tanHalfX * rux + sy * tanHalfY * uux;
+                                const float dy = fuy + sy * tanHalfY * uuy;
+                                const float dz = fuz + sx * tanHalfX * ruz + sy * tanHalfY * uuz;
+                                if (dy < -1.0e-4F) {
+                                    const float t = (planeY - c.PosY) / dy;
+                                    minX = std::min(minX, c.PosX + t * dx);
+                                    maxX = std::max(maxX, c.PosX + t * dx);
+                                    minZ = std::min(minZ, c.PosZ + t * dz);
+                                    maxZ = std::max(maxZ, c.PosZ + t * dz);
+                                }
+                            }
+                        }
+                    }
+                    Require(minX >= -0.05F && maxX <= 32.05F && minZ >= 31.95F && maxZ <= 64.05F, label);
+                };
+
+                auto runStep = [&](AlbwRuntimeHooks& h, const AlbwRuntimeConfig& cfg,
+                                   float px, float py, float pz,
+                                   float ax, float ay, float az, float fovyDeg) -> ZoomCamOut {
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraFovyDegOffset,
+                                   fovyDeg);
+                    sim.SetCameraVectors(px, py, pz, ax, ay, az);
+                    FakeState st{};
+                    st.r[0] = SyntheticAlbw::kLookAtCamera;
+                    st.r[14] = sim.Build.GameCameraUpdateLookAtRetLr;
+                    uint32_t next = 0U;
+                    Require(h.ExecuteHook(AlbwRuntimeHooks::kCameraZoomHookPc, st, sim.Mem, &next),
+                            "A26 dialogue zoom camera hook executes");
+                    ZoomCamOut out{};
+                    out.PosX = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtPosOffset + 0U);
+                    out.PosY = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtPosOffset + 4U);
+                    out.PosZ = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtPosOffset + 8U);
+                    out.AtX = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 0U);
+                    out.AtY = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 4U);
+                    out.AtZ = sim.Mem.GetF32(SyntheticAlbw::kLookAtCamera + AlbwRuntimeHooks::kLookAtAtOffset + 8U);
+                    out.FovyDeg = fovyDeg;
+                    out.DistScale = h.SmoothDistScale();
+                    h.Update(sim.Mem, cfg);
+                    return out;
+                };
+
+                // A & B: Timed 60f dialogue zoom-in & zoom-out at Very Far (0.70x) and Far (0.84x).
+                struct TimedZoomScenario {
+                    uint8_t DistIdx;
+                    float StartX;
+                    float EndX;
+                    int TotalFrames;
+                    bool LagAt;
+                    bool UseSettle;
+                };
+                const std::array<TimedZoomScenario, 5> kTimedScenarios{{
+                    {4U, 9.0F, 11.5F, 60, false, false},  // A1: Very Far standard Weather Vane zoom
+                    {3U, 9.0F, 11.5F, 60, false, false},  // A2: Far standard Weather Vane zoom
+                    {4U, 17.5F, 10.5F, 60, false, false}, // B:  Very Far crossing clamped center 16.0
+                    {4U, 9.0F, 9.8F, 48, false, false},   // C1: Very Far small XZ translation (lenSq < 4)
+                    {4U, 8.0F, 12.0F, 36, true, true},    // C2: Very Far lagging camAt + rem=0/1 settle
+                }};
+                for (const TimedZoomScenario& sc : kTimedScenarios) {
+                    AlbwRuntimeHooks zHooks;
+                    AlbwRuntimeConfig zCfg{};
+                    zCfg.CameraDistanceIndex = sc.DistIdx;
+                    zCfg.WidescreenFrustumEnabled = true;
+
+                    sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                    sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, sc.StartX);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 3.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 48.0F);
+                    zHooks.Update(sim.Mem, zCfg);
+
+                    // Warm steady normal gameplay in FieldLight_A26.
+                    ZoomCamOut steadyOut{};
+                    for (int i = 0; i < 12; ++i) {
+                        steadyOut = runStep(zHooks, zCfg, sc.StartX, 26.5F, 59.5F,
+                                            sc.StartX, 4.5F, 48.0F, 24.0F);
+                        checkNoA26Void(steadyOut, "A26 steady gameplay stays strictly void-free");
+                    }
+
+                    // Zoom-in into Weather Vane / Gulley dialogue.
+                    sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, sc.EndX);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 4.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 47.0F);
+                    const int nFrames = sc.TotalFrames;
+                    const int extraFrames = sc.UseSettle ? 2 : 1;
+                    std::vector<ZoomCamOut> inFrames;
+                    inFrames.reserve(static_cast<size_t>(nFrames + extraFrames));
+                    ZoomCamOut prev = steadyOut;
+                    float maxInStep = 0.0F;
+                    for (int f = 0; f < nFrames + extraFrames; ++f) {
+                        if (f < nFrames) {
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, nFrames);
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset,
+                                           nFrames - 1 - f);
+                        } else if (sc.UseSettle && f == nFrames) {
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 1);
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 0);
+                        } else {
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset,
+                                           sc.UseSettle ? 1 : nFrames);
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                        }
+                        const float u = smoothStep(std::min(1.0F, static_cast<float>(f) / static_cast<float>(nFrames)));
+                        const float ax = sc.StartX + (sc.EndX - sc.StartX) * u;
+                        const float ay = 4.5F + (4.0F - 4.5F) * u;
+                        const float az = 48.0F + (47.0F - 48.0F) * u;
+                        const float offY = 22.0F + (10.5F - 22.0F) * u;
+                        const float offZ = 11.5F + (6.5F - 11.5F) * u;
+                        const float fov = 24.0F + (20.0F - 24.0F) * u;
+                        const ZoomCamOut cur = runStep(zHooks, zCfg, ax, ay + offY, az + offZ, ax, ay, az, fov);
+                        checkNoA26Void(cur, "A26 dialogue zoom-in stays strictly inside zone bounds");
+                        const float dAtX = cur.AtX - prev.AtX;
+                        // Net motion is West (steadyOut.AtX > sc.EndX): AtX must be monotonically non-increasing!
+                        Require(dAtX <= 2.0e-3F,
+                                "A26 dialogue zoom-in must never reverse direction against net zoom target");
+                        maxInStep = std::max(maxInStep, std::fabs(dAtX));
+                        inFrames.push_back(cur);
+                        prev = cur;
+                    }
+                    Require(std::fabs(inFrames.back().AtX - sc.EndX) < 0.05F && maxInStep < 0.45F,
+                            "A26 dialogue zoom-in lands cleanly on dialogue target with bounded velocity");
+
+                    // Hold dialogue close-up for 10 frames.
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                    for (int h = 0; h < 10; ++h) {
+                        prev = runStep(zHooks, zCfg, sc.EndX, 14.5F, 53.5F, sc.EndX, 4.0F, 47.0F, 20.0F);
+                        checkNoA26Void(prev, "A26 dialogue hold stays void-free");
+                    }
+
+                    // Zoom-out back to normal gameplay.
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, sc.StartX);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 4.5F);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, 48.0F);
+                    std::vector<ZoomCamOut> outFrames;
+                    outFrames.reserve(static_cast<size_t>(nFrames + extraFrames));
+                    float prevStepX = 0.0F;
+                    float maxOutStep = 0.0F;
+                    for (int f = 0; f < nFrames + extraFrames; ++f) {
+                        if (f < nFrames) {
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, nFrames);
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset,
+                                           nFrames - 1 - f);
+                        } else if (sc.UseSettle && f == nFrames) {
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 1);
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 0);
+                        } else {
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset,
+                                           sc.UseSettle ? 1 : nFrames);
+                            sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                        }
+                        const float u = smoothStep(std::min(1.0F, static_cast<float>(f) / static_cast<float>(nFrames)));
+                        const float uAt = (sc.LagAt && f < nFrames) ? std::min(1.0F, u * 0.45F) : u;
+                        const float ax = sc.EndX + (sc.StartX - sc.EndX) * uAt;
+                        const float ay = 4.0F + (4.5F - 4.0F) * u;
+                        const float az = 47.0F + (48.0F - 47.0F) * uAt;
+                        const float offY = 10.5F + (22.0F - 10.5F) * u;
+                        const float offZ = 6.5F + (11.5F - 6.5F) * u;
+                        const float fov = 20.0F + (24.0F - 20.0F) * u;
+                        const ZoomCamOut cur = runStep(zHooks, zCfg, ax, ay + offY, az + offZ, ax, ay, az, fov);
+                        checkNoA26Void(cur, "A26 dialogue zoom-out stays strictly inside zone bounds");
+                        const float dAtX = cur.AtX - prev.AtX;
+                        // Net motion is East (sc.EndX < steadyOut.AtX): AtX must be monotonically non-decreasing!
+                        Require(dAtX >= -2.0e-3F,
+                                "A26 dialogue zoom-out must never reverse direction before hitting border clamp");
+                        // Reject mid/late-pan stall-dead -> snap jump (e.g. 12x jump in clip 2026122520212200).
+                        if (f > nFrames / 2 && dAtX > 0.08F) {
+                            Require(dAtX <= std::max(0.08F, prevStepX * 3.0F),
+                                    "A26 dialogue zoom-out must never stall and snap-jump on late/exit frames");
+                        }
+                        prevStepX = dAtX;
+                        maxOutStep = std::max(maxOutStep, dAtX);
+                        outFrames.push_back(cur);
+                        prev = cur;
+                    }
+                    // Post-dialogue gameplay handoff must land seamlessly on steadyOut with zero snap.
+                    sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                    const ZoomCamOut postZoomOut =
+                        runStep(zHooks, zCfg, sc.StartX, 26.5F, 59.5F, sc.StartX, 4.5F, 48.0F, 24.0F);
+                    Require(std::fabs(postZoomOut.AtX - outFrames.back().AtX) < 0.05F &&
+                                std::fabs(postZoomOut.AtX - steadyOut.AtX) < 0.05F &&
+                                maxOutStep < 0.45F,
+                            "A26 dialogue zoom-out hands off seamlessly to gameplay with zero end snap");
+                }
+
+                // D: Timerless scripted dialogue zoom-in & zoom-out (rem=-1, total=0, including angled talk cam).
+                {
+                    AlbwRuntimeHooks tlHooks;
+                    AlbwRuntimeConfig tlCfg{};
+                    tlCfg.CameraDistanceIndex = 4U; // Very Far
+                    tlCfg.WidescreenFrustumEnabled = true;
+                    sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 26);
+                    sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, 10.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 3.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 48.0F);
+                    tlHooks.Update(sim.Mem, tlCfg);
+
+                    ZoomCamOut steady{};
+                    for (int i = 0; i < 12; ++i) {
+                        steady = runStep(tlHooks, tlCfg, 10.0F, 26.5F, 59.5F, 10.0F, 4.5F, 48.0F, 24.0F);
+                        checkNoA26Void(steady, "timerless A26 steady gameplay is void-free");
+                    }
+                    sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 1);
+                    ZoomCamOut prev = steady;
+                    for (int f = 0; f <= 66; ++f) {
+                        const float u = smoothStep(std::min(1.0F, static_cast<float>(f) / 60.0F));
+                        const float ax = 10.0F + (9.5F - 10.0F) * u;
+                        const float ay = 4.5F + (4.0F - 4.5F) * u;
+                        const float az = 48.0F + (47.0F - 48.0F) * u;
+                        const float offX = 1.8F * u; // angled top-down talk cam (|fx/fz| = 0.28 < 0.35)
+                        const float offY = 22.0F + (11.0F - 22.0F) * u;
+                        const float offZ = 11.5F + (6.5F - 11.5F) * u;
+                        const float fov = 24.0F + (20.0F - 24.0F) * u;
+                        const ZoomCamOut cur = runStep(tlHooks, tlCfg, ax + offX, ay + offY, az + offZ, ax, ay, az, fov);
+                        checkNoA26Void(cur, "timerless angled dialogue zoom-in stays void-free");
+                        Require(cur.AtX <= prev.AtX + 0.015F,
+                                "timerless angled dialogue zoom-in avoids wrong-way East reversal");
+                        prev = cur;
+                    }
+                    // Hold dialogue close-up for 12 frames before zooming out.
+                    for (int h = 0; h < 12; ++h) {
+                        prev = runStep(tlHooks, tlCfg, 9.5F + 1.8F, 15.0F, 53.5F, 9.5F, 4.0F, 47.0F, 20.0F);
+                        checkNoA26Void(prev, "timerless dialogue hold stays void-free");
+                    }
+                    // Timerless zoom-out back to steady gameplay.
+                    for (int f = 1; f <= 60; ++f) {
+                        const float u = smoothStep(static_cast<float>(f) / 60.0F);
+                        const float ax = 9.5F + (10.0F - 9.5F) * u;
+                        const float ay = 4.0F + (4.5F - 4.0F) * u;
+                        const float az = 47.0F + (48.0F - 47.0F) * u;
+                        const float offX = 1.8F * (1.0F - u);
+                        const float offY = 11.0F + (22.0F - 11.0F) * u;
+                        const float offZ = 6.5F + (11.5F - 6.5F) * u;
+                        const float fov = 20.0F + (24.0F - 20.0F) * u;
+                        const ZoomCamOut cur = runStep(tlHooks, tlCfg, ax + offX, ay + offY, az + offZ, ax, ay, az, fov);
+                        checkNoA26Void(cur, "timerless dialogue zoom-out stays void-free");
+                        Require(cur.AtX >= prev.AtX - 5.0e-3F,
+                                "timerless dialogue zoom-out is strictly monotonic East");
+                        prev = cur;
+                    }
+                    Require(std::fabs(prev.AtX - steady.AtX) < 0.05F,
+                            "timerless dialogue zoom-out lands cleanly at steady clamped gameplay framing");
+                }
+
+                // E: Unclamped center-of-area dialogue zoom (A15 Kakariko center) stays untouched.
+                {
+                    AlbwRuntimeHooks openHooks;
+                    AlbwRuntimeConfig openCfg{};
+                    openCfg.CameraDistanceIndex = 4U; // Very Far
+                    openCfg.WidescreenFrustumEnabled = true;
+                    sim.Mem.PutU8(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrWorldOffset, 0U);
+                    sim.Mem.PutS32(SyntheticAlbw::kStageMgr + AlbwRuntimeHooks::kStageMgrAreaOffset, 15);
+                    sim.Mem.PutS32(SyntheticAlbw::kEventMgr + AlbwRuntimeHooks::kEventMgrActiveCountOffset, 0);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, -1);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 0);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 0U, -96.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 4U, 0.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kPlayerData + AlbwRuntimeHooks::kPlayerDataPositionOffset + 8U, 0.0F);
+                    openHooks.Update(sim.Mem, openCfg);
+                    (void)runStep(openHooks, openCfg, -96.0F, 22.0F, 11.5F, -96.0F, 0.0F, 0.0F, 24.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 0U, -94.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 4U, 0.0F);
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraTargetAtOffset + 8U, -1.0F);
+                    sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpTotalOffset, 30);
+                    for (int f = 0; f < 30; ++f) {
+                        sim.Mem.PutS32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraInterpRemainingOffset, 29 - f);
+                        const float u = smoothStep(static_cast<float>(f) / 30.0F);
+                        const float ax = -96.0F + 2.0F * u;
+                        const float az = -1.0F * u + 1.5F * std::sin(3.14159265F * u);
+                        const float offY = 22.0F - 10.0F * u;
+                        const float offZ = 11.5F - 5.0F * u;
+                        const ZoomCamOut cur = runStep(openHooks, openCfg, ax, offY, az + offZ, ax, 0.0F, az, 24.0F - 4.0F * u);
+                        Require(ApproxEqual(cur.AtX, ax, 1.0e-3F) && ApproxEqual(cur.AtZ, az, 1.0e-3F),
+                                "Unclamped open-field dialogue zoom preserves native camAt arc untouched");
+                    }
+                    // Restore fovyDeg=24.0 for downstream tests sharing `sim`.
+                    sim.Mem.PutF32(SyntheticAlbw::kGameCamera + AlbwRuntimeHooks::kGameCameraFovyDegOffset, 24.0F);
+                }
+            }
+
             // 5b. Outer-perimeter soft clamping (South perimeter A35/A36 and West Kakariko A15):
             //     Regular flat/cliff-walled world perimeters hold Very Far zoom without
             //     2x over-zooming or stepped-cliff bounce, while keeping Link comfortably
