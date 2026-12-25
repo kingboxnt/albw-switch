@@ -825,7 +825,7 @@ inline void RegisterTitleHooks() noexcept {
     h.MenuTheme.BadgeBorder = StarboardCtr::PackRgba32(18, 42, 26, 255);
     h.MenuTheme.ThumbFill = StarboardCtr::PackRgba32(252, 248, 234, 255);
     h.MenuTheme.UseMarioFontIcons = false;
-    h.MenuTheme.UseGameTitleFont = true;
+    h.MenuTheme.UseGameTitleFont = false;
     h.MenuTheme.PreferGameBodyFont = false;
     h.MenuTheme.BoldGameBodyFont = false;
     h.MenuTheme.TitleDropShadow = true;

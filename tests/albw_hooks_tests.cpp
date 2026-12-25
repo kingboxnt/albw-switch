@@ -4695,7 +4695,7 @@ void TestMsbtParserAndWave1Extras() {
                 "HUD places [Y] snugly left of [X] and disables virtual touch cursor on File Select");
 
         // 7q. RC5 TitleHooks: DefaultTriggersAsShoulders, ButtonMapActionLabels,
-        //     46 built-in BootPrewarmTextures, and game font on Settings title only.
+        //     64 built-in BootPrewarmTextures, and crisp vector body font in Settings.
         RegisterTitleHooks();
         const auto& hooksReg = StarboardCtr::GetTitleHooks();
         Require(hooksReg.DefaultTriggersAsShoulders &&
@@ -4704,12 +4704,12 @@ void TestMsbtParserAndWave1Extras() {
                     hooksReg.ButtonMapActionLabels[6] == "ZL (Map Out)" &&
                     hooksReg.ButtonMapActionLabels[7] == "ZR (Map In)" &&
                     hooksReg.BootPrewarmTextures.size() == 64U &&
-                    hooksReg.MenuTheme.UseGameTitleFont &&
+                    !hooksReg.MenuTheme.UseGameTitleFont &&
                     !hooksReg.MenuTheme.UseGameOverlayTitleFont &&
                     !hooksReg.MenuTheme.PreferGameBodyFont &&
                     hooksReg.CutsceneSkip.Enabled() &&
                     hooksReg.CutsceneSkip.ConsumePlusWhileActive,
-                "TitleHooks configure triggers, button labels, 64 boot prewarm seeds, shared CutsceneSkip, and Settings-only game title font");
+                "TitleHooks configure triggers, button labels, 64 boot prewarm seeds, shared CutsceneSkip, and crisp Settings vector title font");
 
         // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
         //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
