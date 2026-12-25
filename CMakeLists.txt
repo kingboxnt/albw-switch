@@ -6,7 +6,34 @@
 
 cmake_minimum_required(VERSION 3.26.0 FATAL_ERROR)
 
-project(AlbwSwitch VERSION 0.2.0 LANGUAGES C CXX)
+project(AlbwSwitch VERSION 0.2.1 LANGUAGES C CXX)
+
+# Derive a distinct dev version string (<=15 chars for Switch NACP, valid SemVer
+# so 0.2.0 < 0.2.1-dev.<hash> < 0.2.1) unless a release build explicitly passes
+# -DSM3DL_SWITCH_NRO_VERSION=<ver> or -DSTARBOARD_SWITCH_NRO_VERSION=<ver>.
+set(_albw_dev_nro_version "${PROJECT_VERSION}-dev")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -c "safe.directory=*" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=5 HEAD
+        OUTPUT_VARIABLE _albw_git_short
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _albw_git_rc
+    )
+    if(_albw_git_rc EQUAL 0 AND _albw_git_short MATCHES "^[0-9a-fA-F]+$")
+        set(_albw_candidate_ver "${PROJECT_VERSION}-dev.${_albw_git_short}")
+        string(LENGTH "${_albw_candidate_ver}" _albw_candidate_len)
+        if(_albw_candidate_len LESS_EQUAL 15)
+            set(_albw_dev_nro_version "${_albw_candidate_ver}")
+        endif()
+    endif()
+endif()
+if(NOT DEFINED STARBOARD_SWITCH_NRO_VERSION OR
+   STARBOARD_SWITCH_NRO_VERSION STREQUAL "" OR
+   STARBOARD_SWITCH_NRO_VERSION STREQUAL "0.1.0")
+    set(STARBOARD_SWITCH_NRO_VERSION "${_albw_dev_nro_version}" CACHE STRING "" FORCE)
+endif()
 
 # Pin title identity & Switch metadata before loading Starboard CTR.
 set(STARBOARD_TITLE_NAME "A Link Between Worlds" CACHE STRING "" FORCE)
