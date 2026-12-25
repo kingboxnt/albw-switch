@@ -5407,22 +5407,48 @@ void TestMsbtParserAndWave1Extras() {
                     albwProfile.OverlayDisableVirtualCursor,
                 "HUD places [Y] snugly left of [X] and disables virtual touch cursor on File Select");
 
-        // 7q. RC5 TitleHooks: DefaultTriggersAsShoulders, ButtonMapActionLabels,
-        //     64 built-in BootPrewarmTextures, and crisp vector body font in Settings.
+        // 7q. TitleHooks: DefaultTriggersAsShoulders, ButtonMapActionLabels,
+        //     67 built-in BootPrewarmTextures (27 blocking UI + 40 background world),
+        //     HiddenUntilPressed HoldPlus CutsceneSkip with Zelda Gold accent,
+        //     and crisp vector body font in Settings.
         RegisterTitleHooks();
         const auto& hooksReg = StarboardCtr::GetTitleHooks();
+        size_t blockingUiSeeds = 0U;
+        size_t nonBlockingWorldSeeds = 0U;
+        bool hasCrestOrbSeeds = false;
+        size_t crestOrbMatches = 0U;
+        for (size_t i = 0U; i < hooksReg.BootPrewarmTextures.size(); ++i) {
+            const auto& seed = hooksReg.BootPrewarmTextures[i];
+            if (seed.UiTexture && seed.Blocking) {
+                ++blockingUiSeeds;
+            } else if (!seed.UiTexture && !seed.Blocking) {
+                ++nonBlockingWorldSeeds;
+            }
+            if ((seed.Hash == 0x2a36c7a25b119109ULL ||
+                 seed.Hash == 0x9ae958ab1514bf12ULL ||
+                 seed.Hash == 0xf30cf89997f8c106ULL) &&
+                seed.Width == 64U && seed.Height == 64U && seed.NativeFormat == 13U &&
+                seed.UiTexture && seed.Blocking && i < 27U) {
+                ++crestOrbMatches;
+            }
+        }
+        hasCrestOrbSeeds = (crestOrbMatches == 3U);
         Require(hooksReg.DefaultTriggersAsShoulders &&
                     hooksReg.ButtonMapActionLabels[4] == "L (Boots)" &&
                     hooksReg.ButtonMapActionLabels[5] == "R (Shield)" &&
                     hooksReg.ButtonMapActionLabels[6] == "ZL (Map Out)" &&
                     hooksReg.ButtonMapActionLabels[7] == "ZR (Map In)" &&
-                    hooksReg.BootPrewarmTextures.size() == 64U &&
+                    hooksReg.BootPrewarmTextures.size() == 67U &&
+                    blockingUiSeeds == 27U && nonBlockingWorldSeeds == 40U &&
+                    hasCrestOrbSeeds &&
                     !hooksReg.MenuTheme.UseGameTitleFont &&
                     !hooksReg.MenuTheme.UseGameOverlayTitleFont &&
                     !hooksReg.MenuTheme.PreferGameBodyFont &&
                     hooksReg.CutsceneSkip.Enabled() &&
-                    hooksReg.CutsceneSkip.ConsumePlusWhileActive,
-                "TitleHooks configure triggers, button labels, 64 boot prewarm seeds, shared CutsceneSkip, and crisp Settings vector title font");
+                    hooksReg.CutsceneSkip.ConsumePlusWhileActive &&
+                    hooksReg.CutsceneSkip.HiddenUntilPressed &&
+                    hooksReg.CutsceneSkip.AccentRgba32 == StarboardCtr::kCutsceneSkipAccentGold,
+                "TitleHooks configure triggers, button labels, 67 boot prewarm seeds (27 blocking UI + 40 world), HiddenUntilPressed HoldPlus CutsceneSkip, and crisp Settings vector title font");
 
         // 7r. Exact FieldMap->mapPane minimap centring zoomed out, mid-zoom, and zoomed in,
         //     plus multiple (2+) simultaneous objective X markers surviving zoom-in without drop.
@@ -8457,11 +8483,17 @@ int main() {
         (void)ktransport.PullGuestToHost(liveShared);
         const auto cutsceneProvider = MakeAlbwCutsceneSkipProvider();
         const auto skipStatus = cutsceneProvider.QueryStatus(cutsceneProvider.UserData);
+        const auto directStatus = QueryAlbwCutsceneSkipStatus(liveShared);
         Require(!liveShared.Snapshot.PlayerValid && liveShared.Snapshot.CutsceneSkipWaiting &&
                     skipStatus.Active && skipStatus.Waiting &&
-                    skipStatus.Mode == StarboardCtr::CutsceneSkipTriggerMode::PressPlus &&
-                    cutsceneProvider.ConsumePlusWhileActive && !AlbwOverlayVisible(liveShared),
-                "CutsceneSkipWaiting is exposed to shared TitleHooks::CutsceneSkip even when PlayerValid is false");
+                    skipStatus.Mode == StarboardCtr::CutsceneSkipTriggerMode::HoldPlus &&
+                    directStatus.Active && directStatus.Waiting &&
+                    directStatus.Mode == StarboardCtr::CutsceneSkipTriggerMode::HoldPlus &&
+                    cutsceneProvider.ConsumePlusWhileActive &&
+                    cutsceneProvider.HiddenUntilPressed &&
+                    cutsceneProvider.AccentRgba32 == StarboardCtr::kCutsceneSkipAccentGold &&
+                    !AlbwOverlayVisible(liveShared),
+                "CutsceneSkipWaiting is exposed to shared TitleHooks::CutsceneSkip in HoldPlus + HiddenUntilPressed + Gold mode even when PlayerValid is false");
 
         // Opening ALBW's native menu or showing the lower screen hides shared cutscene skip status.
         liveShared.Menu.Open = true;
@@ -8487,9 +8519,12 @@ int main() {
         StarboardCtr::CutsceneSkipFrameInput ctrlIn{};
         ctrlIn.Seconds = 20.0;
         ctrlIn.PlusHeld = false;
-        (void)skipController.Step(cutsceneProvider, ctrlIn);
+        const auto idleRes0 = skipController.Step(cutsceneProvider, ctrlIn);
         ctrlIn.Seconds = 20.06;
-        (void)skipController.Step(cutsceneProvider, ctrlIn);
+        const auto idleRes1 = skipController.Step(cutsceneProvider, ctrlIn);
+        Require(!idleRes0.Visible && !idleRes1.Visible && idleRes1.ConsumePlus &&
+                    !idleRes1.TriggeredThisFrame && !liveShared.Action.Pending,
+                "HiddenUntilPressed keeps cutscene skip pill invisible while idle until (+) is pressed");
 
         skipIn.Seconds = 20.1;
         skipIn.Pressed = B::Plus;
@@ -8499,14 +8534,33 @@ int main() {
                     !liveShared.Menu.Open && !liveShared.Action.Pending,
                 "AlbwMenuHandleInput leaves (+) for shared CutsceneSkipController without opening pause menu");
 
+        // Pressing (+) reveals the pill immediately with Zelda Gold accent, without skipping on a tap.
         ctrlIn.Seconds = 20.1;
         ctrlIn.PlusHeld = true;
-        const auto ctrlRes = skipController.Step(cutsceneProvider, ctrlIn);
+        const auto holdStartRes = skipController.Step(cutsceneProvider, ctrlIn);
+        Require(holdStartRes.Visible && holdStartRes.ConsumePlus &&
+                    holdStartRes.Mode == StarboardCtr::CutsceneSkipTriggerMode::HoldPlus &&
+                    holdStartRes.AccentRgba32 == StarboardCtr::kCutsceneSkipAccentGold &&
+                    holdStartRes.HoldProgress > 0.0F && holdStartRes.HoldProgress < 1.0F &&
+                    !holdStartRes.TriggeredThisFrame && !liveShared.Action.Pending,
+                "Pressing (+) reveals HoldPlus pill immediately with Zelda Gold accent without instant tap skip");
+
+        // Continuing to hold (+) across HoldDurationSec (0.55s) completes the ring and triggers skip.
+        StarboardCtr::CutsceneSkipFrameState ctrlRes{};
+        for (int step = 1; step <= 7; ++step) {
+            ctrlIn.Seconds = 20.1 + 0.09 * static_cast<double>(step);
+            ctrlIn.PlusHeld = true;
+            ctrlRes = skipController.Step(cutsceneProvider, ctrlIn);
+            if (ctrlRes.TriggeredThisFrame) {
+                break;
+            }
+        }
         Require(ctrlRes.Visible && ctrlRes.ConsumePlus && ctrlRes.TriggeredThisFrame &&
                     ctrlRes.TriggerAcceptedThisFrame && ctrlRes.Skipping &&
+                    ctrlRes.AccentRgba32 == StarboardCtr::kCutsceneSkipAccentGold &&
                     liveShared.Action.Pending &&
                     liveShared.Action.Kind == AlbwMenuActionKind::ConfirmCutsceneSkip,
-                "Shared CutsceneSkipController queues ConfirmCutsceneSkip on (+) press and consumes (+)");
+                "Shared CutsceneSkipController queues ConfirmCutsceneSkip after holding (+) and consumes (+)");
         Require(kh.ExecuteHook(AlbwRuntimeHooks::kMenuActionHookPc, kst, kinstaGame.Mem, &knext) &&
                     knext == kb.SkipBtnChangeStatePc &&
                     kregs[0] == kSkipBtn + AlbwRuntimeHooks::kSkipBtnStateMgrOffset &&

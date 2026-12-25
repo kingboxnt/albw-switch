@@ -2132,7 +2132,7 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
     }
     status.Active = shared.Snapshot.CutsceneSkipActive;
     status.Waiting = shared.Snapshot.CutsceneSkipWaiting;
-    status.Mode = StarboardCtr::CutsceneSkipTriggerMode::PressPlus;
+    status.Mode = StarboardCtr::CutsceneSkipTriggerMode::HoldPlus;
     return status;
 }
 
@@ -2159,7 +2159,7 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
         StarboardCtr::CutsceneSkipStatus status{};
         status.Active = snap.CutsceneSkipActive;
         status.Waiting = snap.CutsceneSkipWaiting;
-        status.Mode = StarboardCtr::CutsceneSkipTriggerMode::PressPlus;
+        status.Mode = StarboardCtr::CutsceneSkipTriggerMode::HoldPlus;
         return status;
     };
     provider.TriggerSkip = [](void*) noexcept -> bool {
@@ -2183,6 +2183,8 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
         return true;
     };
     provider.ConsumePlusWhileActive = true;
+    provider.HiddenUntilPressed = true;
+    provider.AccentRgba32 = StarboardCtr::kCutsceneSkipAccentGold;
     return provider;
 }
 

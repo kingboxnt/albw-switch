@@ -703,73 +703,110 @@ inline Sm3dlNativeGame::CtrTitleProfile SelectProfile(std::optional<uint64_t> ti
     return p;
 }
 
-inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 64> kAlbwBootPrewarmTextures{{
-    // Title screen logo & emblem assets first so skipping the intro never waits behind later boot textures.
-    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U},
-    {0x825674110d1e60bdULL, true, 256U, 128U, 0U},
-    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U},
-    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U},
-    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U},
-    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U},
-    {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U},
-    {0x03ffc198cade288aULL, true, 64U, 64U, 13U},
-    {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U},
-    {0xab60168e7e17e6aaULL, true, 32U, 32U, 13U},
-    {0xb7f640f9c5f5c83aULL, true, 32U, 32U, 13U},
-    {0x21f81d781e139465ULL, true, 64U, 512U, 13U},
-    {0xff0050018a0a3aeeULL, true, 128U, 64U, 13U},
-    {0x8e7e66c903c76ed3ULL, true, 128U, 128U, 13U},
-    {0x11334f4a7515e384ULL, true, 32U, 32U, 13U},
-    {0xa101121f1ac617aaULL, true, 64U, 128U, 13U},
-    {0xd8b18506b9476728ULL, true, 32U, 128U, 13U},
-    {0xe49760cbd9b7b302ULL, true, 64U, 128U, 13U},
-    {0xa6a8cb4a694f9109ULL, true, 32U, 32U, 13U},
-    {0x88c8a4f015c7e697ULL, true, 32U, 32U, 13U},
-    {0x553d3f96ffabfc57ULL, true, 64U, 128U, 13U},
-    {0xd77f64c72a650bf6ULL, true, 32U, 64U, 12U},
-    {0xd13ec9b5b2267853ULL, true, 128U, 128U, 13U},
-    {0x0dad27fd5eb60b42ULL, true, 128U, 512U, 13U},
-    {0x02c2342de2ea037dULL, true, 32U, 16U, 4U},
-    {0x8ef4c0b2e5500442ULL, true, 64U, 64U, 4U},
-    {0xca1f394e227d0582ULL, true, 64U, 64U, 13U},
-    {0x20513fcb868c1b03ULL, true, 64U, 64U, 13U},
-    {0xb87f588169cb280dULL, true, 64U, 64U, 13U},
-    {0x7b44915207b50193ULL, true, 32U, 32U, 13U},
-    {0x0eb4684aeb193aebULL, true, 32U, 32U, 13U},
-    {0x6930b187cc9fabc0ULL, true, 256U, 128U, 12U},
-    {0x45ed2528c137c000ULL, true, 16U, 16U, 4U},
-    {0x5e7271ce2d3a4d50ULL, true, 64U, 64U, 13U},
-    {0xce66d2971b50ee6aULL, true, 128U, 256U, 13U},
-    {0xedea76f196798b90ULL, true, 64U, 64U, 13U},
-    {0xda945b191a748f9aULL, true, 64U, 64U, 13U},
-    {0x813f1f9a755cce62ULL, true, 64U, 64U, 13U},
-    {0xd8109d8d7c5eb3fdULL, true, 32U, 32U, 13U},
-    {0x56a3b65fb9df9f2eULL, true, 64U, 64U, 13U},
-    {0xf6516f3dca3c43ecULL, true, 64U, 64U, 13U},
-    {0xf970fb770a607a63ULL, true, 64U, 64U, 13U},
-    {0x67bb8f0094afc827ULL, true, 128U, 128U, 13U},
-    {0xc97f1bab1237dce7ULL, true, 64U, 64U, 13U},
-    {0x361388f57d3828efULL, true, 32U, 32U, 13U},
-    {0x4405e3be18b50935ULL, true, 256U, 256U, 13U},
-    {0xa7f195a38a4cdefaULL, true, 32U, 32U, 7U},
-    {0xd372eba17e956c7cULL, true, 64U, 256U, 13U},
-    {0x5d6ec6d7f83dd9f6ULL, true, 128U, 512U, 13U},
-    {0xa64e99bd2e80b872ULL, true, 64U, 256U, 13U},
-    {0xcab9a783e8ff000dULL, true, 64U, 256U, 13U},
-    {0xea7a6a91d99e5bdcULL, true, 128U, 128U, 13U},
-    {0x406e2186c0676ad5ULL, true, 32U, 32U, 9U},
-    {0x1b9dd59d55a22beaULL, true, 16U, 16U, 9U},
-    {0xdc4e75f4a0bc7f2bULL, true, 32U, 32U, 9U},
-    {0x154d973a412fec77ULL, true, 32U, 32U, 9U},
-    {0x15edee7943c0bc40ULL, true, 64U, 64U, 13U},
-    {0x2e281d6ac09832a2ULL, true, 128U, 128U, 13U},
-    {0xba495cfae846cee2ULL, true, 128U, 32U, 13U},
-    {0x47d3f3f2d6f1eb5dULL, true, 64U, 64U, 13U},
-    {0x068471cfa027336eULL, true, 64U, 64U, 13U},
-    {0x2a841253ab3111edULL, true, 32U, 16U, 9U},
-    {0x55d948afeef2a7cbULL, true, 32U, 16U, 9U},
-    {0x792229b01217b9f1ULL, true, 32U, 16U, 9U},
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 67> kAlbwBootPrewarmTextures{{
+    // Blocking Title & File Select UI / logo / emblem / crest / orb seeds first
+    // so Frame-0 Title and File Select render at full HD with zero native flash.
+    {0xde6f4b403c865006ULL, true, 128U, 256U, 0U, true, true},
+    {0x825674110d1e60bdULL, true, 256U, 128U, 0U, true, true},
+    {0xc8445cc4203cd909ULL, true, 128U, 128U, 11U, true, true},
+    {0xa7e580459f29ceb5ULL, true, 256U, 256U, 13U, true, true},
+    {0xd8373a57facba0eaULL, true, 512U, 1024U, 11U, true, true},
+    {0x02c2342de2ea037dULL, true, 32U, 16U, 4U, true, true},
+    {0x8ef4c0b2e5500442ULL, true, 64U, 64U, 4U, true, true},
+    {0xca1f394e227d0582ULL, true, 64U, 64U, 13U, true, true},
+    {0x20513fcb868c1b03ULL, true, 64U, 64U, 13U, true, true},
+    {0xb87f588169cb280dULL, true, 64U, 64U, 13U, true, true},
+    {0x7b44915207b50193ULL, true, 32U, 32U, 13U, true, true},
+    {0x0eb4684aeb193aebULL, true, 32U, 32U, 13U, true, true},
+    {0x6930b187cc9fabc0ULL, true, 256U, 128U, 12U, true, true},
+    {0x45ed2528c137c000ULL, true, 16U, 16U, 4U, true, true},
+    {0x5e7271ce2d3a4d50ULL, true, 64U, 64U, 13U, true, true},
+    {0xda945b191a748f9aULL, true, 64U, 64U, 13U, true, true},
+    {0x813f1f9a755cce62ULL, true, 64U, 64U, 13U, true, true},
+    {0x406e2186c0676ad5ULL, true, 32U, 32U, 9U, true, true},
+    {0x1b9dd59d55a22beaULL, true, 16U, 16U, 9U, true, true},
+    {0xdc4e75f4a0bc7f2bULL, true, 32U, 32U, 9U, true, true},
+    {0x154d973a412fec77ULL, true, 32U, 32U, 9U, true, true},
+    {0x2a841253ab3111edULL, true, 32U, 16U, 9U, true, true},
+    {0x55d948afeef2a7cbULL, true, 32U, 16U, 9U, true, true},
+    {0x792229b01217b9f1ULL, true, 32U, 16U, 9U, true, true},
+    // Title/File Select UI crest & orb seeds.
+    {0x2a36c7a25b119109ULL, true, 64U, 64U, 13U, true, true},
+    {0x9ae958ab1514bf12ULL, true, 64U, 64U, 13U, true, true},
+    {0xf30cf89997f8c106ULL, true, 64U, 64U, 13U, true, true},
+    // Non-blocking background 3D world/terrain boot prewarm seeds.
+    {0xa75df851c8f9f5beULL, true, 128U, 256U, 3U, false, false},
+    {0x5c8a0682e199a6baULL, true, 64U, 64U, 13U, false, false},
+    {0x03ffc198cade288aULL, true, 64U, 64U, 13U, false, false},
+    {0x6ee183a08e9d76aeULL, true, 64U, 128U, 13U, false, false},
+    {0xab60168e7e17e6aaULL, true, 32U, 32U, 13U, false, false},
+    {0xb7f640f9c5f5c83aULL, true, 32U, 32U, 13U, false, false},
+    {0x21f81d781e139465ULL, true, 64U, 512U, 13U, false, false},
+    {0xff0050018a0a3aeeULL, true, 128U, 64U, 13U, false, false},
+    {0x8e7e66c903c76ed3ULL, true, 128U, 128U, 13U, false, false},
+    {0x11334f4a7515e384ULL, true, 32U, 32U, 13U, false, false},
+    {0xa101121f1ac617aaULL, true, 64U, 128U, 13U, false, false},
+    {0xd8b18506b9476728ULL, true, 32U, 128U, 13U, false, false},
+    {0xe49760cbd9b7b302ULL, true, 64U, 128U, 13U, false, false},
+    {0xa6a8cb4a694f9109ULL, true, 32U, 32U, 13U, false, false},
+    {0x88c8a4f015c7e697ULL, true, 32U, 32U, 13U, false, false},
+    {0x553d3f96ffabfc57ULL, true, 64U, 128U, 13U, false, false},
+    {0xd77f64c72a650bf6ULL, true, 32U, 64U, 12U, false, false},
+    {0xd13ec9b5b2267853ULL, true, 128U, 128U, 13U, false, false},
+    {0x0dad27fd5eb60b42ULL, true, 128U, 512U, 13U, false, false},
+    {0xce66d2971b50ee6aULL, true, 128U, 256U, 13U, false, false},
+    {0xedea76f196798b90ULL, true, 64U, 64U, 13U, false, false},
+    {0xd8109d8d7c5eb3fdULL, true, 32U, 32U, 13U, false, false},
+    {0x56a3b65fb9df9f2eULL, true, 64U, 64U, 13U, false, false},
+    {0xf6516f3dca3c43ecULL, true, 64U, 64U, 13U, false, false},
+    {0xf970fb770a607a63ULL, true, 64U, 64U, 13U, false, false},
+    {0x67bb8f0094afc827ULL, true, 128U, 128U, 13U, false, false},
+    {0xc97f1bab1237dce7ULL, true, 64U, 64U, 13U, false, false},
+    {0x361388f57d3828efULL, true, 32U, 32U, 13U, false, false},
+    {0x4405e3be18b50935ULL, true, 256U, 256U, 13U, false, false},
+    {0xa7f195a38a4cdefaULL, true, 32U, 32U, 7U, false, false},
+    {0xd372eba17e956c7cULL, true, 64U, 256U, 13U, false, false},
+    {0x5d6ec6d7f83dd9f6ULL, true, 128U, 512U, 13U, false, false},
+    {0xa64e99bd2e80b872ULL, true, 64U, 256U, 13U, false, false},
+    {0xcab9a783e8ff000dULL, true, 64U, 256U, 13U, false, false},
+    {0xea7a6a91d99e5bdcULL, true, 128U, 128U, 13U, false, false},
+    {0x15edee7943c0bc40ULL, true, 64U, 64U, 13U, false, false},
+    {0x2e281d6ac09832a2ULL, true, 128U, 128U, 13U, false, false},
+    {0xba495cfae846cee2ULL, true, 128U, 32U, 13U, false, false},
+    {0x47d3f3f2d6f1eb5dULL, true, 64U, 64U, 13U, false, false},
+    {0x068471cfa027336eULL, true, 64U, 64U, 13U, false, false},
 }};
+
+static_assert([]() constexpr {
+    if (kAlbwBootPrewarmTextures.size() > 160U) {
+        return false;
+    }
+    const auto isPow2 = [](uint16_t v) constexpr {
+        return v != 0U && (v & static_cast<uint16_t>(v - 1U)) == 0U && v <= 1024U;
+    };
+    size_t blockingUiCount = 0U;
+    for (size_t i = 0U; i < kAlbwBootPrewarmTextures.size(); ++i) {
+        const auto& e = kAlbwBootPrewarmTextures[i];
+        if (e.Hash == 0ULL || !isPow2(e.Width) || !isPow2(e.Height) || e.NativeFormat > 13U) {
+            return false;
+        }
+        if (i < 27U) {
+            if (!e.UiTexture || !e.Blocking) {
+                return false;
+            }
+            ++blockingUiCount;
+        } else if (e.UiTexture || e.Blocking) {
+            return false;
+        }
+        for (size_t j = i + 1U; j < kAlbwBootPrewarmTextures.size(); ++j) {
+            if (kAlbwBootPrewarmTextures[j].Hash == e.Hash &&
+                kAlbwBootPrewarmTextures[j].UseNewHash == e.UseNewHash) {
+                return false;
+            }
+        }
+    }
+    return blockingUiCount == 27U && blockingUiCount <= 64U;
+}(), "kAlbwBootPrewarmTextures must put 27 unique blocking UI seeds first followed by 40 non-blocking world seeds");
 
 inline void RegisterTitleHooks() noexcept {
     StarboardCtr::TitleHooks h{};
