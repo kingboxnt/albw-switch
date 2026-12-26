@@ -80,12 +80,18 @@ static_assert(std::is_trivially_copyable_v<AlbwMenuActionRequest>,
 
 // Minimal host UI state mirrored lock-free to the guest thread so guest hooks
 // never read non-atomic host AlbwMenuState fields across threads.
+// Pure aggregate / trivial type: see MakeDefaultAlbwHostMenuMirror().
 struct AlbwHostMenuMirror {
-    bool MenuOpen = false;
-    AlbwMenuTab MenuTab = AlbwMenuTab::Items;
-    bool CloseToMinimap = false;
-    bool WantWorldPause = false;
+    bool MenuOpen;
+    AlbwMenuTab MenuTab;
+    bool CloseToMinimap;
+    bool WantWorldPause;
 };
+[[nodiscard]] constexpr AlbwHostMenuMirror MakeDefaultAlbwHostMenuMirror() noexcept {
+    return {false, AlbwMenuTab::Items, false, false};
+}
+static_assert(std::is_trivial_v<AlbwHostMenuMirror>,
+              "AlbwHostMenuMirror must be trivial for DoubleBufferedSnapshotChannel memcpy");
 static_assert(std::is_trivially_copyable_v<AlbwHostMenuMirror>,
               "AlbwHostMenuMirror must be trivially copyable for DoubleBufferedSnapshotChannel");
 
@@ -189,7 +195,7 @@ struct AlbwMenuState {
 };
 
 struct AlbwMenuShared {
-    AlbwGuestSnapshot Snapshot{};
+    AlbwGuestSnapshot Snapshot = MakeDefaultAlbwGuestSnapshot();
     uint64_t Serial = 0U;
     AlbwSlotRequest Request{};
     AlbwMenuActionRequest Action{};
@@ -230,7 +236,7 @@ struct AlbwMenuTransport {
     }
 
     void NoteGuestStateRestored() noexcept {
-        Snapshots.Reset();
+        Snapshots.Publish(MakeDefaultAlbwGuestSnapshot());
         Actions.Clear();
         SlotRequests.Clear();
         ActionDoneSeq.store(ActionQueuedSeq.load(std::memory_order_acquire), std::memory_order_release);
@@ -261,7 +267,11 @@ struct AlbwMenuTransport {
     }
 
     [[nodiscard]] AlbwHostMenuMirror LoadHostMenu() const noexcept {
-        return HostMenu.Load();
+        uint64_t generation = 0U;
+        const AlbwHostMenuMirror mirror = HostMenu.Load(&generation);
+        // The channel's internal SnapshotT{} is zero-initialized for a trivial
+        // aggregate; keep the original default MenuTab before first publish.
+        return generation == 0U ? MakeDefaultAlbwHostMenuMirror() : mirror;
     }
 
     // --- Host-UI-thread side ---
@@ -317,7 +327,7 @@ struct AlbwMenuTransport {
 
     bool PullGuestToHost(AlbwMenuShared& shared) noexcept {
         if (HostResetRequested.exchange(false, std::memory_order_acq_rel)) {
-            shared.Snapshot = {};
+            shared.Snapshot = MakeDefaultAlbwGuestSnapshot();
             shared.Request = {};
             shared.Action = {};
             shared.WarpRejected = false;
@@ -347,7 +357,7 @@ struct AlbwMenuTransport {
 
         const uint64_t gen = Snapshots.Generation();
         if (gen != 0U && gen != shared.Menu.LastSerial) {
-            AlbwGuestSnapshot latest{};
+            AlbwGuestSnapshot latest = MakeDefaultAlbwGuestSnapshot();
             uint64_t readGen = 0U;
             if (Snapshots.TryRead(latest, 8U, &readGen)) {
                 shared.Snapshot = latest;
@@ -376,10 +386,10 @@ struct AlbwMenuTransport {
     }
 
     void ResetAllForTest() noexcept {
-        Snapshots.Reset();
+        Snapshots.Publish(MakeDefaultAlbwGuestSnapshot());
         Actions.Clear();
         SlotRequests.Clear();
-        HostMenu.Reset();
+        HostMenu.Publish(MakeDefaultAlbwHostMenuMirror());
         ActionQueuedSeq.store(0U, std::memory_order_relaxed);
         ActionDoneSeq.store(0U, std::memory_order_relaxed);
         LastQueuedActionKind.store(0U, std::memory_order_relaxed);
@@ -405,6 +415,7 @@ inline void ResetMenuStateForTest() noexcept {
     transport.ResetAllForTest();
     AlbwMenuShared& shared = MenuShared();
     shared = {};
+    shared.Snapshot = MakeDefaultAlbwGuestSnapshot();
     const uint64_t gen = transport.Snapshots.Generation();
     shared.Serial = gen;
     shared.Menu.LastSerial = gen;
@@ -2152,7 +2163,7 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
         if (shared.Menu.Open || shared.Menu.LowerScreenShown) {
             return {};
         }
-        AlbwGuestSnapshot snap{};
+        AlbwGuestSnapshot snap = MakeDefaultAlbwGuestSnapshot();
         if (!detail::MenuTransport().Snapshots.TryRead(snap)) {
             snap = shared.Snapshot;
         }
@@ -2165,7 +2176,7 @@ void DrawKinstaTutorialOverlay(StarboardCtr::TitleOverlayCanvas& canvas, const A
     provider.TriggerSkip = [](void*) noexcept -> bool {
         AlbwMenuShared& shared = detail::MenuShared();
         AlbwMenuTransport& transport = detail::MenuTransport();
-        AlbwGuestSnapshot snap{};
+        AlbwGuestSnapshot snap = MakeDefaultAlbwGuestSnapshot();
         if (!transport.Snapshots.TryRead(snap)) {
             snap = shared.Snapshot;
         }

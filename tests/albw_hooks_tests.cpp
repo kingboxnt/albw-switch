@@ -3497,7 +3497,7 @@ void TestNativeMenuLogic() {
     }
     {
         // Bottles show what they hold; empty bottle falls back cleanly.
-        AlbwGuestSnapshot bottles{};
+        AlbwGuestSnapshot bottles = MakeDefaultAlbwGuestSnapshot();
         bottles.Bottles = {0U, 5U, 3U, 13U, 200U};
         Require(AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst) == nullptr &&
                     AlbwBottleContentFor(bottles, AlbwInv::kBottleFirst + 1U)->Name == "Fairy" &&
@@ -3709,7 +3709,7 @@ void TestNativeMenuLogic() {
         // All 26 Collect slots: Sword+GreatSpin, Bracelet EventFlag(250),
         // Flippers/SmoothGem shared, Stamina Scroll, Charm/Courage shared,
         // 7 Sages, always-visible Heart Pieces, and Master Ore remaining math.
-        AlbwGuestSnapshot s{};
+        AlbwGuestSnapshot s = MakeDefaultAlbwGuestSnapshot();
         s.PlayerValid = true;
         Require(AlbwResolveCollectSlot(s, 1).Visible && AlbwResolveCollectSlot(s, 19).Visible &&
                     AlbwResolveCollectSlot(s, 20).Visible && !AlbwResolveCollectSlot(s, 0).Visible,
@@ -4732,7 +4732,7 @@ void TestNativeMenuGuestSync() {
     {
         // Through the provider: a snapshot that stops being refreshed while
         // the menu is closed stops being shown.
-        AlbwGuestSnapshot freshSnap{};
+        AlbwGuestSnapshot freshSnap = MakeDefaultAlbwGuestSnapshot();
         freshSnap.PlayerValid = true;
         (void)detail::MenuTransport().PublishSnapshot(freshSnap);
         StarboardCtr::TitleOverlayInput idle{};
@@ -5064,7 +5064,7 @@ void TestMsbtParserAndWave1Extras() {
 
     detail::ResetMenuStateForTest();
     AlbwMenuShared& liveShared = detail::MenuShared();
-    AlbwGuestSnapshot blockedSnap{};
+    AlbwGuestSnapshot blockedSnap = MakeDefaultAlbwGuestSnapshot();
     blockedSnap.PlayerValid = true;
     blockedSnap.World = 0;
     (void)detail::MenuTransport().PublishSnapshot(blockedSnap);
@@ -6177,7 +6177,7 @@ void TestMsbtParserAndWave1Extras() {
                 renderedView.Left = -161.0F;
                 renderedView.Top = -182.0F;
                 renderedView.Size = 512.0F;
-                AlbwGuestSnapshot aheadSnap{};
+                AlbwGuestSnapshot aheadSnap = MakeDefaultAlbwGuestSnapshot();
                 aheadSnap.MapPaneValid = true;
                 aheadSnap.MapZoomState = 2U;
                 aheadSnap.MapPanePosX = -50.0F;
@@ -6426,7 +6426,7 @@ void TestMsbtParserAndWave1Extras() {
                         "Fast Travel locks WarpSlideX to 30px once unzoomed and interactive");
                 wi.LowerMarkCount = 0U;
                 // Fresh save with no assignable items hides both Y and X slots.
-                AlbwGuestSnapshot fresh{};
+                AlbwGuestSnapshot fresh = MakeDefaultAlbwGuestSnapshot();
                 Require(!fresh.YUnlocked() && !fresh.XUnlocked(),
                         "Fresh save hides both Y and X slots before any assignable item is owned");
                 fresh.Inventory[AlbwInv::kLamp] = 1U;
@@ -9826,7 +9826,7 @@ int main() {
             //    floor selector (x=35, y=112) instead of obscuring Link's head on the rooms.
             {
                 AlbwMenuState dm{};
-                AlbwGuestSnapshot ds{};
+                AlbwGuestSnapshot ds = MakeDefaultAlbwGuestSnapshot();
                 ds.PlayerValid = true;
                 ds.World = kAlbwFirstDungeonWorld;
                 ds.DungeonPlayerValid = true;
@@ -9878,7 +9878,7 @@ int main() {
 
         std::thread guestThread([&]() {
             for (uint32_t i = 1U; i <= kStressIters; ++i) {
-                AlbwGuestSnapshot s{};
+                AlbwGuestSnapshot s = MakeDefaultAlbwGuestSnapshot();
                 s.PlayerValid = true;
                 s.Rupees = static_cast<uint16_t>(i & 0x1FFFU);
                 s.Area = static_cast<int32_t>(i);

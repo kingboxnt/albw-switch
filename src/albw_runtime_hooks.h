@@ -79,9 +79,13 @@ struct AlbwRuntimeConfig {
     }
 };
 
+// Pure aggregate / trivial type: a default member initializer would make it
+// non-trivial and trigger -Wclass-memaccess in DoubleBufferedSnapshotChannel.
 struct AlbwStageNameSnapshot {
-    std::array<char, 48> Name{};
+    std::array<char, 48> Name;
 };
+static_assert(std::is_trivial_v<AlbwStageNameSnapshot>,
+              "AlbwStageNameSnapshot must be trivial for DoubleBufferedSnapshotChannel memcpy");
 static_assert(std::is_trivially_copyable_v<AlbwStageNameSnapshot>,
               "AlbwStageNameSnapshot must be trivially copyable for DoubleBufferedSnapshotChannel");
 static_assert(std::is_default_constructible_v<AlbwStageNameSnapshot>,
@@ -2376,7 +2380,7 @@ class AlbwRuntimeHooks {
     template <typename Memory>
     void SyncNativeMenu(Memory& memory, bool playerCtxValid, const PlayerContext& ctx,
                         AlbwMenuTransport& transport) noexcept {
-        AlbwGuestSnapshot snapshot{};
+        AlbwGuestSnapshot snapshot = MakeDefaultAlbwGuestSnapshot();
         const AlbwHostMenuMirror hostMenu = transport.LoadHostMenu();
         AlbwSlotRequest incomingSlot{};
         while (transport.PopSlotRequest(incomingSlot)) {
@@ -6273,7 +6277,7 @@ private:
     uint32_t mFieldMapBaseCalcPc = 0U;
     bool mHeartbeatActive = false;
     uint32_t mHeartbeatTick = 0U;
-    AlbwGuestSnapshot mGuestSnapshot{};
+    AlbwGuestSnapshot mGuestSnapshot = MakeDefaultAlbwGuestSnapshot();
     AlbwMenuActionRequest mPendingGuestAction{};
     AlbwSlotRequest mActiveSlotRequest{};
     mutable StarboardCtr::DoubleBufferedSnapshotChannel<AlbwStageNameSnapshot> mStageNameChannel{};

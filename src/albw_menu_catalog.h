@@ -66,84 +66,94 @@ inline constexpr uint8_t kNone = 0xFFU;
 
 inline constexpr size_t kAlbwMaxObjectives = 8U;
 
+// Pure aggregate (no default member initializers) so snapshots stay trivial
+// for DoubleBufferedSnapshotChannel's raw memcpy serialization.
 struct AlbwGuestObjective {
-    float WorldX = 0.0F;
-    float WorldZ = 0.0F;
+    float WorldX;
+    float WorldZ;
 };
 
+[[nodiscard]] constexpr AlbwGuestObjective MakeDefaultAlbwGuestObjective() noexcept {
+    return {0.0F, 0.0F};
+}
+
 // What the game thread last read (AlbwRuntimeHooks::Update).
+// Pure aggregate / trivial type: default member initializers would make the
+// implicitly-declared default constructor non-trivial and trigger
+// -Wclass-memaccess in DoubleBufferedSnapshotChannel. Use
+// MakeDefaultAlbwGuestSnapshot() when initialized defaults are needed.
 struct AlbwGuestSnapshot {
-    bool PlayerValid = false;
-    bool EventActive = false;
-    bool PinMenuOpen = false;
-    bool PinMenuActive = false;
-    uint8_t PinMenuColor = 1U;
-    bool WarpActive = false;
-    bool WarpConfirmActive = false;
-    bool WarpTopUiActive = false;
-    bool CanFastTravel = true;
-    uint8_t WarpMapState = 0U;
-    uint8_t WarpUnlockedCount = 0U;
-    int16_t WarpSelectedVane = -1;
-    bool WarpFocusValid = false;
-    float WarpFocusX = 0.0F;
-    float WarpFocusY = 0.0F;
-    std::array<char, 96> WarpDestinationName{};
-    uint8_t WarpDestinationNameLen = 0U;
-    bool QuitCautionActive = false;
-    bool PauseMenuActive = false;
-    bool PauseMenuClosing = false;
-    bool KinstaTutorialActive = false;
-    bool KinstaMapActive = false;
-    bool KinstaMapOpen = false;
-    bool ItemTutorialActive = false;
-    uint8_t MainSystemStep = 0U;
-    bool CutsceneSkipActive = false;
-    bool CutsceneSkipWaiting = false;
-    bool MapSwitchAvailable = false;
-    bool MapSwitchPeeking = false;
-    bool MapPaneValid = false;
-    uint8_t MapZoomState = 0xFFU;
-    float MapPanePosX = 0.0F;
-    float MapPanePosY = 0.0F;
-    float MapPaneScaleX = 0.0F;
-    float MapPaneScaleY = 0.0F;
-    bool DungeonPlayerValid = false;
-    float DungeonPlayerX = 0.0F;
-    float DungeonPlayerY = 0.0F;
-    bool GuestObjectivesValid = false;
-    std::array<AlbwGuestObjective, kAlbwMaxObjectives> GuestObjectives{};
-    uint8_t GuestObjectiveCount = 0U;
-    std::array<uint8_t, AlbwInv::kCount> Inventory{};
-    uint8_t SlotY = AlbwInv::kNone;
-    uint8_t SlotX = AlbwInv::kNone;
-    uint16_t Rupees = 0U;
-    uint8_t SmallKeys = 0U;
-    bool HasBossKey = false;
-    uint8_t Hp = 0U;
-    uint8_t MaxHp = 0U;
-    int8_t World = -1;
-    int32_t Area = -1;
-    float PosX = 0.0F;
-    float PosY = 0.0F;
-    float PosZ = 0.0F;
+    bool PlayerValid;
+    bool EventActive;
+    bool PinMenuOpen;
+    bool PinMenuActive;
+    uint8_t PinMenuColor;
+    bool WarpActive;
+    bool WarpConfirmActive;
+    bool WarpTopUiActive;
+    bool CanFastTravel;
+    uint8_t WarpMapState;
+    uint8_t WarpUnlockedCount;
+    int16_t WarpSelectedVane;
+    bool WarpFocusValid;
+    float WarpFocusX;
+    float WarpFocusY;
+    std::array<char, 96> WarpDestinationName;
+    uint8_t WarpDestinationNameLen;
+    bool QuitCautionActive;
+    bool PauseMenuActive;
+    bool PauseMenuClosing;
+    bool KinstaTutorialActive;
+    bool KinstaMapActive;
+    bool KinstaMapOpen;
+    bool ItemTutorialActive;
+    uint8_t MainSystemStep;
+    bool CutsceneSkipActive;
+    bool CutsceneSkipWaiting;
+    bool MapSwitchAvailable;
+    bool MapSwitchPeeking;
+    bool MapPaneValid;
+    uint8_t MapZoomState;
+    float MapPanePosX;
+    float MapPanePosY;
+    float MapPaneScaleX;
+    float MapPaneScaleY;
+    bool DungeonPlayerValid;
+    float DungeonPlayerX;
+    float DungeonPlayerY;
+    bool GuestObjectivesValid;
+    std::array<AlbwGuestObjective, kAlbwMaxObjectives> GuestObjectives;
+    uint8_t GuestObjectiveCount;
+    std::array<uint8_t, AlbwInv::kCount> Inventory;
+    uint8_t SlotY;
+    uint8_t SlotX;
+    uint16_t Rupees;
+    uint8_t SmallKeys;
+    bool HasBossKey;
+    uint8_t Hp;
+    uint8_t MaxHp;
+    int8_t World;
+    int32_t Area;
+    float PosX;
+    float PosY;
+    float PosZ;
     // Five bottle contents (0 = empty) and collection counters.
-    std::array<uint8_t, 5> Bottles{};
-    uint8_t HeartPieces = 0U;
-    uint8_t Maiamais = 0U;
-    uint8_t MaiamaisHeld = 0U;
-    uint8_t MonsterTails = 0U;
-    uint8_t MonsterGuts = 0U;
-    uint8_t MonsterHorns = 0U;
+    std::array<uint8_t, 5> Bottles;
+    uint8_t HeartPieces;
+    uint8_t Maiamais;
+    uint8_t MaiamaisHeld;
+    uint8_t MonsterTails;
+    uint8_t MonsterGuts;
+    uint8_t MonsterHorns;
     // EventFlagMgr flags verified across EUR / USA / JPN:
     //   SageMask bits: 0=Gulley, 1=Oren, 2=Rosso, 3=Impa, 4=Irene, 5=Osfala, 6=Seres
     //   MonsterSeenMask bits: 0=Tail, 1=Horn, 2=Guts
-    uint8_t SageMask = 0U;
-    uint8_t MonsterSeenMask = 0U;
-    bool BraceletActive = false;
-    bool MotherMaiamaiMet = false;
-    bool MasterOreSeen = false;
-    uint8_t Region = 0U;
+    uint8_t SageMask;
+    uint8_t MonsterSeenMask;
+    bool BraceletActive;
+    bool MotherMaiamaiMet;
+    bool MasterOreSeen;
+    uint8_t Region;
 
     [[nodiscard]] constexpr bool Owns(uint8_t item) const noexcept {
         return item < Inventory.size() && Inventory[item] != 0U;
@@ -194,6 +204,84 @@ struct AlbwSlotRequest {
     bool Submitted = false;
     uint64_t Seq = 0U;
 };
+// Restores the exact default values previously carried by the removed default
+// member initializers (used at initialization and channel reset sites).
+[[nodiscard]] constexpr AlbwGuestSnapshot MakeDefaultAlbwGuestSnapshot() noexcept {
+    return {
+        .PlayerValid = false,
+        .EventActive = false,
+        .PinMenuOpen = false,
+        .PinMenuActive = false,
+        .PinMenuColor = 1U,
+        .WarpActive = false,
+        .WarpConfirmActive = false,
+        .WarpTopUiActive = false,
+        .CanFastTravel = true,
+        .WarpMapState = 0U,
+        .WarpUnlockedCount = 0U,
+        .WarpSelectedVane = -1,
+        .WarpFocusValid = false,
+        .WarpFocusX = 0.0F,
+        .WarpFocusY = 0.0F,
+        .WarpDestinationName = {},
+        .WarpDestinationNameLen = 0U,
+        .QuitCautionActive = false,
+        .PauseMenuActive = false,
+        .PauseMenuClosing = false,
+        .KinstaTutorialActive = false,
+        .KinstaMapActive = false,
+        .KinstaMapOpen = false,
+        .ItemTutorialActive = false,
+        .MainSystemStep = 0U,
+        .CutsceneSkipActive = false,
+        .CutsceneSkipWaiting = false,
+        .MapSwitchAvailable = false,
+        .MapSwitchPeeking = false,
+        .MapPaneValid = false,
+        .MapZoomState = 0xFFU,
+        .MapPanePosX = 0.0F,
+        .MapPanePosY = 0.0F,
+        .MapPaneScaleX = 0.0F,
+        .MapPaneScaleY = 0.0F,
+        .DungeonPlayerValid = false,
+        .DungeonPlayerX = 0.0F,
+        .DungeonPlayerY = 0.0F,
+        .GuestObjectivesValid = false,
+        .GuestObjectives = {},
+        .GuestObjectiveCount = 0U,
+        .Inventory = {},
+        .SlotY = AlbwInv::kNone,
+        .SlotX = AlbwInv::kNone,
+        .Rupees = 0U,
+        .SmallKeys = 0U,
+        .HasBossKey = false,
+        .Hp = 0U,
+        .MaxHp = 0U,
+        .World = -1,
+        .Area = -1,
+        .PosX = 0.0F,
+        .PosY = 0.0F,
+        .PosZ = 0.0F,
+        .Bottles = {},
+        .HeartPieces = 0U,
+        .Maiamais = 0U,
+        .MaiamaisHeld = 0U,
+        .MonsterTails = 0U,
+        .MonsterGuts = 0U,
+        .MonsterHorns = 0U,
+        // EventFlagMgr flags verified across EUR / USA / JPN:
+        //   SageMask bits: 0=Gulley, 1=Oren, 2=Rosso, 3=Impa, 4=Irene, 5=Osfala, 6=Seres
+        //   MonsterSeenMask bits: 0=Tail, 1=Horn, 2=Guts
+        .SageMask = 0U,
+        .MonsterSeenMask = 0U,
+        .BraceletActive = false,
+        .MotherMaiamaiMet = false,
+        .MasterOreSeen = false,
+        .Region = 0U,
+    };
+}
+static_assert(std::is_trivial_v<AlbwGuestSnapshot>,
+              "AlbwGuestSnapshot must be trivial for DoubleBufferedSnapshotChannel memcpy");
 static_assert(std::is_trivially_copyable_v<AlbwGuestSnapshot>,
               "AlbwGuestSnapshot must be trivially copyable for DoubleBufferedSnapshotChannel");
 static_assert(std::is_trivially_copyable_v<AlbwSlotRequest>,
