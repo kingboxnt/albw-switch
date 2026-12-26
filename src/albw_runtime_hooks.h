@@ -604,11 +604,17 @@ class AlbwRuntimeHooks {
         mNativePan = {};
         mZoomTransition = {};
         mSteadyCam = {};
+        mLastSteadyCam = {};
+        mZoomReturnDepth = 0U;
+        mSpanShrinking = false;
         mHasPrevNativeSpan = false;
         mPrevNativeSpan = 0.0F;
         mHasLastFinalCamAt = false;
         mLastFinalCamAtX = 0.0F;
         mLastFinalCamAtZ = 0.0F;
+        mHasPrevFinalCamAt = false;
+        mPrevFinalCamAtX = 0.0F;
+        mPrevFinalCamAtZ = 0.0F;
         mHasLastOrigCamAt = false;
         mLastOrigCamAtX = 0.0F;
         mLastOrigCamAtZ = 0.0F;
@@ -3807,7 +3813,11 @@ class AlbwRuntimeHooks {
                             mBorderPan.Active = false;
                             mNativePan.Active = false;
                             mZoomTransition = {};
+                            mLastSteadyCam = {};
+                            mZoomReturnDepth = 0U;
+                            mSpanShrinking = false;
                             mHasPrevNativeSpan = false;
+                            mHasPrevFinalCamAt = false;
                             mEdgeShiftBlending = false;
                             mWasWallMergeActive = false;
                             mHasSmoothInteriorGroundY = false;
@@ -3852,6 +3862,9 @@ class AlbwRuntimeHooks {
                                 mNativePan.Active = false;
                                 mZoomTransition = {};
                                 mSteadyCam = {};
+                                mLastSteadyCam = {};
+                                mZoomReturnDepth = 0U;
+                                mSpanShrinking = false;
                                 mBorderPan.Active = true;
                                 mBorderPan.World = overworldWorld;
                                 mBorderPan.PrevArea = mActiveOverworldArea;
@@ -3887,12 +3900,18 @@ class AlbwRuntimeHooks {
                             mZoomTransition = {};
                             if (mActiveOverworldWorld != overworldWorld) {
                                 mSteadyCam = {};
+                                mLastSteadyCam = {};
+                                mZoomReturnDepth = 0U;
+                                mSpanShrinking = false;
                                 mHasPrevNativeSpan = false;
                             }
                         } else if (mActiveOverworldArea != resolvedArea) {
                             mNativePan.Active = false;
                             mZoomTransition = {};
                             mSteadyCam = {};
+                            mLastSteadyCam = {};
+                            mZoomReturnDepth = 0U;
+                            mSpanShrinking = false;
                         }
                         mActiveOverworldWorld = overworldWorld;
                         mActiveOverworldArea = resolvedArea;
@@ -4235,7 +4254,11 @@ class AlbwRuntimeHooks {
                             mBorderPan.Active = false;
                             mNativePan.Active = false;
                             mZoomTransition = {};
+                            mLastSteadyCam = {};
+                            mZoomReturnDepth = 0U;
+                            mSpanShrinking = false;
                             mHasPrevNativeSpan = false;
+                            mHasPrevFinalCamAt = false;
                         } else if (mWasWallMergeActive) {
                             mWasWallMergeActive = false;
                             mEdgeShiftBlending = true;
@@ -4440,6 +4463,12 @@ class AlbwRuntimeHooks {
                                     nativePanRemAfter < 0 ||
                                     mBorderPan.FramesElapsed >= 180U) {
                                     mBorderPan.Active = false;
+                                    if (std::hypot(appliedFinalAtX - curClampedX,
+                                                   appliedFinalAtZ - curClampedZ) > 0.03F) {
+                                        mSmoothEdgeShiftX = appliedFinalAtX - camAt[0];
+                                        mSmoothEdgeShiftZ = appliedFinalAtZ - camAt[2];
+                                        mEdgeShiftBlending = true;
+                                    }
                                 }
                             } else {
                                 // Smooth Normal-style border pan with C0/C1 ease-in ramp:
@@ -4475,12 +4504,63 @@ class AlbwRuntimeHooks {
                             regionGlideActive = true;
                         } else {
                             mBorderPan.Active = false;
-                            const bool steadyCamMatchesArea =
-                                mSteadyCam.Valid &&
-                                mSteadyCam.World == overworldWorld &&
-                                mSteadyCam.Area == resolvedArea &&
-                                std::fabs(mSteadyCam.TargetZoom - mActiveTargetZoom) < 1.0e-3F &&
-                                mSteadyCam.Widescreen == mWidescreenFrustumEnabled;
+                            const auto steadyCamMatches = [&](const OverworldSteadyCamState& sc) noexcept -> bool {
+                                return sc.Valid &&
+                                       sc.World == overworldWorld &&
+                                       sc.Area == resolvedArea &&
+                                       std::fabs(sc.TargetZoom - mActiveTargetZoom) < 1.0e-3F &&
+                                       sc.Widescreen == mWidescreenFrustumEnabled;
+                            };
+                            const bool steadyCamMatchesArea = steadyCamMatches(mSteadyCam);
+                            // Push the exact pre-zoom steady framing onto a small return
+                            // stack whenever a zoom-in begins (including nested cutscene
+                            // zooms like Link's House A26 outer Gulley cutscene -> Weather
+                            // Vane dialogue close-up), so the nested zoom-out targets the
+                            // intermediate cutscene framing instead of stale full-gameplay
+                            // mSteadyCam (preventing East whip + 1-frame snap back).
+                            if (allowRigidShift && !hardCamCut && !elevatedZoneActive &&
+                                !mSpanShrinking && steadyCamMatches(mLastSteadyCam) &&
+                                (nativeSpan < mLastSteadyCam.NativeSpan - 0.15F) &&
+                                (nativeSpanDelta < -0.004F)) {
+                                OverworldSteadyCamState toPush = mLastSteadyCam;
+                                if (steadyCamMatchesArea &&
+                                    std::fabs(toPush.NativeSpan - mSteadyCam.NativeSpan) < 0.25F) {
+                                    toPush = mSteadyCam;
+                                }
+                                const bool duplicateTop =
+                                    (mZoomReturnDepth > 0U &&
+                                     steadyCamMatches(mZoomReturnStack[mZoomReturnDepth - 1U]) &&
+                                     std::fabs(mZoomReturnStack[mZoomReturnDepth - 1U].NativeSpan -
+                                               toPush.NativeSpan) <= 0.35F);
+                                if (!duplicateTop) {
+                                    if (mZoomReturnDepth >= kMaxZoomReturnDepth) {
+                                        for (size_t i = 1U; i < kMaxZoomReturnDepth; ++i) {
+                                            mZoomReturnStack[i - 1U] = mZoomReturnStack[i];
+                                        }
+                                        mZoomReturnDepth = kMaxZoomReturnDepth - 1U;
+                                    }
+                                    mZoomReturnStack[mZoomReturnDepth++] = toPush;
+                                }
+                                mSpanShrinking = true;
+                            }
+                            const auto resolveZoomReturnCam =
+                                [&](float startSpan) noexcept -> const OverworldSteadyCamState* {
+                                for (size_t i = mZoomReturnDepth; i > 0U; --i) {
+                                    const OverworldSteadyCamState& cand = mZoomReturnStack[i - 1U];
+                                    if (steadyCamMatches(cand) && cand.NativeSpan > startSpan + 0.5F) {
+                                        return &cand;
+                                    }
+                                }
+                                // Only fall back to full-gameplay mSteadyCam when no cutscene
+                                // event is active; inside an active cutscene without a matching
+                                // pushed pre-zoom frame, mSteadyCam may hold stale gameplay
+                                // clamping (e.g. A26 32-wide center X=16.0).
+                                if (!cutsceneEventActive && steadyCamMatchesArea &&
+                                    mSteadyCam.NativeSpan > startSpan + 0.5F) {
+                                    return &mSteadyCam;
+                                }
+                                return nullptr;
+                            };
                             // Smooth path-space remapping for same-area scripted/cutscene
                             // camera pans and dialogue/cutscene zooms (e.g. FieldLight_A25
                             // Gulley entry & return, FieldLight_A20 Blacksmith, and
@@ -4572,9 +4652,11 @@ class AlbwRuntimeHooks {
                                         settleFinish ||
                                         (sameNativeTotal &&
                                          (nativePanTimerFinishing || nativePanRemAfter < 0));
-                                    const bool expectZoomOut =
-                                        steadyCamMatchesArea &&
-                                        (mSteadyCam.NativeSpan > mNativePan.StartNativeSpan + 0.5F);
+                                    const OverworldSteadyCamState* const panReturnCam =
+                                        mNativePan.SteadyDestRejected
+                                            ? nullptr
+                                            : resolveZoomReturnCam(mNativePan.StartNativeSpan);
+                                    const bool expectZoomOut = (panReturnCam != nullptr);
                                     const float spanZoomThresh = expectZoomOut ? 0.004F : 0.08F;
                                     const float fovyZoomThresh = expectZoomOut ? 0.005F : 0.08F;
                                     if (!mNativePan.IsZoomPan &&
@@ -4606,33 +4688,73 @@ class AlbwRuntimeHooks {
                                                 0.0F, 1.0F);
                                             pTimer = uLin * uLin * (3.0F - 2.0F * uLin);
                                         }
-                                        const bool hasSteadyDest =
-                                            zoomingOut && steadyCamMatchesArea &&
-                                            (mSteadyCam.NativeSpan > mNativePan.StartNativeSpan + 0.5F);
+                                        bool hasSteadyDest = zoomingOut && (panReturnCam != nullptr);
                                         float p = pTimer;
                                         if (hasSteadyDest && !panCompleting && !settleHalfStep) {
                                             const float pZoom = std::clamp(
                                                 (nativeSpan - mNativePan.StartNativeSpan) /
-                                                    (mSteadyCam.NativeSpan - mNativePan.StartNativeSpan),
+                                                    (panReturnCam->NativeSpan - mNativePan.StartNativeSpan),
                                                 0.0F, 1.0F);
-                                            p = std::max(pZoom, pTimer * pTimer);
+                                            // Track actual frustum expansion (never let pTimer^2
+                                            // overtake pZoom and whip toward an outer framing). If
+                                            // nativeSpan expansion lags far below pTimer, ALBW is
+                                            // zooming out to an intermediate cutscene framing rather
+                                            // than panReturnCam: disarm hasSteadyDest cleanly.
+                                            if (pTimer >= 0.30F && pZoom < 0.60F * pTimer) {
+                                                mNativePan.SteadyDestRejected = true;
+                                                hasSteadyDest = false;
+                                                if (mNativePan.ZoomRemapArmed) {
+                                                    mNativePan.ZoomAnchorP = (pTimer < 0.95F) ? pTimer : 0.0F;
+                                                    mNativePan.ZoomAnchorX =
+                                                        mHasLastFinalCamAt ? mLastFinalCamAtX
+                                                                           : mNativePan.StartFinalX;
+                                                    mNativePan.ZoomAnchorZ =
+                                                        mHasLastFinalCamAt ? mLastFinalCamAtZ
+                                                                           : mNativePan.StartFinalZ;
+                                                    mNativePan.ZoomAnchorDistScale = mSmoothDistScale;
+                                                }
+                                                p = pTimer;
+                                            } else {
+                                                p = pZoom;
+                                            }
+                                        } else if (hasSteadyDest && panCompleting) {
+                                            const float finalPZoom = std::clamp(
+                                                (nativeSpan - mNativePan.StartNativeSpan) /
+                                                    (panReturnCam->NativeSpan - mNativePan.StartNativeSpan),
+                                                0.0F, 1.0F);
+                                            if (finalPZoom < 0.82F) {
+                                                mNativePan.SteadyDestRejected = true;
+                                                hasSteadyDest = false;
+                                            }
                                         }
                                         p = std::max(p, mNativePan.MaxP);
                                         mNativePan.MaxP = p;
 
+                                        const bool startClamped =
+                                            std::hypot(mNativePan.StartFinalX - mNativePan.StartRawX,
+                                                       mNativePan.StartFinalZ - mNativePan.StartRawZ) >
+                                            0.05F;
                                         float destX = nativeTargetAt[0];
                                         float destZ = nativeTargetAt[2];
                                         if (zoomingIn) {
-                                            // Target raw destination; per-frame safe clamping
-                                            // guarantees zero void while eliminating wall-exit
-                                            // kinks and wrong-way excursions.
-                                            destX = nativeTargetAt[0];
-                                            destZ = nativeTargetAt[2];
+                                            if (startClamped) {
+                                                // Starting on a clamp wall (e.g. A26 Weather Vane):
+                                                // target raw destination so the camera leaves the
+                                                // receding wall immediately with zero kink/reversal.
+                                                destX = nativeTargetAt[0];
+                                                destZ = nativeTargetAt[2];
+                                            } else {
+                                                // Starting unclamped and approaching a clamp wall
+                                                // (e.g. A17 pan-left zoom-in): pace against the
+                                                // live frameZoom-clamped destination so deceleration
+                                                // into the moving wall stays strictly smooth.
+                                                clampPointToZone(nativeTargetAt[0], nativeTargetAt[2],
+                                                                 frameZoom, destX, destZ);
+                                            }
                                         } else if (hasSteadyDest) {
-                                            // Target the known steady-gameplay clamped framing
-                                            // from frame 0 and couple Stage-2 zoom smoothly
-                                            // across the entire zoom-out.
-                                            const float endScale = 1.0F / mSteadyCam.SafeZoom;
+                                            // Target the verified return framing from frame 0 and
+                                            // couple Stage-2 zoom smoothly across the zoom-out.
+                                            const float endScale = 1.0F / panReturnCam->SafeZoom;
                                             float panScale = 0.0F;
                                             if (mNativePan.ZoomRemapArmed) {
                                                 const float fracScale =
@@ -4666,24 +4788,20 @@ class AlbwRuntimeHooks {
                                             frustumOffsets(frameZoom, curOffL, curOffR, curOffN, curOffS);
                                             clampPointWithOffsets(
                                                 nativeTargetAt[0], nativeTargetAt[2],
-                                                std::max(curOffL, mSteadyCam.OffL),
-                                                std::max(curOffR, mSteadyCam.OffR),
-                                                std::max(curOffN, mSteadyCam.OffN),
-                                                std::max(curOffS, mSteadyCam.OffS),
+                                                std::max(curOffL, panReturnCam->OffL),
+                                                std::max(curOffR, panReturnCam->OffR),
+                                                std::max(curOffN, panReturnCam->OffN),
+                                                std::max(curOffS, panReturnCam->OffS),
                                                 destX, destZ);
                                         } else {
                                             clampPointToZone(nativeTargetAt[0], nativeTargetAt[2],
                                                              frameZoom, destX, destZ);
                                         }
 
-                                        const bool startClamped =
-                                            std::hypot(mNativePan.StartFinalX - mNativePan.StartRawX,
-                                                       mNativePan.StartFinalZ - mNativePan.StartRawZ) >
-                                            0.05F;
                                         const bool destClamped =
                                             std::hypot(destX - nativeTargetAt[0],
                                                        destZ - nativeTargetAt[2]) > 0.05F;
-                                        if (startClamped || destClamped) {
+                                        if (startClamped || destClamped || mNativePan.ZoomRemapArmed) {
                                             if (!mNativePan.ZoomRemapArmed) {
                                                 mNativePan.ZoomRemapArmed = true;
                                                 mNativePan.ZoomAnchorP = (p < 0.95F) ? p : 0.0F;
@@ -4789,6 +4907,13 @@ class AlbwRuntimeHooks {
                                     }
                                     if (panCompleting || mNativePan.MaxP >= 0.999F) {
                                         mNativePan.Active = false;
+                                        if (remappedNativePan &&
+                                            std::hypot(appliedFinalAtX - curClampedX,
+                                                       appliedFinalAtZ - curClampedZ) > 0.03F) {
+                                            mSmoothEdgeShiftX = appliedFinalAtX - camAt[0];
+                                            mSmoothEdgeShiftZ = appliedFinalAtZ - camAt[2];
+                                            mEdgeShiftBlending = true;
+                                        }
                                     }
                                 }
                             } else {
@@ -4806,12 +4931,13 @@ class AlbwRuntimeHooks {
                                 if (mZoomTransition.Active &&
                                     (mZoomTransition.World != overworldWorld ||
                                      mZoomTransition.Area != resolvedArea ||
-                                     (mZoomTransition.IsZoomOut && !steadyCamMatchesArea))) {
+                                     (mZoomTransition.IsZoomOut &&
+                                      !steadyCamMatches(mZoomTransition.DestCam)))) {
                                     mZoomTransition = {};
                                 }
-                                const bool expectZoomOut =
-                                    steadyCamMatchesArea &&
-                                    (mSteadyCam.NativeSpan > mPrevNativeSpan + 0.5F);
+                                const OverworldSteadyCamState* const zReturnCam =
+                                    resolveZoomReturnCam(mPrevNativeSpan);
+                                const bool expectZoomOut = (zReturnCam != nullptr);
                                 const bool zoomingOutNow =
                                     (nativeSpanDelta > (expectZoomOut ? 0.004F : 0.03F));
                                 const bool zoomingInNow = (nativeSpanDelta < -0.03F);
@@ -4821,14 +4947,13 @@ class AlbwRuntimeHooks {
                                     mZoomTransition = {};
                                 }
                                 if (!mZoomTransition.Active) {
-                                    if (zoomingOutNow && steadyCamMatchesArea &&
-                                        mSteadyCam.NativeSpan > mPrevNativeSpan + 0.5F) {
+                                    if (zoomingOutNow && zReturnCam != nullptr) {
                                         float steadyDestX = camAt[0];
                                         float steadyDestZ = camAt[2];
                                         clampPointWithOffsets(
                                             camAt[0], camAt[2],
-                                            mSteadyCam.OffL, mSteadyCam.OffR,
-                                            mSteadyCam.OffN, mSteadyCam.OffS,
+                                            zReturnCam->OffL, zReturnCam->OffR,
+                                            zReturnCam->OffN, zReturnCam->OffS,
                                             steadyDestX, steadyDestZ);
                                         if (std::hypot(steadyDestX - camAt[0],
                                                        steadyDestZ - camAt[2]) > 0.05F ||
@@ -4843,6 +4968,7 @@ class AlbwRuntimeHooks {
                                             mZoomTransition.StartFinalZ = mLastFinalCamAtZ;
                                             mZoomTransition.StartNativeSpan = mPrevNativeSpan;
                                             mZoomTransition.StartDistScale = mSmoothDistScale;
+                                            mZoomTransition.DestCam = *zReturnCam;
                                             mEdgeShiftBlending = false;
                                         }
                                     } else if (zoomingInNow &&
@@ -4860,20 +4986,28 @@ class AlbwRuntimeHooks {
                                         mZoomTransition.StartFinalZ = mLastFinalCamAtZ;
                                         mZoomTransition.StartNativeSpan = mPrevNativeSpan;
                                         mZoomTransition.StartDistScale = mSmoothDistScale;
+                                        // Preserve incoming world-space velocity so hitting an
+                                        // interior clamp wall mid-zoom decelerates smoothly
+                                        // instead of dropping velocity abruptly to zero.
+                                        if (mHasPrevFinalCamAt) {
+                                            mZoomTransition.VelX = mLastFinalCamAtX - mPrevFinalCamAtX;
+                                            mZoomTransition.VelZ = mLastFinalCamAtZ - mPrevFinalCamAtZ;
+                                        }
                                         mEdgeShiftBlending = false;
                                     }
                                 }
                                 if (mZoomTransition.Active) {
                                     if (mZoomTransition.IsZoomOut) {
+                                        const OverworldSteadyCamState& zDest = mZoomTransition.DestCam;
                                         const float spanDenom = std::max(
-                                            0.5F, mSteadyCam.NativeSpan - mZoomTransition.StartNativeSpan);
+                                            0.5F, zDest.NativeSpan - mZoomTransition.StartNativeSpan);
                                         float zProg = std::clamp(
                                             (nativeSpan - mZoomTransition.StartNativeSpan) / spanDenom,
                                             0.0F, 1.0F);
                                         zProg = std::max(zProg, mZoomTransition.MaxP);
                                         mZoomTransition.MaxP = zProg;
 
-                                        const float endScale = 1.0F / mSteadyCam.SafeZoom;
+                                        const float endScale = 1.0F / zDest.SafeZoom;
                                         const float panScale = std::min(
                                             targetDistScalePreview,
                                             mZoomTransition.StartDistScale +
@@ -4894,10 +5028,10 @@ class AlbwRuntimeHooks {
                                         float steadyDestZ = camAt[2];
                                         clampPointWithOffsets(
                                             camAt[0], camAt[2],
-                                            std::max(curOffL, mSteadyCam.OffL),
-                                            std::max(curOffR, mSteadyCam.OffR),
-                                            std::max(curOffN, mSteadyCam.OffN),
-                                            std::max(curOffS, mSteadyCam.OffS),
+                                            std::max(curOffL, zDest.OffL),
+                                            std::max(curOffR, zDest.OffR),
+                                            std::max(curOffN, zDest.OffN),
+                                            std::max(curOffS, zDest.OffS),
                                             steadyDestX, steadyDestZ);
 
                                         float rx = mZoomTransition.StartFinalX +
@@ -5036,31 +5170,59 @@ class AlbwRuntimeHooks {
                         }
                         mSuppressInputFrameDelay.store(suppressDelayNow,
                                                        std::memory_order_relaxed);
-                        // Cache the steady normal-gameplay frustum for this area so
-                        // scripted dialogue/cutscene zoom-outs know the exact clamped
-                        // gameplay framing from frame 0.
-                        if (allowRigidShift && !cutsceneEventActive &&
-                            !IsSpecialCameraState(memory, camera) &&
+                        // Cache steady frustum snapshots for both normal gameplay
+                        // (mSteadyCam) and intermediate cutscene holds (mLastSteadyCam)
+                        // so nested dialogue zoom-outs know their exact pre-zoom return
+                        // framing and pop reached levels cleanly.
+                        if (allowRigidShift && !IsSpecialCameraState(memory, camera) &&
                             !mBorderPan.Active && !mNativePan.Active &&
                             !mZoomTransition.Active && !mEdgeShiftBlending &&
-                            !nativePanTimerRunning && !elevatedZoneActive &&
-                            (!mHasPrevNativeSpan || std::fabs(nativeSpanDelta) < 0.03F)) {
-                            float sOffL = 0.0F;
-                            float sOffR = 0.0F;
-                            float sOffN = 0.0F;
-                            float sOffS = 0.0F;
-                            frustumOffsets(safeZoom, sOffL, sOffR, sOffN, sOffS);
-                            mSteadyCam.Valid = true;
-                            mSteadyCam.World = overworldWorld;
-                            mSteadyCam.Area = resolvedArea;
-                            mSteadyCam.OffL = sOffL;
-                            mSteadyCam.OffR = sOffR;
-                            mSteadyCam.OffN = sOffN;
-                            mSteadyCam.OffS = sOffS;
-                            mSteadyCam.NativeSpan = nativeSpan;
-                            mSteadyCam.SafeZoom = safeZoom;
-                            mSteadyCam.TargetZoom = mActiveTargetZoom;
-                            mSteadyCam.Widescreen = mWidescreenFrustumEnabled;
+                            !nativePanTimerRunning && !elevatedZoneActive) {
+                            const bool spanFlat =
+                                (!mHasPrevNativeSpan || std::fabs(nativeSpanDelta) < 0.004F);
+                            const bool gameplaySteady =
+                                !cutsceneEventActive &&
+                                (!mHasPrevNativeSpan || std::fabs(nativeSpanDelta) < 0.03F);
+                            if (spanFlat || gameplaySteady) {
+                                float sOffL = 0.0F;
+                                float sOffR = 0.0F;
+                                float sOffN = 0.0F;
+                                float sOffS = 0.0F;
+                                frustumOffsets(safeZoom, sOffL, sOffR, sOffN, sOffS);
+                                OverworldSteadyCamState snap{};
+                                snap.Valid = true;
+                                snap.World = overworldWorld;
+                                snap.Area = resolvedArea;
+                                snap.OffL = sOffL;
+                                snap.OffR = sOffR;
+                                snap.OffN = sOffN;
+                                snap.OffS = sOffS;
+                                snap.NativeSpan = nativeSpan;
+                                snap.SafeZoom = safeZoom;
+                                snap.TargetZoom = mActiveTargetZoom;
+                                snap.Widescreen = mWidescreenFrustumEnabled;
+                                if (spanFlat) {
+                                    mSpanShrinking = false;
+                                    mLastSteadyCam = snap;
+                                    while (mZoomReturnDepth > 0U &&
+                                           (mZoomReturnStack[mZoomReturnDepth - 1U].World != overworldWorld ||
+                                            mZoomReturnStack[mZoomReturnDepth - 1U].Area != resolvedArea ||
+                                            std::fabs(mZoomReturnStack[mZoomReturnDepth - 1U].TargetZoom -
+                                                      mActiveTargetZoom) >= 1.0e-3F ||
+                                            mZoomReturnStack[mZoomReturnDepth - 1U].Widescreen !=
+                                                mWidescreenFrustumEnabled ||
+                                            mZoomReturnStack[mZoomReturnDepth - 1U].NativeSpan <=
+                                                nativeSpan + 0.5F)) {
+                                        --mZoomReturnDepth;
+                                    }
+                                }
+                                if (gameplaySteady) {
+                                    mSteadyCam = snap;
+                                    if (spanFlat) {
+                                        mZoomReturnDepth = 0U;
+                                    }
+                                }
+                            }
                         }
                         mPrevNativeSpan = nativeSpan;
                         mHasPrevNativeSpan = true;
@@ -5106,9 +5268,13 @@ class AlbwRuntimeHooks {
             mNativePan.Active = false;
             mZoomTransition = {};
             mSteadyCam = {};
+            mLastSteadyCam = {};
+            mZoomReturnDepth = 0U;
+            mSpanShrinking = false;
             mHasPrevNativeSpan = false;
             mPrevNativeSpan = 0.0F;
             mHasLastFinalCamAt = false;
+            mHasPrevFinalCamAt = false;
             mHasLastOrigCamAt = false;
             mHasSmoothInteriorGroundY = false;
             mEdgeShiftBlending = false;
@@ -5191,6 +5357,11 @@ class AlbwRuntimeHooks {
         }
 
         if (haveLookAtCoords && !autoResetToNormal) {
+            if (mHasLastFinalCamAt) {
+                mPrevFinalCamAtX = mLastFinalCamAtX;
+                mPrevFinalCamAtZ = mLastFinalCamAtZ;
+                mHasPrevFinalCamAt = true;
+            }
             mLastFinalCamAtX = haveAppliedFinalAt ? appliedFinalAtX : (origCamAt[0] + mSmoothEdgeShiftX);
             mLastFinalCamAtZ = haveAppliedFinalAt ? appliedFinalAtZ : (origCamAt[2] + mSmoothEdgeShiftZ);
             mHasLastFinalCamAt = true;
@@ -5945,6 +6116,7 @@ class AlbwRuntimeHooks {
         bool SawSettleHalfStep = false;
         bool IsZoomPan = false;
         bool ZoomRemapArmed = false;
+        bool SteadyDestRejected = false;
         float StartRawX = 0.0F;
         float StartRawZ = 0.0F;
         float StartFinalX = 0.0F;
@@ -5988,7 +6160,10 @@ class AlbwRuntimeHooks {
         float VelZ = 0.0F;
         float MaxP = 0.0F;
         uint32_t IdleFrames = 0U;
+        OverworldSteadyCamState DestCam{};
     };
+
+    static constexpr size_t kMaxZoomReturnDepth = 4U;
 
     int8_t mActiveOverworldWorld = -1;
     int32_t mActiveOverworldArea = -1;
@@ -5999,11 +6174,18 @@ class AlbwRuntimeHooks {
     OverworldNativePanState mNativePan{};
     OverworldZoomTransitionState mZoomTransition{};
     OverworldSteadyCamState mSteadyCam{};
+    OverworldSteadyCamState mLastSteadyCam{};
+    std::array<OverworldSteadyCamState, kMaxZoomReturnDepth> mZoomReturnStack{};
+    size_t mZoomReturnDepth = 0U;
+    bool mSpanShrinking = false;
     bool mHasPrevNativeSpan = false;
     float mPrevNativeSpan = 0.0F;
     bool mHasLastFinalCamAt = false;
     float mLastFinalCamAtX = 0.0F;
     float mLastFinalCamAtZ = 0.0F;
+    bool mHasPrevFinalCamAt = false;
+    float mPrevFinalCamAtX = 0.0F;
+    float mPrevFinalCamAtZ = 0.0F;
     bool mHasLastOrigCamAt = false;
     float mLastOrigCamAtX = 0.0F;
     float mLastOrigCamAtZ = 0.0F;
